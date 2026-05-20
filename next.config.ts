@@ -1,26 +1,45 @@
-import {withSentryConfig} from "@sentry/nextjs";
 import type { NextConfig } from "next";
+import path from "path";
 
 const nextConfig: NextConfig = {
-  experimental: {
-    serverActions: {
-      bodySizeLimit: '2mb'
+  webpack: (config) => {
+    // Prevent @imgly/background-removal from trying to import Node-only modules
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      'sharp$': false,
+      'onnxruntime-node$': false,
+    };
+    return config;
+  },
+  turbopack: {
+    resolveAlias: {
+      'onnxruntime-node': path.resolve(__dirname, 'src/lib/emptyModule.ts'),
+      'sharp': path.resolve(__dirname, 'src/lib/emptyModule.ts'),
     },
   },
-  allowedDevOrigins: ['192.168.20.6', 'localhost' , '192.168.1.16'],
-  eslint: {
-    ignoreDuringBuilds: true,
+  experimental: {
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
+    serverActions: {
+      bodySizeLimit: '40mb'
+    },
+    scrollRestoration: false
   },
+  allowedDevOrigins: ['192.168.20.6', 'localhost', '192.168.1.16'],
+
   images: {
+    minimumCacheTTL: 2592000, // 30 days
     remotePatterns: [
       {
         protocol: "https",
-        hostname: "**", 
+        hostname: "**",
       },
       {
         protocol: "http",
         hostname: "**",
-      },
+      }
     ],
   },
   async headers() {
@@ -29,38 +48,26 @@ const nextConfig: NextConfig = {
         source: "/.well-known/:file*",
         headers: [{ key: "Content-Type", value: "application/json" }],
       },
+      {
+        source: "/_next/static/(.*)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
+        source: "/(.*\\.(?:ico|png|jpg|jpeg|gif|webp|svg|woff|woff2))",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
     ];
   },
 };
 
-export default withSentryConfig(nextConfig, {
-// For all available options, see:
-// https://www.npmjs.com/package/@sentry/webpack-plugin#options
-
-org: "notime-1v",
-project: "javascript-nextjs",
-
-// Only print logs for uploading source maps in CI
-silent: !process.env.CI,
-
-// For all available options, see:
-// https://docs.sentry.io/platforms/javascript/guides/nextjs/manual-setup/
-
-// Upload a larger set of source maps for prettier stack traces (increases build time)
-widenClientFileUpload: true,
-
-// Uncomment to route browser requests to Sentry through a Next.js rewrite to circumvent ad-blockers.
-// This can increase your server load as well as your hosting bill.
-// Note: Check that the configured route will not match with your Next.js middleware, otherwise reporting of client-
-// side errors will fail.
-// tunnelRoute: "/monitoring",
-
-// Automatically tree-shake Sentry logger statements to reduce bundle size
-disableLogger: true,
-
-// Enables automatic instrumentation of Vercel Cron Monitors. (Does not yet work with App Router route handlers.)
-// See the following for more information:
-// https://docs.sentry.io/product/crons/
-// https://vercel.com/docs/cron-jobs
-automaticVercelMonitors: true,
-});
+export default nextConfig;

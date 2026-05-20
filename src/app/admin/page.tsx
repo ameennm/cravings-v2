@@ -1,4 +1,5 @@
 import Admin from "@/screens/Admin";
+import { redirect } from "next/navigation";
 import React from "react";
 import { getAuthCookie } from "../auth/actions";
 import { unstable_cache } from "next/cache";
@@ -14,7 +15,7 @@ import OfferLoadinPage from "@/components/OfferLoadinPage";
 const page = async () => {
   const userId = (await getAuthCookie())?.id;
 
-  if(!userId) {
+  if (!userId) {
     return <OfferLoadinPage message="Loading..." />
   }
 
@@ -23,7 +24,7 @@ const page = async () => {
       try {
         return fetchFromHasura(getPartnerAndOffersQuery, {
           id: userId,
-          offer_types: ["delivery" , "all" , "dine_in"]
+          offer_types: ["delivery", "all", "dine_in"]
         });
       } catch (error) {
         console.error("Error fetching partner data:", error);
@@ -43,6 +44,11 @@ const page = async () => {
     }
   );
 
+  if (userData?.subscription_details) {
+    redirect("/admin-v2");
+    return null;
+  }
+
   const lastSubscription = getLastSubscription?.partner_subscriptions[0];
 
   if (userData?.status !== "active") {
@@ -59,7 +65,7 @@ const page = async () => {
               ? "Your subscription has expired. Please renew your subscription to continue using the services."
               : "This hotel is currently inactive / under verification. Please contact support for more information."}
             please call{" "}
-            <span className="font-bold text-orange-600">+91 6238969297</span>.
+            <span className="font-bold text-orange-600">+91 9447156765</span>.
           </p>
         </div>
       </div>

@@ -117,9 +117,73 @@ export const getPartnerByIdQuery = `
 
 
 
+export const getPartnerByUsernameQuery = `
+query GetPartnerByUsername($username: String!) {
+  partners(where: {username: {_eq: $username}}) {
+    id
+    username
+  }
+}
+`;
+
+export const getPartnerStorefrontByUsernameQuery = `
+query GetPartnerStorefrontByUsername($username: String!) {
+  partners(where: {username: {_eq: $username}}, limit: 1) {
+    id
+    username
+    store_name
+    store_banner
+    description
+    phone
+    location
+    location_details
+    geo_location
+    storefront_settings
+    website_config
+    social_links
+    currency
+    country
+    country_code
+    theme
+    subscription_details
+  }
+}
+`;
+
+export const getStorefrontConfigQuery = `
+query GetStorefrontConfig($partner_id: uuid!) {
+  partners_by_pk(id: $partner_id) {
+    id
+    storefront_config
+  }
+}
+`;
+
+export const updateStorefrontConfigMutation = `
+mutation UpdateStorefrontConfig($partner_id: uuid!, $storefront_config: jsonb!) {
+  update_partners_by_pk(
+    pk_columns: { id: $partner_id }
+    _set: { storefront_config: $storefront_config }
+  ) {
+    id
+    storefront_config
+  }
+}
+`;
+
+export const getPartnerSplashQuery = `
+query GetPartnerSplash($username: String!) {
+  partners(where: {username: {_eq: $username}}, limit: 1) {
+    store_name
+    store_banner
+  }
+}
+`;
+
 export const getPartnerAndOffersQuery = `
 query GetPartnerAndOffersQuery($id: uuid! , $offer_types: [String!]) {
   partners(where: {id: {_eq: $id}}) {
+    username
     district
     location
     delivery_status
@@ -136,10 +200,12 @@ query GetPartnerAndOffersQuery($id: uuid! , $offer_types: [String!]) {
     footnote
     status
     store_name
+    store_tagline
     is_shop_open
     currency
     place_id
     theme
+    petpooja_restaurant_id
     gst_no
     gst_percentage
     geo_location
@@ -148,25 +214,25 @@ query GetPartnerAndOffersQuery($id: uuid! , $offer_types: [String!]) {
     delivery_rate
     business_type
     delivery_rules
-    menus(where: {
-    deletion_status: {_eq: 0},
-    is_available: {_eq: true},
-    _and: [
-      {
-        category: {
-          _or: [
-            {is_active: {_eq: true}},
-            {name: {_eq: "custom"}}
-          ]
-        }
-      }
-    ]
-  }) {
+    delivery_rules
+    hide_unavailable
+    upi_id
+    show_payment_qr
+    post_payment_message
+    cashfree_merchant_id
+    accept_payments_via_cashfree
+    accept_cod
+    price_adjustment
+    subscription_details
+    storefront_settings
+    timezone
+    menus(where: { deletion_status: {_eq: 0} }) {
       category {
         name
         id
         priority
         is_active
+        visibility_config
       }
       priority
       description
@@ -175,9 +241,12 @@ query GetPartnerAndOffersQuery($id: uuid! , $offer_types: [String!]) {
       image_url
       is_top
       is_available
+      is_veg
+      tags
       is_price_as_per_size
       name
       price
+      visibility_config
       offers(where: {_and: [{ offer_type : { _in : $offer_types } } ,{end_time: {_gt: "now()"}}, {deletion_status: {_eq: 0}}]}) {
         offer_price
       }
@@ -186,6 +255,11 @@ query GetPartnerAndOffersQuery($id: uuid! , $offer_types: [String!]) {
         stock_type
         show_stock
       }
+      pp_id
+      delivery_price
+      show_on_delivery
+      show_on_takeaway
+      tax_inclusive
     }
     offers(where: {_and: [{ offer_type : { _in : $offer_types } } ,{end_time: {_gt: "now()"}}, {deletion_status: {_eq: 0}}]}) {
       end_time
@@ -204,6 +278,15 @@ query GetPartnerAndOffersQuery($id: uuid! , $offer_types: [String!]) {
       offer_type
       start_time
       variant
+    }
+    notices(where: {is_active: {_eq: true}, _or: [{expires_at: {_is_null: true}}, {expires_at: {_gt: "now()"}}]}, order_by: {priority: asc_nulls_last}) {
+      id
+      image_url
+      type
+      show_always
+      button_text
+      button_link
+      priority
     }
   }
 }
@@ -236,6 +319,45 @@ export const getAllPartnerUpiIdsQuery = `
   }
 `;
 
+export const getPartnerLegalByUsernameQuery = `
+  query GetPartnerLegalByUsername($username: String!) {
+    partners(where: {username: {_eq: $username}}, limit: 1) {
+      id
+      username
+      store_name
+      official_name
+      about_us
+      operating_address
+      official_email_id
+      official_phone_number
+      phone
+      email
+      theme
+    }
+  }
+`;
+
+export const getPartnerInfoByUsernameQuery = `
+  query GetPartnerInfoByUsername($username: String!) {
+    partners(where: {username: {_eq: $username}}, limit: 1) {
+      id
+      username
+      store_name
+      store_tagline
+      store_banner
+      description
+      phone
+      country_code
+      whatsapp_numbers
+      social_links
+      location
+      place_id
+      theme
+      storefront_settings
+    }
+  }
+`;
+
 export const getPartnerSubscriptionQuery = `
 query GetLastSubscription($partnerId: uuid!) {
   partner_subscriptions(
@@ -263,6 +385,8 @@ export const updatePartnerMutation = `
       status
       delivery_status
       upi_id
+      show_payment_qr
+      post_payment_message
       store_banner
       place_id
       theme
@@ -272,6 +396,78 @@ export const updatePartnerMutation = `
       gst_no
       gst_percentage
       whatsapp_numbers
+      hide_unavailable
+      updated_at
+      fssai_licence_no
+      location_details
+      phone
+      location
+      geo_location
+      social_links
+      footnote
+      has_seen_tour
+      delivery_rules
+      cashfree_merchant_id
+      accept_payments_via_cashfree
+      accept_cod
+      storefront_settings
+      official_name
+      about_us
+      operating_address
+      official_email_id
+      official_phone_number
+    }
+  }
+`;
+
+
+export async function updatePartner(id: string , updates: Record<string, any>) {
+  const { fetchFromHasura } = await import("@/lib/hasuraClient");
+  return fetchFromHasura(updatePartnerMutation, {
+    id,
+    updates: { ...updates, updated_at: new Date().toISOString() },
+  });
+}
+
+export const getPartnerByEmailQuery = `
+  query GetPartnerByEmail($email: String!) {
+    partners(where: {email: {_eq: $email}}) {
+      id
+      email
+  }
+  }
+`;
+
+export const getPartnerByPpidOrEmailQuery = `
+  query GetPartnerByPpidOrEmail($petpooja_restaurant_id: String!, $email: String!) {
+    partners(where: {
+      _or: [
+        { petpooja_restaurant_id: { _eq: $petpooja_restaurant_id } },
+        { email: { _eq: $email } }
+      ]
+    }) {
+      id
+      petpooja_restaurant_id
+      email
+    }
+  }
+`;
+
+export const createPpPartnerMutation = `
+  mutation CreatePpPartner($name: String!, $email: String!, $password: String!, $petpooja_restaurant_id: String!, $subscription_details: jsonb!, $theme: json!) {
+    insert_partners_one(object: {
+      name: $name,
+      email: $email,
+      password: $password,
+      petpooja_restaurant_id: $petpooja_restaurant_id,
+      subscription_details: $subscription_details,
+      theme: $theme,
+    }) {
+      id
+      email
+      subscription_details
+      petpooja_restaurant_id
+      theme
     }
   }
 `;
@@ -289,6 +485,12 @@ export interface Partner {
   description: string;
   phone?: string;
   district?: string;
+  petpooja_restaurant_id?: string;
+  username?: string;
+  geo_location?: {
+    type: string;
+    coordinates: [number, number];
+  } | string;
 }
 
 export interface UpdatePartnerStatusResponse {

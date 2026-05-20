@@ -1,0 +1,362 @@
+{
+    "international": [
+        {
+            "id": "free_plan",
+            "name": "Free",
+            "price": "Free",
+            "description": "Get your digital menu online for free",
+            "features": [
+                "Digital menu",
+                "Unlimited items & categories",
+                "1 QR code",
+                "Custom banner & logo",
+                "Basic scan analytics"
+            ],
+            "buttonText": "Get Free Menu",
+            "popular": false,
+            "period": "",
+            "period_days": -1,
+            "disabled": false,
+            "scan_limit": -1,
+            "limits": {
+                "max_qr_codes": 1,
+                "theme_customization": false,
+                "custom_banner": true,
+                "branding_removable": false,
+                "variants": true,
+                "ai_image_fetch": true,
+                "custom_username": true,
+                "google_business": "once",
+                "analytics": "basic",
+                "download_reports": false,
+                "offers": true,
+                "priority_support": false
+            }
+        },
+        {
+            "id": "intl_trial_30d",
+            "name": "Free Trial (30 days)",
+            "price": "Free",
+            "description": "Try ordering and delivery features risk-free for a month",
+            "features": [
+                "All features included (Digital Menu + Ordering + Delivery)",
+                "30 days validity"
+            ],
+            "buttonText": "Start Free Trial",
+            "popular": false,
+            "period": "",
+            "period_days": 30,
+            "disabled": true,
+            "features_enabled": {
+                "ordering": true,
+                "delivery": true
+            },
+            "scan_limit": -1
+        },
+        {
+            "id": "int_digital_monthly",
+            "rz_plan_id": "plan_SIjWQgXZj9I2Vx",
+            "name": "Digital Menu Monthly",
+            "price": "$19",
+            "description": "Essential digital menu for your restaurant",
+            "features": [
+                "Digital menu",
+                "Unlimited items",
+                "QR code generation",
+                "Unlimited edits",
+                "Manage availability",
+                "Manage priority",
+                "Google menu sync",
+                "Priority chat support"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/month",
+            "period_days": 30,
+            "disabled": false,
+            "scan_limit": -1
+        },
+        {
+            "id": "int_digital",
+            "rz_plan_id": "plan_SIjXPD8frrA8TZ",
+            "name": "Digital Menu Yearly",
+            "price": "$190",
+            "description": "Essential digital menu for your restaurant",
+            "features": [
+                "Digital menu",
+                "Unlimited items",
+                "QR code generation",
+                "Unlimited edits",
+                "Manage availability",
+                "Manage priority",
+                "Google menu sync",
+                "Priority chat support"
+            ],
+            "buttonText": "Get Started",
+            "popular": true,
+            "period": "/year",
+            "period_days": 365,
+            "disabled": false,
+            "scan_limit": -1,
+            "savings": "Save $38"
+        }
+    ],
+    "india": [
+        {
+            "id": "free_plan",
+            "name": "Free Menu",
+            "price": "Free",
+            "description": "Get your digital menu online for free",
+            "features": [
+                "Digital menu",
+                "Unlimited items & categories",
+                "1 QR code",
+                "Custom banner & logo",
+                "Basic scan analytics"
+            ],
+            "buttonText": "Get Free Menu",
+            "popular": false,
+            "period": "",
+            "period_days": -1,
+            "disabled": false,
+            "scan_limit": -1,
+            "limits": {
+                "max_qr_codes": 1,
+                "theme_customization": false,
+                "custom_banner": true,
+                "branding_removable": false,
+                "variants": true,
+                "ai_image_fetch": true,
+                "custom_username": true,
+                "google_business": "once",
+                "analytics": "basic",
+                "download_reports": false,
+                "offers": true,
+                "priority_support": false
+            }
+        },
+        {
+            "id": "in_trial_30d",
+            "name": "Free Trial (30 days)",
+            "price": "Free",
+            "description": "Try ordering and delivery features risk-free for a month",
+            "features": [
+                "All features included (Digital Menu + Ordering + Delivery)",
+                "30 days validity"
+            ],
+            "buttonText": "Start Free Trial",
+            "popular": false,
+            "period": "",
+            "period_days": 30,
+            "disabled": true,
+            "features_enabled": {
+                "ordering": true,
+                "delivery": true
+            },
+            "scan_limit": -1
+        },
+        {
+            "id": "in_trial",
+            "name": "Free Trial",
+            "price": "Free",
+            "description": "Try all features risk-free",
+            "features": [
+                "All features included (Digital Menu + Ordering)",
+                "20 days validity"
+            ],
+            "buttonText": "Get Free Menu",
+            "popular": false,
+            "period": "",
+            "period_days": 20,
+            "disabled": true,
+            "features_enabled": {
+                "ordering": true
+            },
+            "scan_limit": -1
+        },
+        {
+            "id": "in_digital_legacy",
+            "name": "Digital Menu (Legacy)",
+            "price": "₹1500",
+            "description": "Legacy digital menu plan",
+            "features": [
+                "Digital menu",
+                "Unlimited items",
+                "QR code generation",
+                "Unlimited edits",
+                "Manage availability",
+                "Manage priority",
+                "Google menu sync",
+                "Chat support"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/year",
+            "period_days": 365,
+            "disabled": true,
+            "scan_limit": -1
+        },
+        {
+            "id": "in_digital_monthly",
+            "rz_plan_id": "plan_S7E5JO7kPtwGnA",
+            "rz_plan_id_test": "plan_digital_mon_test",
+            "name": "Digital Menu Monthly",
+            "price": "₹299",
+            "description": "Essential, contactless digital menu",
+            "features": [
+                "Digital menu",
+                "Unlimited items",
+                "QR code generation",
+                "Unlimited edits",
+                "Manage availability",
+                "Manage priority",
+                "Google menu sync",
+                "Chat support"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/month",
+            "period_days": 30,
+            "disabled": false,
+            "scan_limit": -1
+        },
+        {
+            "id": "in_digital",
+            "rz_plan_id": "plan_S7EEdzZoy456iP",
+            "rz_plan_id_test": "plan_Rtr7NqpbsPBTq5",
+            "name": "Digital Menu Yearly",
+            "price": "₹2999",
+            "description": "Essential, contactless digital menu",
+            "features": [
+                "Digital menu",
+                "Unlimited items",
+                "QR code generation",
+                "Unlimited edits",
+                "Manage availability",
+                "Manage priority",
+                "Google menu sync",
+                "Chat support"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/year",
+            "period_days": 365,
+            "disabled": false,
+            "scan_limit": -1,
+            "savings": "Save ₹589"
+        },
+        {
+            "id": "in_digital_petpooja_monthly",
+            "rz_plan_id": "plan_SMFoIQL8elNn6D",
+            "rz_plan_id_test": "",
+            "name": "Digital Menu + Petpooja Integration",
+            "price": "₹999",
+            "description": "Digital menu with Petpooja POS integration",
+            "features": [
+                "Everything in Digital Menu",
+                "Petpooja POS integration",
+                "Auto menu sync from Petpooja",
+                "Real-time order push to Petpooja",
+                "Priority support"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/month",
+            "period_days": 30,
+            "disabled": false,
+            "scan_limit": -1
+        },
+        {
+            "id": "in_digital_petpooja",
+            "rz_plan_id": "plan_SMFpProjFxkC9H",
+            "rz_plan_id_test": "",
+            "name": "Digital Menu + Petpooja Integration",
+            "price": "₹9999",
+            "description": "Digital menu with Petpooja POS integration",
+            "features": [
+                "Everything in Digital Menu",
+                "Petpooja POS integration",
+                "Auto menu sync from Petpooja",
+                "Real-time order push to Petpooja",
+                "Priority support"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/year",
+            "period_days": 365,
+            "disabled": false,
+            "scan_limit": -1,
+            "savings": "Save ₹1989"
+        },
+        {
+            "id": "in_ordering_monthly",
+            "rz_plan_id": "plan_S7EBl1jqt0cf2x",
+            "rz_plan_id_test": "plan_ordering_mon_test",
+            "name": "Ordering Monthly",
+            "price": "₹499",
+            "description": "Accept orders directly from customers",
+            "features": [
+                "Everything in Digital Menu",
+                "Table ordering",
+                "KOT & Bill printing",
+                "WhatsApp integration",
+                "Unlimited offers"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/month + 2%",
+            "period_days": 30,
+            "disabled": true,
+            "features_enabled": {
+                "ordering": true
+            },
+            "scan_limit": -1
+        },
+        {
+            "id": "in_ordering",
+            "rz_plan_id": "plan_S7EHKPEHb4ZNAX",
+            "rz_plan_id_test": "plan_Rtr8hnnJoYJalf",
+            "name": "Ordering Yearly",
+            "price": "₹4999",
+            "description": "Accept orders directly from customers",
+            "features": [
+                "Everything in Digital Menu",
+                "Table ordering",
+                "KOT & Bill printing",
+                "WhatsApp integration",
+                "Unlimited offers"
+            ],
+            "buttonText": "Get Started",
+            "popular": true,
+            "period": "/year + 2%",
+            "period_days": 365,
+            "disabled": true,
+            "features_enabled": {
+                "ordering": true
+            },
+            "scan_limit": -1,
+            "savings": "Save ₹989"
+        },
+        {
+            "id": "in_billing_yearly",
+            "rz_plan_id": "plan_S7EIQi5QLj73Wm",
+            "rz_plan_id_test": "plan_billing_year_test",
+            "name": "Billing Yearly",
+            "price": "₹4999",
+            "description": "Advanced billing for efficient restaurant management",
+            "features": [
+                "Fully online and offline billing",
+                "Remote reports tracking",
+                "Multi-terminal billing",
+                "KOT and Bill printing with Bluetooth/USB",
+                "Real-time inventory sync"
+            ],
+            "buttonText": "Get Started",
+            "popular": false,
+            "period": "/year",
+            "period_days": 365,
+            "disabled": true,
+            "scan_limit": -1
+        }
+    ]
+}

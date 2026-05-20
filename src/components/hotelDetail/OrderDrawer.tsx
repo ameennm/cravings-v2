@@ -1,13 +1,14 @@
 "use client";
 import { HotelData } from "@/app/hotels/[...id]/page";
 import { Styles } from "@/screens/HotelMenuPage_v2";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import useOrderStore from "@/store/orderStore";
 import { toast } from "sonner";
 import { usePathname } from "next/navigation";
 import { FeatureFlags, getFeatures } from "@/lib/getFeatures";
 import { QrGroup } from "@/app/admin/qr-management/page";
 import PlaceOrderModal from "./placeOrder/PlaceOrderModal";
+import PlaceOrderModalV2 from "./placeOrder/PlaceOrderModalV2";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import path from "path/win32";
 import { useQrDataStore } from "@/store/qrDataStore";
@@ -16,47 +17,122 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2 } from "lucide-react";
-
-const bottomNavFilter = ["PETRAZ", "HENZU"];
+import {
+  validatePhoneNumber,
+  getPhoneValidationError,
+} from "@/lib/getUserCountry";
+import { getPhoneDigitsForCountry } from "@/lib/countryPhoneMap";
+import { useWhatsAppOtp } from "@/hooks/useWhatsAppOtp";
+import { OtpInput } from "@/components/ui/otp-input";
 
 export const getGstAmount = (price: number, gstPercentage: number) => {
   return (price * gstPercentage) / 100;
 };
 
+export const calculateGstForItems = (
+  items: { price: number; quantity: number; tax_inclusive?: boolean }[],
+  gstPercentage: number,
+) => {
+  if (!gstPercentage || !items?.length) return { totalGst: 0, additionalGst: 0 };
+
+  let exclusiveTotal = 0;
+  let inclusiveTotal = 0;
+
+  for (const item of items) {
+    const amount = item.price * item.quantity;
+    if (item.tax_inclusive) {
+      inclusiveTotal += amount;
+    } else {
+      exclusiveTotal += amount;
+    }
+  }
+
+  const gstOnExclusive = (exclusiveTotal * gstPercentage) / 100;
+  const gstOnInclusive = (inclusiveTotal * gstPercentage) / (100 + gstPercentage);
+
+  return {
+    totalGst: gstOnExclusive + gstOnInclusive,
+    additionalGst: gstOnExclusive,
+  };
+};
+
 export const calculateDeliveryDistanceAndCost = async (
-  hotelData: HotelData
+  hotelData: HotelData,
+  explicitCoords?: { lat: number; lng: number } | null,
 ) => {
   const { setDeliveryInfo } = useOrderStore.getState();
 
   try {
-    const userCoordsStr = localStorage?.getItem("user-location-store");
-    if (!userCoordsStr) return;
+    let userLat: number | undefined;
+    let userLng: number | undefined;
 
-    const userLocationData = JSON.parse(userCoordsStr);
+    // Prefer the explicit delivery-address coords (passed from PlaceOrderModal's
+    // address picker) over the customer's current GPS location stored in
+    // `user-location-store`. The two can diverge: the customer's phone may be
+    // at home while they're sending food to a different address — the radius
+    // check must run against the *delivery* point, not the customer's phone.
     if (
-      !userLocationData.state?.coords ||
-      typeof userLocationData.state.coords.lng !== "number" ||
-      typeof userLocationData.state.coords.lat !== "number"
+      explicitCoords &&
+      typeof explicitCoords.lat === "number" &&
+      typeof explicitCoords.lng === "number"
+    ) {
+      userLat = explicitCoords.lat;
+      userLng = explicitCoords.lng;
+    } else {
+      let userCoordsStr: string | null = null;
+      try {
+        userCoordsStr = localStorage?.getItem("user-location-store");
+      } catch {
+        return;
+      }
+      if (!userCoordsStr) return;
+
+      const userLocationData = JSON.parse(userCoordsStr);
+      if (
+        !userLocationData.state?.coords ||
+        typeof userLocationData.state.coords.lng !== "number" ||
+        typeof userLocationData.state.coords.lat !== "number"
+      ) {
+        return;
+      }
+      userLng = userLocationData.state.coords.lng;
+      userLat = userLocationData.state.coords.lat;
+    }
+
+    const restaurantCoords = hotelData?.geo_location?.coordinates;
+    if (
+      !restaurantCoords ||
+      !Array.isArray(restaurantCoords) ||
+      restaurantCoords.length < 2 ||
+      typeof restaurantCoords[0] !== "number" ||
+      typeof restaurantCoords[1] !== "number" ||
+      (restaurantCoords[0] === 0 && restaurantCoords[1] === 0)
     ) {
       return;
     }
 
-    const restaurantCoords = hotelData?.geo_location?.coordinates;
-    if (!restaurantCoords) return;
+    if (typeof userLat !== "number" || typeof userLng !== "number") return;
 
-    const userLocation = [
-      userLocationData.state.coords.lng,
-      userLocationData.state.coords.lat,
-    ];
+    // Validate coordinate ranges (lng: -180 to 180, lat: -90 to 90)
+    if (
+      userLng < -180 || userLng > 180 ||
+      userLat < -90 || userLat > 90 ||
+      (userLng === 0 && userLat === 0)
+    ) {
+      return;
+    }
+
+    const userLocation = [userLng, userLat];
 
     const mapboxToken = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
     if (!mapboxToken) return;
 
     const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${userLocation.join(
-      ","
+      ",",
     )};${restaurantCoords.join(",")}?access_token=${mapboxToken}`;
 
     const response = await fetch(url);
+    if (!response.ok) return;
     const data = await response.json();
 
     if (!data.routes || data.routes.length === 0) return;
@@ -64,7 +140,7 @@ export const calculateDeliveryDistanceAndCost = async (
     const exactDistance = data.routes[0].distance / 1000;
     // Ceil the distance for whole kilometer charging
     // const distanceInKm = Math.ceil(exactDistance);
-    const distanceInKm = exactDistance
+    const distanceInKm = exactDistance;
     const deliveryRate = hotelData?.delivery_rate || 0;
 
     const {
@@ -91,17 +167,23 @@ export const calculateDeliveryDistanceAndCost = async (
 
     if (is_fixed_rate) {
       calculatedCost = deliveryRate;
-    } else if (delivery_mode === "advanced" && delivery_ranges && delivery_ranges.length > 0) {
+    } else if (
+      delivery_mode === "advanced" &&
+      delivery_ranges &&
+      delivery_ranges.length > 0
+    ) {
       // Advanced mode: Range-based pricing
       const applicableRange = delivery_ranges.find(
-        (range) => distanceInKm >= range.from_km && distanceInKm <= range.to_km
+        (range) => distanceInKm >= range.from_km && distanceInKm <= range.to_km,
       );
-      
+
       if (applicableRange) {
         calculatedCost = applicableRange.rate;
       } else {
         // If no range matches, find the highest range and apply its rate
-        const sortedRanges = [...delivery_ranges].sort((a, b) => b.to_km - a.to_km);
+        const sortedRanges = [...delivery_ranges].sort(
+          (a, b) => b.to_km - a.to_km,
+        );
         if (sortedRanges.length > 0 && distanceInKm > sortedRanges[0].to_km) {
           // Beyond all ranges, use the default delivery rate per km
           calculatedCost = distanceInKm * deliveryRate;
@@ -110,7 +192,11 @@ export const calculateDeliveryDistanceAndCost = async (
           calculatedCost = 0;
         }
       }
-    } else if ((delivery_mode === "basic" || !delivery_mode) && first_km_range && first_km_range.km > 0) {
+    } else if (
+      (delivery_mode === "basic" || !delivery_mode) &&
+      first_km_range &&
+      first_km_range.km > 0
+    ) {
       // Basic mode or legacy format: First KM + per km pricing
       if (distanceInKm <= first_km_range.km) {
         calculatedCost = first_km_range.rate;
@@ -143,12 +229,16 @@ const OrderDrawer = ({
   tableNumber,
   qrId,
   qrGroup,
+  hasBottomNav = false, // Added prop
+  v3Style = false,
 }: {
   styles: Styles;
   hotelData: HotelData;
   tableNumber?: number;
   qrId?: string;
   qrGroup?: QrGroup | null;
+  hasBottomNav?: boolean; // Added type
+  v3Style?: boolean;
 }) => {
   const {
     userAddress,
@@ -170,19 +260,46 @@ const OrderDrawer = ({
   const pathname = usePathname();
   const [isQrScan, setIsQrScan] = useState(false);
   const [features, setFeatures] = useState<FeatureFlags | null>(null);
-  const [isMoveUp, setMoveUp] = useState(true);
-  const [lastScrollY, setLastScrollY] = useState(0);
-  const isBottomNavHidden = bottomNavFilter.some((filter) =>
-    pathname.includes(filter)
-  );
 
   // Client timezone (used for formatting times in messages)
-  const tz = typeof window !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
+  const tz =
+    typeof window !== "undefined"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : "UTC";
 
   // Login modal state
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState("");
+  const [otp, setOtp] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const {
+    step: otpStep,
+    isSending,
+    isVerifying,
+    error: otpError,
+    sendOtp,
+    verifyOtp,
+    reset: resetOtp,
+  } = useWhatsAppOtp(hotelData?.id);
+
+  // Only require OTP if whatsappnotifications is enabled, not on /login page, and not a table order
+  const isLoginPage = pathname === "/login";
+  const requireOtp =
+    !isLoginPage &&
+    !isQrScan &&
+    !!features?.whatsappnotifications?.access &&
+    !!features?.whatsappnotifications?.enabled;
+
+  // Reset OTP state when modal opens
+  const wasLoginOpen = useRef(false);
+  useEffect(() => {
+    if (showLoginModal && !wasLoginOpen.current) {
+      resetOtp();
+      setOtp("");
+      setPhoneNumber("");
+    }
+    wasLoginOpen.current = showLoginModal;
+  }, [showLoginModal, resetOtp]);
 
   useEffect(() => {
     setIsQrScan(pathname.includes("qrScan") && !!qrId && !(tableNumber === 0));
@@ -191,43 +308,66 @@ const OrderDrawer = ({
   useEffect(() => {
     if (hotelData) {
       setFeatures(getFeatures(hotelData?.feature_flags as string));
+      const current = useOrderStore.getState().deliveryInfo;
       setDeliveryInfo({
-        distance: deliveryInfo?.distance || 0,
-        cost: deliveryInfo?.cost || 0,
-        ratePerKm: deliveryInfo?.ratePerKm || 0,
-        isOutOfRange: deliveryInfo?.isOutOfRange || false,
+        distance: current?.distance || 0,
+        cost: current?.cost || 0,
+        ratePerKm: current?.ratePerKm || 0,
+        isOutOfRange: current?.isOutOfRange || false,
         minimumOrderAmount:
           hotelData?.delivery_rules?.minimum_order_amount || 0,
       });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hotelData]);
 
   useEffect(() => {
     setOpenPlaceOrderModal(false);
-  }, [setOpenPlaceOrderModal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    setOpenDrawerBottom((items?.length || 0) > 0 ? true : false);
-    if (isBottomNavHidden && (items?.length || 0) > 0) {
-      setMoveUp(true);
-    }
-  }, [items, setOpenDrawerBottom]);
+    const totalQty = items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+    setOpenDrawerBottom(totalQty > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
 
   const calculateGrandTotal = () => {
     const baseTotal =
       items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
-    let grandTotal = baseTotal;
 
-    if (hotelData?.gst_percentage) {
-      grandTotal += getGstAmount(baseTotal, hotelData.gst_percentage);
-    }
+    let grandTotal = baseTotal;
 
     if (qrGroup?.extra_charge) {
       grandTotal += getExtraCharge(
         items || [],
         qrGroup.extra_charge,
-        qrGroup.charge_type || "FLAT_FEE"
+        qrGroup.charge_type || "FLAT_FEE",
       );
+    }
+
+    if (tableNumber === 0 && hotelData?.delivery_rules?.parcel_charge) {
+      const chargeType = hotelData.delivery_rules.parcel_charge_type || "fixed";
+      if (chargeType === "itemwise") {
+        const defaultCharge = hotelData.delivery_rules.parcel_charge || 0;
+        const customCharges = hotelData.delivery_rules.parcel_charge_items || {};
+        grandTotal += (items || []).reduce((acc, item) => {
+          const baseId = item.id.split("|")[0];
+          const charge = customCharges[baseId] ?? defaultCharge;
+          return acc + charge * item.quantity;
+        }, 0);
+      } else {
+        const itemCount =
+          items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+        grandTotal +=
+          chargeType === "variable"
+            ? itemCount * hotelData.delivery_rules.parcel_charge
+            : hotelData.delivery_rules.parcel_charge;
+      }
+    }
+
+    if (hotelData?.gst_percentage) {
+      grandTotal += getGstAmount(baseTotal, hotelData.gst_percentage);
     }
 
     return grandTotal.toFixed(2);
@@ -235,22 +375,28 @@ const OrderDrawer = ({
 
   const getWhatsappLink = (orderId?: string) => {
     // First try to get order ID from function parameter, then from localStorage, then from order store
-    const finalOrderId = orderId || localStorage?.getItem('last-order-id') || useOrderStore.getState().orderId;
+    const finalOrderId =
+      orderId ||
+      localStorage?.getItem("last-order-id") ||
+      useOrderStore.getState().orderId;
     const savedAddress = userAddress || "N/A";
     const selectedWhatsAppNumber = localStorage?.getItem(
-      `hotel-${hotelData.id}-whatsapp-area`
+      `hotel-${hotelData.id}-whatsapp-area`,
     );
     const selectedArea = localStorage?.getItem(
-      `hotel-${hotelData.id}-selected-area`
+      `hotel-${hotelData.id}-selected-area`,
     );
 
     const currentSelectedArea = selectedArea || "";
 
     // Get location from localStorage or from the order store
     let locationLink = "";
-    const userLocationData = localStorage?.getItem("user-location-store") || 
-      JSON.stringify({ state: { coords: useOrderStore.getState().coordinates } });
-    
+    const userLocationData =
+      localStorage?.getItem("user-location-store") ||
+      JSON.stringify({
+        state: { coords: useOrderStore.getState().coordinates },
+      });
+
     if (userLocationData) {
       try {
         const location = JSON.parse(userLocationData);
@@ -265,24 +411,63 @@ const OrderDrawer = ({
 
     const baseTotal =
       items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
-    const gstAmount = hotelData?.gst_percentage
-      ? getGstAmount(baseTotal, hotelData.gst_percentage)
-      : 0;
     const qrCharge = qrGroup?.extra_charge
       ? getExtraCharge(
           items || [],
           qrGroup.extra_charge,
-          qrGroup.charge_type || "FLAT_FEE"
+          qrGroup.charge_type || "FLAT_FEE",
         )
       : 0;
+    const hideDeliveryCharge = hotelData?.delivery_rules?.hide_delivery_charge ?? false;
     const deliveryCharge =
       !isQrScan &&
       orderType === "delivery" &&
       deliveryInfo?.cost &&
-      !deliveryInfo?.isOutOfRange
+      !deliveryInfo?.isOutOfRange &&
+      !hideDeliveryCharge
         ? deliveryInfo.cost
         : 0;
-    const grandTotal = baseTotal + gstAmount + qrCharge + deliveryCharge;
+    const parcelChargeType =
+      hotelData?.delivery_rules?.parcel_charge_type || "fixed";
+    const parcelItemCount =
+      items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+    let parcelCharge = 0;
+    if (tableNumber === 0 && hotelData?.delivery_rules?.parcel_charge) {
+      if (parcelChargeType === "itemwise") {
+        const defCharge = hotelData.delivery_rules.parcel_charge || 0;
+        const custCharges = hotelData.delivery_rules.parcel_charge_items || {};
+        parcelCharge = (items || []).reduce((acc, item) => {
+          const baseId = item.id.split("|")[0];
+          const charge = custCharges[baseId] ?? defCharge;
+          return acc + charge * item.quantity;
+        }, 0);
+      } else {
+        parcelCharge = parcelChargeType === "variable"
+          ? parcelItemCount * hotelData.delivery_rules.parcel_charge
+          : hotelData.delivery_rules.parcel_charge;
+      }
+    }
+    const gstAmount = hotelData?.gst_percentage
+      ? getGstAmount(baseTotal, hotelData.gst_percentage)
+      : 0;
+    const currentOrderData = useOrderStore.getState().order;
+    const orderDiscounts = currentOrderData?.discounts || [];
+    const discountAmount = orderDiscounts.reduce(
+      (total: number, discount: any) => {
+        return total + (discount.savings || 0);
+      },
+      0,
+    );
+
+    const grandTotal = Math.max(
+      0,
+      baseTotal +
+        qrCharge +
+        deliveryCharge +
+        parcelCharge +
+        gstAmount -
+        discountAmount,
+    );
 
     const hasMultiWhatsapp = getFeatures(hotelData?.feature_flags || "")
       ?.multiwhatsapp?.enabled;
@@ -292,73 +477,101 @@ const OrderDrawer = ({
       currentSelectedArea &&
       currentSelectedArea.trim() !== "";
 
-  const showTableLabel = hotelData?.id !== '33f5474e-4644-4e47-a327-94684c71b170'; // Krishnakripa Residency
-  const nowTime = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date());
-  const whatsappMsg = `
-    *🍽️ Order Details 🍽️*
-    
-    *Order ID:* ${finalOrderId ? finalOrderId.slice(0, 8) : 'N/A'}
-    ${
+    const showTableLabel =
+      hotelData?.id !== "33f5474e-4644-4e47-a327-94684c71b170"; // Krishnakripa Residency
+    const nowTime = new Intl.DateTimeFormat("en-GB", {
+      hour: "numeric",
+      minute: "numeric",
+      hour12: true,
+      timeZone: tz,
+    }).format(new Date());
+
+    const currentOrder = useOrderStore.getState().order;
+    const displayId =
+      currentOrder?.id === finalOrderId ? currentOrder?.display_id : null;
+    const dateParts = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric",
+      month: "short",
+    }).formatToParts(new Date());
+    const day = dateParts.find((p) => p.type === "day")?.value;
+    const month = dateParts.find((p) => p.type === "month")?.value;
+
+    const shortId =
+      displayId ||
+      (finalOrderId ? finalOrderId.slice(0, 4).toUpperCase() : "N/A");
+    const formattedOrderId = `${shortId}-${month} ${day}`;
+
+    const headerLine =
+      hotelData?.id === "7eb04e2d-9c20-42ba-a6b6-fce8019cad5f"
+        ? "*Order Details*"
+        : "*🍽️ Order Details 🍽️*";
+    const tableLine =
       (tableNumber ?? 0) > 0
         ? `${showTableLabel ? "*Table:* " : ""}${qrData?.table_name || tableNumber}`
-        : `*Order Type:* ${orderType || "Delivery"}`
-    }
-    ${
-      shouldShowHotelLocation
-        ? `\n*Hotel Location:* ${currentSelectedArea.toUpperCase()}`
-        : ""
-    }
-    ${
-      orderType === "delivery"
-        ? `\n*Delivery Address:* ${savedAddress}${locationLink}`
-        : ""
-    }
-    ${
-      (user as User)?.phone ? `\n*Customer Phone:* ${(user as User).phone} \n` : ""  
-    }
-*Time:* ${nowTime}
-    
-    *📋 Order Items:*
-    ${items
-      ?.map(
-        (item, index) =>
-          `${index + 1}. ${item.name} (${item.category.name})
-       ➤ Qty: ${item.quantity} × ${hotelData.currency}${item.price.toFixed(
-            2
-          )} = ${hotelData.currency}${(item.price * item.quantity).toFixed(2)}`
-      )
-      .join("\n\n")}
-    
-    *Subtotal:* ${hotelData.currency}${baseTotal.toFixed(2)}
-    
-    ${
+        : `*Order Type:* ${orderType || "Delivery"}`;
+    const itemsList =
+      items
+        ?.map(
+          (item, index) =>
+            `${index + 1}. ${item.name} (${item.category.name})\n   ➤ Qty: ${item.quantity} × ${hotelData.currency}${item.price.toFixed(2)} = ${hotelData.currency}${(item.price * item.quantity).toFixed(2)}`,
+        )
+        .join("\n\n") || "";
+
+    const billingLines = [
+      `*Subtotal:* ${hotelData.currency}${baseTotal.toFixed(2)}`,
       hotelData?.gst_percentage
-        ? `*${hotelData?.country === "United Arab Emirates" ? "VAT" : "GST"} (${hotelData.gst_percentage}%):* ${
-            hotelData.currency
-          }${gstAmount.toFixed(2)}`
-        : ""
-    }
-    
-    ${
+        ? `*${hotelData?.country === "United Arab Emirates" ? "VAT" : "GST"} (${hotelData.gst_percentage}%):* ${hotelData.currency}${gstAmount.toFixed(2)}`
+        : "",
       !isQrScan &&
       orderType === "delivery" &&
       deliveryInfo?.cost &&
       !deliveryInfo?.isOutOfRange
-        ? `*Delivery Charge:* ${hotelData.currency}${deliveryInfo.cost.toFixed(
-            2
-          )}`
-        : ""
-    }
-    
-    ${
+        ? (hideDeliveryCharge
+          ? `_Extra delivery charges apply_`
+          : `*Delivery Charge:* ${hotelData.currency}${deliveryInfo.cost.toFixed(2)}`)
+        : "",
       qrGroup?.extra_charge
         ? `*${qrGroup.name}:* ${hotelData.currency}${qrCharge.toFixed(2)}`
-        : ""
-    }
-    
-    *Total Price:* ${hotelData.currency}${grandTotal.toFixed(2)}
-    ${orderNote ? `\n*📝 Note:* ${orderNote}` : ""}
-    `;
+        : "",
+      parcelCharge > 0
+        ? `*Parcel Charge:* ${hotelData.currency}${parcelCharge.toFixed(2)}`
+        : "",
+      discountAmount > 0
+        ? `*Discount:* -${hotelData.currency}${discountAmount.toFixed(2)}`
+        : "",
+      `*Total Price:* ${hotelData.currency}${grandTotal.toFixed(2)}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const infoLines = [
+      `*Order ID:* ${formattedOrderId}`,
+      tableLine,
+      shouldShowHotelLocation
+        ? `*Hotel Location:* ${currentSelectedArea.toUpperCase()}`
+        : "",
+      orderType === "delivery"
+        ? `*Delivery Address:* ${savedAddress}${locationLink}`
+        : "",
+      (user as User)?.phone ? `*Customer Phone:* ${(user as User).phone}` : "",
+      `*Time:* ${nowTime}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const whatsappMsg = [
+      headerLine,
+      "",
+      infoLines,
+      "",
+      "*📋 Order Items:*",
+      itemsList,
+      "",
+      billingLines,
+      orderNote ? `\n*📝 Note:* ${orderNote}` : "",
+    ]
+      .filter((line) => line !== undefined)
+      .join("\n");
 
     const number =
       selectedWhatsAppNumber ||
@@ -373,6 +586,9 @@ const OrderDrawer = ({
 
   // Modified: Intercept "View Order" click
   const handlePlaceOrder = async () => {
+    // Close search overlay if open
+    window.dispatchEvent(new CustomEvent("close-search-overlay"));
+
     if (!user) {
       // Show full-screen login modal
       setShowLoginModal(true);
@@ -385,22 +601,27 @@ const OrderDrawer = ({
     }
   };
 
-  // Handle login and proceed
-  const handleLoginAndProceed = async () => {
-    if (!phoneNumber || phoneNumber.length < 10) {
-      toast.error("Please enter a valid 10-digit phone number");
+  const handleDirectLogin = async () => {
+    const countryCode = hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+    const phoneDigits = getPhoneDigitsForCountry(countryCode);
+
+    if (!phoneNumber || !validatePhoneNumber(phoneNumber, countryCode)) {
+      toast.error(getPhoneValidationError(countryCode));
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const success = await signInWithPhone(phoneNumber, hotelData.id);
+      const success = await signInWithPhone(phoneNumber, hotelData.id, {
+        country: hotelData?.country || "India",
+        countryCode,
+        callingCode: hotelData?.country_code || "+91",
+        phoneDigits,
+      });
       if (success) {
         toast.success("Logged in successfully!");
         setShowLoginModal(false);
         setPhoneNumber("");
-
-        // Now open the PlaceOrderModal
         setOpenPlaceOrderModal(true);
         setOpenOrderDrawer(false);
         setOpenDrawerBottom(false);
@@ -408,155 +629,397 @@ const OrderDrawer = ({
         toast.error("Login failed. Please try again.");
       }
     } catch (error) {
-      toast.error("Something went wrong. Please try again.");
-      console.error(error);
+      toast.error(error instanceof Error ? error.message : "Login failed");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  useEffect(() => {
-    const handleScroll = () => {
-      const currentScrollY = window.scrollY;
+  const handleSendOtp = async () => {
+    const countryCode = hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+    const phoneDigits = getPhoneDigitsForCountry(countryCode);
 
-      if (currentScrollY > lastScrollY && currentScrollY > 100) {
-        if ((items?.length ?? 0) > 0 && isBottomNavHidden) {
-          setMoveUp(true);
-        } else {
-          setMoveUp(false);
-        }
-      } else if (currentScrollY < lastScrollY) {
-        setMoveUp(true);
+    if (!phoneNumber || !validatePhoneNumber(phoneNumber, countryCode)) {
+      toast.error(getPhoneValidationError(countryCode));
+      return;
+    }
+
+    try {
+      const fullPhone = `${hotelData?.country_code || "+91"}${phoneNumber}`;
+      await sendOtp(fullPhone);
+      toast.success("OTP sent to your WhatsApp!");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to send OTP");
+    }
+  };
+
+  const handleVerifyAndProceed = async () => {
+    if (otp.length !== 6) {
+      toast.error("Please enter a 6-digit OTP");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await verifyOtp(otp);
+
+      const countryCode = hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+      const phoneDigits = getPhoneDigitsForCountry(countryCode);
+
+      const success = await signInWithPhone(phoneNumber, hotelData.id, {
+        country: hotelData?.country || "India",
+        countryCode,
+        callingCode: hotelData?.country_code || "+91",
+        phoneDigits,
+      });
+      if (success) {
+        toast.success("Logged in successfully!");
+        setShowLoginModal(false);
+        setPhoneNumber("");
+        setOtp("");
+
+        setOpenPlaceOrderModal(true);
+        setOpenOrderDrawer(false);
+        setOpenDrawerBottom(false);
+      } else {
+        toast.error("Login failed. Please try again.");
       }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Verification failed");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
-      setLastScrollY(currentScrollY);
-    };
-
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, [lastScrollY]);
+  // Determine checkout style from partner theme
+  const partnerTheme = (() => {
+    const raw = (hotelData as any)?.theme;
+    if (!raw) return null;
+    if (typeof raw === "object") return raw as { checkoutStyle?: string };
+    try {
+      return JSON.parse(raw as string) as { checkoutStyle?: string };
+    } catch {
+      return null;
+    }
+  })();
+  const useV2Checkout = partnerTheme?.checkoutStyle === "v2";
 
   return (
     <>
       {/* Render PlaceOrderModal (controlled by store) */}
-      <PlaceOrderModal
-        qrGroup={qrGroup || null}
-        qrId={qrId || null}
-        getWhatsappLink={getWhatsappLink}
-        hotelData={hotelData}
-        tableNumber={tableNumber || 0}
-      />
+      {useV2Checkout ? (
+        <PlaceOrderModalV2
+          qrGroup={qrGroup || null}
+          qrId={qrId || null}
+          getWhatsappLink={getWhatsappLink}
+          hotelData={hotelData}
+          tableNumber={tableNumber || 0}
+          tableName={qrData?.table_name || undefined}
+          styles={styles}
+        />
+      ) : (
+        <PlaceOrderModal
+          qrGroup={qrGroup || null}
+          qrId={qrId || null}
+          getWhatsappLink={getWhatsappLink}
+          hotelData={hotelData}
+          tableNumber={tableNumber || 0}
+          tableName={qrData?.table_name || undefined}
+          styles={styles}
+        />
+      )}
 
       {/* Bottom Drawer */}
-      <div
-        style={{ ...styles.border }}
-        className={`fixed ${
-          isMoveUp
-            ? isBottomNavHidden
-              ? "bottom-24 sm:bottom-0"
-              : "bottom-16 sm:bottom-0"
-            : "bottom-0"
-        } z-[200] left-1/2 -translate-x-1/2 transition-all duration-300 ${
-          !open_drawer_bottom
-            ? "translate-y-[200%]"
-            : isBottomNavHidden
-            ? "translate-y-full"
-            : "translate-y-0"
-        } lg:max-w-[50%] bg-white text-black w-full px-[8%] py-6 rounded-t-[35px] bottom-bar-shadow flex items-center justify-between`}
-      >
-        <div>
-          <div className="flex gap-2 items-center font-black text-xl">
-            <div>PRICE :</div>
-            <div style={{ color: styles.accent }}>
-              {hotelData.currency}
-              {items?.reduce((acc, item) => {
-                return acc + item.price * item.quantity;
-              }, 0) || 0}
+      {(() => {
+        const totalQty = items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+        const totalPrice = items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
+        if (totalQty === 0) return null;
+
+        if (v3Style) {
+          return (
+            <div
+              onClick={handlePlaceOrder}
+              className={`fixed left-0 right-0 z-[200] px-3 pb-2 transition-all duration-300 cursor-pointer ${
+                open_drawer_bottom ? "translate-y-0" : "translate-y-[200%]"
+              } bottom-0`}
+            >
+              <div className="mx-auto flex max-w-2xl items-center justify-between rounded-xl bg-emerald-600 px-4 py-3 text-white shadow-xl shadow-emerald-600/25 transition active:scale-[0.99]">
+                <div className="flex items-center gap-2.5">
+                  <div className="relative">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" x2="21" y1="6" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+                    <span className="absolute -top-1 -right-1.5 flex h-4 min-w-[14px] items-center justify-center rounded-full bg-white px-0.5 text-[9px] font-bold text-emerald-700">
+                      {totalQty}
+                    </span>
+                  </div>
+                  <span className="text-sm font-bold">
+                    {totalQty} item{totalQty > 1 ? "s" : ""} · {hotelData?.currency || "₹"}{totalPrice.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-0.5 text-sm font-bold">
+                  View Cart
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+                </div>
+              </div>
             </div>
-          </div>
-          <div className="flex gap-2 items-center text-sm text-black/70">
-            <div>Items :</div>
-            <div>{items?.length}</div>
-            {!isQrScan &&
-              orderType === "delivery" &&
-              deliveryInfo &&
-              items?.length &&
-              !deliveryInfo.isOutOfRange && (
-                <div className="ml-2">(Delivery)</div>
-              )}
-          </div>
-        </div>
+          );
+        }
 
-        <div
-          onClick={handlePlaceOrder}
-          style={{ color: styles.accent }}
-          className="font-black relative cursor-pointer"
-        >
-          View Order
-        </div>
-      </div>
+        return (
+          <div
+            onClick={handlePlaceOrder}
+            style={{
+              boxShadow: "0 -2px 16px rgba(0, 0, 0, 0.12)",
+              backgroundColor: styles.accent || "#ea580c",
+              color: "#ffffff",
+            }}
+            className={`fixed left-1/2 -translate-x-1/2 z-[200] w-[92%] max-w-md px-5 py-3.5 rounded-2xl flex items-center justify-between transition-all duration-300 cursor-pointer ${
+              open_drawer_bottom ? "translate-y-0" : "translate-y-[200%]"
+            } ${hasBottomNav ? "bottom-20" : "bottom-6"}`}
+          >
+            <span className="font-semibold text-sm whitespace-nowrap">
+              {totalQty} {totalQty === 1 ? "item" : "items"} | {hotelData?.currency || "₹"}{totalPrice.toFixed(2)}
+            </span>
+            <span className="font-bold text-sm whitespace-nowrap">View Cart</span>
+          </div>
+        );
+      })()}
 
-      {/* Full-Screen Login Modal (only shown when user is not logged in) */}
+      {/* Full-Screen Login Modal - Mobile First */}
       {showLoginModal && (
-        <div className="fixed inset-0 z-[70] bg-white flex flex-col">
-          <div className="flex items-center justify-between p-4 border-b">
-            <button
-              onClick={() => {
-                setShowLoginModal(false);
-                // setOpenOrderDrawer(true);
-                // setOpenDrawerBottom(false);
-              }}
-              className="p-2 rounded-full hover:bg-gray-100"
+        <div
+          className="fixed inset-0 z-[200] flex flex-col"
+          style={{
+            backgroundColor: styles.backgroundColor || "#fff",
+            color: styles.color || "#000",
+          }}
+        >
+          {/* Header Bar */}
+          <div
+            className="sticky top-0 z-10"
+            style={{
+              backgroundColor: styles.backgroundColor || "#fff",
+              borderBottom: `1px solid ${styles.color}15`,
+            }}
+          >
+            <div className="flex items-center justify-between px-4 pt-4">
+              <button
+                onClick={() => {
+                  if (otpStep === "otp" && requireOtp) {
+                    resetOtp();
+                    setOtp("");
+                  } else {
+                    setShowLoginModal(false);
+                  }
+                }}
+                className="p-2 -ml-2 rounded-full transition-all duration-200"
+                style={{ color: styles.color }}
+                aria-label={otpStep === "otp" && requireOtp ? "Back" : "Close"}
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d={otpStep === "otp" && requireOtp ? "M15 19l-7-7 7-7" : "M6 18L18 6M6 6l12 12"}
+                  />
+                </svg>
+              </button>
+              <h2
+                className="text-base font-semibold"
+                style={{ color: styles.color }}
+              >
+                {otpStep === "otp" && requireOtp ? "Verify OTP" : "Login to Continue"}
+              </h2>
+              <div className="w-9" />
+            </div>
+            <p
+              className="text-xs text-center pb-3 px-4"
+              style={{ color: `${styles.color}80` }}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-            <h2 className="text-lg font-semibold">Login to Continue</h2>
-            <div className="w-10" />
+              {otpStep === "otp"
+                ? `Enter the code sent to ${hotelData?.country_code || "+91"} ${phoneNumber}`
+                : "Please enter your phone number to place your order"}
+            </p>
           </div>
 
-          <div className="flex-1 p-6 space-y-6 overflow-y-auto">
-            <div>
-              <h3 className="text-xl font-bold">Welcome Back</h3>
-              <p className="text-gray-600 mt-1">
-                Please enter your phone number to review your order.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="phone">Phone Number</Label>
-              <Input
-                id="phone"
-                type="tel"
-                placeholder="Enter your 10-digit phone number"
-                value={phoneNumber}
-                onChange={(e) =>
-                  setPhoneNumber(e.target.value.replace(/\D/g, "").slice(0, 10))
-                }
-                autoFocus
-              />
-            </div>
-
-            <Button
-              className="w-full bg-black text-white"
-              disabled={isSubmitting}
-              onClick={handleLoginAndProceed}
-            >
-              {isSubmitting ? (
+          {/* Content Container */}
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-md mx-auto px-6 py-8 space-y-8">
+              {otpStep === "phone" || !requireOtp ? (
                 <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Logging In...
+                  {/* Phone Input */}
+                  <div className="space-y-3">
+                    <Label
+                      htmlFor="phone"
+                      className="text-sm font-semibold block"
+                      style={{ color: styles.color }}
+                    >
+                      Phone Number
+                      {hotelData?.country && (
+                        <span
+                          className="font-normal ml-2 text-xs"
+                          style={{ color: `${styles.color}80` }}
+                        >
+                          ({hotelData.country})
+                        </span>
+                      )}
+                    </Label>
+                    <div className="flex gap-3">
+                      <div
+                        className="flex items-center justify-center px-4 sm:px-5 rounded-2xl text-base font-bold border"
+                        style={{
+                          backgroundColor: `${styles.accent}15`,
+                          color: styles.accent,
+                          borderColor: `${styles.accent}30`,
+                        }}
+                      >
+                        {hotelData?.country_code || "+91"}
+                      </div>
+                      <Input
+                        id="phone"
+                        type="tel"
+                        placeholder="Enter your phone number"
+                        value={phoneNumber}
+                        onChange={(e) => {
+                          const countryCode =
+                            hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+                          const maxDigits = getPhoneDigitsForCountry(countryCode);
+                          setPhoneNumber(
+                            e.target.value.replace(/\D/g, "").slice(0, maxDigits),
+                          );
+                        }}
+                        autoFocus
+                        className="flex-1 rounded-2xl h-14 text-base px-4 sm:px-5 transition-all duration-200 placeholder:text-inherit placeholder:opacity-40"
+                        style={{
+                          backgroundColor: styles.backgroundColor,
+                          color: styles.color,
+                          borderColor: `${styles.color}20`,
+                          outline: "none",
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Send OTP / Continue Button */}
+                  <div className="space-y-3 pt-4">
+                    <button
+                      onClick={requireOtp ? handleSendOtp : handleDirectLogin}
+                      disabled={(requireOtp ? isSending : isSubmitting) || !phoneNumber}
+                      className="w-full px-6 py-4 rounded-full transition-all duration-300 font-semibold text-base disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]"
+                      style={{
+                        backgroundColor: `${styles.accent}18`,
+                        color: styles.accent,
+                        border: `1px solid ${styles.accent}30`,
+                      }}
+                    >
+                      {(requireOtp ? isSending : isSubmitting) ? (
+                        <span className="flex items-center justify-center gap-2">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                          {requireOtp ? "Sending OTP..." : "Logging in..."}
+                        </span>
+                      ) : (
+                        requireOtp ? "Send OTP" : "Continue"
+                      )}
+                    </button>
+
+                    <button
+                      onClick={() => setShowLoginModal(false)}
+                      className="w-full px-6 py-3.5 rounded-full bg-transparent transition-all duration-200 font-medium text-base"
+                      style={{
+                        color: styles.color,
+                        border: `1px solid ${styles.color}30`,
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+
+                  {/* Privacy Note */}
+                  <p
+                    className="text-xs text-center leading-relaxed pt-2"
+                    style={{ color: `${styles.color}80` }}
+                  >
+                    By continuing, you agree to our{" "}
+                    <span
+                      className="hover:underline cursor-pointer"
+                      style={{ color: styles.accent }}
+                    >
+                      Terms of Service
+                    </span>{" "}
+                    and{" "}
+                    <span
+                      className="hover:underline cursor-pointer"
+                      style={{ color: styles.accent }}
+                    >
+                      Privacy Policy
+                    </span>
+                  </p>
                 </>
               ) : (
-                "Continue"
-              )}
-            </Button>
+                <>
+                  {/* OTP Input */}
+                  <div className="space-y-3">
+                    <OtpInput
+                      value={otp}
+                      onChange={setOtp}
+                      accentColor={styles.accent}
+                    />
+                    {otpError && (
+                      <p className="text-sm text-red-500 text-center">{otpError}</p>
+                    )}
+                  </div>
 
-            <div className="text-sm text-gray-500 mt-4">
-              By continuing, you agree to our Terms of Service and Privacy Policy.
+                  {/* Verify Button */}
+                  <div className="space-y-3 pt-4">
+                    <button
+                      onClick={handleVerifyAndProceed}
+                      disabled={isVerifying || isSubmitting || otp.length !== 6}
+                      className="w-full px-6 py-4 rounded-full transition-all duration-300 font-semibold text-base disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]"
+                      style={{
+                        backgroundColor: `${styles.accent}18`,
+                        color: styles.accent,
+                        border: `1px solid ${styles.accent}30`,
+                      }}
+                    >
+                      {isVerifying || isSubmitting ? (
+                        <span className="flex items-center justify-center gap-2">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                          {isVerifying ? "Verifying OTP..." : "Logging in..."}
+                        </span>
+                      ) : (
+                        "Verify & Continue"
+                      )}
+                    </button>
+
+                    <div className="flex justify-between items-center">
+                      <button
+                        onClick={() => { resetOtp(); setOtp(""); }}
+                        className="text-sm font-medium transition-colors"
+                        style={{ color: `${styles.color}80` }}
+                      >
+                        Change Number
+                      </button>
+                      <button
+                        onClick={handleSendOtp}
+                        disabled={isSending}
+                        className="text-sm font-medium transition-colors disabled:opacity-50"
+                        style={{ color: styles.accent }}
+                      >
+                        {isSending ? "Sending..." : "Resend OTP"}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
+
         </div>
       )}
     </>

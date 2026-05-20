@@ -4,16 +4,22 @@ import { fetchFromHasura } from "@/lib/hasuraClient";
 import { Partner, Captain, useAuthStore } from "./authStore";
 import {
   getGstAmount,
+  calculateGstForItems,
 } from "@/components/hotelDetail/OrderDrawer";
 import {
   createOrderMutation,
   getOrdersOfPartnerQuery,
+  updateOrderMutation,
+  updateOrderItemsMutation,
 } from "@/api/orders";
 import { deleteBillMutation } from "@/api/pos";
 import { getNextOrderNumber, Order } from "./orderStore";
 import { v4 as uuidv4 } from "uuid";
+
+
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { getQrGroupForTable } from "@/lib/getQrGroupForTable";
+import { sanitizePrintText } from "@/lib/sanitizePrintText";
 import { QrGroup } from "@/app/admin/qr-management/page";
 import { toast } from "sonner";
 import { table } from "console";
@@ -25,6 +31,7 @@ interface QrCodeData {
   partner_id: string;
   no_of_scans: number;
   table_name?: string | null;
+
 }
 
 interface CartItem extends MenuItem {
@@ -40,22 +47,35 @@ export interface ExtraCharge {
   id: string;
 }
 
+export interface Discount {
+  id: string;
+  type: "percentage" | "flat" | "freebie";
+  value: number;
+  reason?: string;
+  freebie_item_count?: number;
+  freebie_item_ids?: string;
+}
+
 interface POSState {
   loading: boolean;
   setLoading: (loading: boolean) => void;
   cartItems: CartItem[];
   extraCharges: ExtraCharge[];
+  discounts: Discount[];
   totalAmount: number;
   userPhone: string | null;
   deliveryAddress?: string;
   setDeliveryAddress: (address: string) => void;
   setUserPhone: (phone: string | null) => void;
+  tables: { id: string; number: number; name?: string; }[];
   tableNumbers: number[];
   tableNumber: number | null;
   setTableNumber: (tableNumber: number | null) => void;
   tableName: string | null;
   setTableName: (tableName: string | null) => void;
-  paymentMethod?: "cash" | "card" | "upi";  
+  posOrderType: "dine-in" | "takeaway";
+  setPosOrderType: (type: "dine-in" | "takeaway") => void;
+  paymentMethod?: "cash" | "card" | "upi";
   setPaymentMethod: (method: "cash" | "card" | "upi") => void;
   addToCart: (item: MenuItem) => void;
   removeFromCart: (itemId: string) => void;
@@ -80,6 +100,8 @@ interface POSState {
   closeAllModalsAndPOS: () => void;
   addExtraCharge: (charge: Omit<ExtraCharge, "id">) => void;
   removeExtraCharge: (chargeId: string) => void;
+  addDiscount: (discount: Omit<Discount, "id">) => void;
+  removeDiscount: (discountId: string) => void;
   calculateTotalWithCharges: () => number;
   isCaptainOrder: boolean;
   setIsCaptainOrder: (isCaptain: boolean) => void;
@@ -95,6 +117,14 @@ interface POSState {
   orderNote: string;
   setOrderNote: (note: string) => void;
   refreshOrdersAfterUpdate: () => void;
+  updateOrderStatus: (orderId: string, status: string) => Promise<void>;
+  updateOrderPaymentMethod: (orderId: string, paymentMethod: string) => Promise<void>;
+  editingOrderId: string | null;
+  loadOrderIntoCart: (order: any) => void;
+  updateOrder: () => Promise<void>;
+  savedPrices: Record<string, number>;
+  setSavedPrice: (itemId: string, price: number) => void;
+  removeSavedPrice: (itemId: string) => void;
 }
 
 export const usePOSStore = create<POSState>((set, get) => ({
@@ -102,11 +132,13 @@ export const usePOSStore = create<POSState>((set, get) => ({
   setLoading: (loading: boolean) => set({ loading }),
   cartItems: [],
   extraCharges: [],
+  discounts: [],
   totalAmount: 0,
   order: null,
   userPhone: null,
   tableNumber: null,
   tableNumbers: [],
+  tables: [],
   postCheckoutModalOpen: false,
   editOrderModalOpen: false,
   cartModalOpen: false,
@@ -118,7 +150,29 @@ export const usePOSStore = create<POSState>((set, get) => ({
   orderNote: "",
   tableName: null,
   qrCodeData: [],
-  paymentMethod: "cash",
+  paymentMethod: undefined,
+  posOrderType: "dine-in",
+  editingOrderId: null,
+  savedPrices: {},
+
+  setSavedPrice: (itemId: string, price: number) => {
+    set((state) => ({
+      savedPrices: {
+        ...state.savedPrices,
+        [itemId]: price,
+      },
+    }));
+  },
+
+  removeSavedPrice: (itemId: string) => {
+    set((state) => {
+      const newSavedPrices = { ...state.savedPrices };
+      delete newSavedPrices[itemId];
+      return { savedPrices: newSavedPrices };
+    });
+  },
+
+  setPosOrderType: (type) => set({ posOrderType: type }),
 
   setPaymentMethod: (method) => {
     set({ paymentMethod: method });
@@ -139,7 +193,7 @@ export const usePOSStore = create<POSState>((set, get) => ({
         },
       });
     }
-    
+
   },
 
   setPostCheckoutModalOpen: (open) => {
@@ -151,7 +205,7 @@ export const usePOSStore = create<POSState>((set, get) => ({
   setEditOrderModalOpen: (open) => set({ editOrderModalOpen: open }),
   setCartModalOpen: (open) => set({ cartModalOpen: open }),
   closeAllModalsAndPOS: () => {
-    set({ 
+    set({
       postCheckoutModalOpen: false,
       editOrderModalOpen: false,
       cartModalOpen: false,
@@ -196,6 +250,7 @@ export const usePOSStore = create<POSState>((set, get) => ({
               partner_id
               no_of_scans
               table_name
+
             }
           }
         `,
@@ -205,7 +260,7 @@ export const usePOSStore = create<POSState>((set, get) => ({
         );
 
         // console.log("All QR codes for partner:", response.qr_codes);
-        
+
         if (!response.qr_codes || !Array.isArray(response.qr_codes)) {
           console.error("Invalid response format:", response);
           return;
@@ -213,26 +268,30 @@ export const usePOSStore = create<POSState>((set, get) => ({
 
         // Get all table numbers, including 0
         const qrCodes = response.qr_codes as QrCodeData[];
-        const tableNumbers = qrCodes
-          .filter((qr) => qr.table_number !== null && qr.table_number !== undefined)
+
+        const validQrs = qrCodes.filter((qr) =>
+          qr.table_number !== null &&
+          qr.table_number !== undefined &&
+          qr.table_number !== 0
+        );
+
+        const tableNumbers = validQrs
           .map((qr) => Number(qr.table_number))
-          .sort((a: number, b: number) => a - b); // Sort numerically
+          .sort((a: number, b: number) => a - b);
 
-        
+        const tables = validQrs
+          .map((qr) => ({
+            id: qr.id,
+            number: Number(qr.table_number),
+            name: qr.table_name || undefined
+          }))
+          .sort((a, b) => a.number - b.number);
 
-        // console.log("Extracted table numbers:", tableNumbers);
-        
-        if (tableNumbers.length === 0) {
-          console.warn("No table numbers found in qr_codes for partner:", partnerId);
-          // Log all QR codes that might have null table numbers
-          qrCodes.forEach((qr) => {
-            if (qr.table_number === null || qr.table_number === undefined) {
-              console.log("QR code with null/undefined table number:", qr);
-            }
-          });
+        if (tables.length === 0) {
+          console.warn("No active tables found for partner:", partnerId);
         }
 
-        set({ tableNumbers , qrCodeData: qrCodes || null });
+        set({ tableNumbers, tables, qrCodeData: qrCodes || null });
       } else {
         // For partners, use their own ID
         const partnerId = userData.id;
@@ -247,6 +306,8 @@ export const usePOSStore = create<POSState>((set, get) => ({
               table_number
               partner_id
               no_of_scans
+              table_name
+
             }
           }
         `,
@@ -261,12 +322,26 @@ export const usePOSStore = create<POSState>((set, get) => ({
         }
 
         const qrCodes = response.qr_codes as QrCodeData[];
-        const tableNumbers = qrCodes
-          .filter((qr) => qr.table_number !== null && qr.table_number !== undefined)
+
+        const validQrs = qrCodes.filter((qr) =>
+          qr.table_number !== null &&
+          qr.table_number !== undefined &&
+          qr.table_number !== 0
+        );
+
+        const tableNumbers = validQrs
           .map((qr) => Number(qr.table_number))
           .sort((a: number, b: number) => a - b);
 
-        set({ tableNumbers });
+        const tables = validQrs
+          .map((qr) => ({
+            id: qr.id,
+            number: Number(qr.table_number),
+            name: qr.table_name || undefined
+          }))
+          .sort((a, b) => a.number - b.number);
+
+        set({ tableNumbers, tables });
       }
     } catch (error) {
       console.error("Error fetching partner tables:", error);
@@ -276,16 +351,16 @@ export const usePOSStore = create<POSState>((set, get) => ({
 
   setTableNumber: (tableNumber: number | null) => {
     set({ tableNumber });
-    
+
     // Clear QR group first when changing table numbers
     set({ qrGroup: null });
-    
+
     // Remove any existing QR group charges from extraCharges when switching tables
     set((state) => ({
       extraCharges: state.extraCharges.filter(charge => !charge.id.startsWith('qr-group-')),
       removedQrGroupCharges: [], // Clear removed QR group charges when switching tables
     }));
-    
+
     // If table number is set, fetch QR group for that table
     if (tableNumber !== null) {
       const { fetchQrGroupForTable } = get();
@@ -361,7 +436,128 @@ export const usePOSStore = create<POSState>((set, get) => ({
   },
 
   clearCart: () => {
-    set({ cartItems: [], totalAmount: 0, extraCharges: [], removedQrGroupCharges: [], orderNote: "" });
+    set({ cartItems: [], totalAmount: 0, extraCharges: [], discounts: [], removedQrGroupCharges: [], orderNote: "", paymentMethod: undefined, posOrderType: "dine-in", editingOrderId: null, userPhone: null, tableNumber: null, tableName: null, savedPrices: {} });
+  },
+
+  loadOrderIntoCart: (order) => {
+    const items = (order.order_items || order.items || []).map((entry: any) => {
+      // Prioritize snapshot data (entry.item) over live menu data (entry.menu)
+      // for critical fields like name and price, but keep live data for images etc.
+      const menuData = entry.menu || {};
+      const snapshotData = entry.item || {};
+
+      const isHasuraRow = entry.menu || entry.item;
+      const base = isHasuraRow ? { ...menuData, ...snapshotData } : { ...entry };
+
+      return {
+        ...base,
+        // Ensure we prefer the ID from snapshot/base over the entry ID (which might be row ID)
+        id: base.id || entry.id,
+        quantity: entry.quantity,
+      };
+    });
+
+    const extraCharges = (order.extra_charges || order.extraCharges || []).map((charge: any) => ({
+      ...charge,
+      id: charge.id || uuidv4(),
+    }));
+
+    set({
+      cartItems: items,
+      extraCharges: extraCharges,
+      discounts: order.discounts || [],
+      totalAmount: items.reduce((acc: number, item: any) => acc + (item.price * item.quantity), 0),
+      userPhone: order.phone || null,
+      tableNumber: order.table_number || order.tableNumber || null,
+      tableName: order.table_name || order.tableName || null,
+      orderNote: order.notes || order.orderNote || "",
+      posOrderType: (order.type === 'delivery' && !order.delivery_address) ? 'takeaway' : 'dine-in',
+      editingOrderId: order.id,
+    });
+  },
+
+  updateOrder: async () => {
+    const {
+      editingOrderId,
+      cartItems,
+      extraCharges,
+      discounts,
+      userPhone,
+      tableNumber,
+      orderNote,
+      totalAmount
+    } = get();
+
+    if (!editingOrderId) return;
+
+    set({ loading: true });
+    try {
+      const userData = useAuthStore.getState().userData;
+      const partnerData = userData as Partner;
+      const gstPercentage = partnerData?.gst_percentage || 0;
+
+      const extraChargesTotal = extraCharges.reduce((acc, curr) => acc + curr.amount, 0);
+      const subtotal = totalAmount + extraChargesTotal;
+
+      // Calculate Discount
+      const discountAmount = discounts.reduce((total, discount) => {
+        if (discount.type === "freebie") {
+          return total + discount.value; // Freebie discount = item price as flat discount
+        } else if (discount.type === "flat") {
+          return total + discount.value;
+        } else {
+          return total + (subtotal * discount.value) / 100;
+        }
+      }, 0);
+
+      const discountedSubtotal = Math.max(0, subtotal - discountAmount);
+      const discountedFoodAmount = Math.max(0, totalAmount - discountAmount);
+      const ratio = totalAmount > 0 ? discountedFoodAmount / totalAmount : 0;
+      const adjustedItems = cartItems.map((item) => ({
+        price: item.price * ratio,
+        quantity: item.quantity,
+        tax_inclusive: item.tax_inclusive,
+      }));
+      const { additionalGst: gstAmount } = calculateGstForItems(adjustedItems, gstPercentage);
+      const grandTotal = discountedSubtotal + gstAmount;
+
+      // Update order basic info
+      await fetchFromHasura(updateOrderMutation, {
+        id: editingOrderId,
+        totalPrice: grandTotal,
+        phone: userPhone || "",
+        tableNumber: tableNumber || null,
+        extraCharges: extraCharges.length > 0 ? extraCharges : null,
+        discounts: discounts.length > 0 ? discounts : null,
+        notes: orderNote || null,
+      });
+
+      // Update order items by deleting and re-inserting
+      await fetchFromHasura(updateOrderItemsMutation, {
+        orderId: editingOrderId,
+        items: cartItems.map((item) => ({
+          order_id: editingOrderId,
+          menu_id: item.id?.split("|")[0],
+          quantity: item.quantity,
+          item: {
+            id: item.id,
+            name: item.name,
+            price: item.price,
+            category: item.category,
+            ...(item.tax_inclusive && { tax_inclusive: true }),
+          },
+        })),
+      });
+
+      toast.success("Order updated successfully");
+      await get().fetchPastBills();
+      get().clearCart();
+    } catch (error) {
+      console.error("Failed to update order:", error);
+      toast.error("Failed to update order");
+    } finally {
+      set({ loading: false });
+    }
   },
 
   addExtraCharge: (charge: Omit<ExtraCharge, "id">) => {
@@ -382,8 +578,26 @@ export const usePOSStore = create<POSState>((set, get) => ({
     }));
   },
 
+  addDiscount: (discount: Omit<Discount, "id">) => {
+    const newDiscount = {
+      ...discount,
+      id: uuidv4(),
+    };
+    set((state) => ({
+      discounts: [...state.discounts, newDiscount],
+    }));
+  },
+
+  removeDiscount: (discountId: string) => {
+    set((state) => ({
+      discounts: state.discounts.filter(
+        (discount) => discount.id !== discountId
+      ),
+    }));
+  },
+
   calculateTotalWithCharges: () => {
-    const { cartItems, extraCharges } = get();
+    const { cartItems, extraCharges, discounts } = get();
     const hotelData = useAuthStore.getState().userData as Partner;
     const gstPercentage = hotelData?.gst_percentage || 0;
 
@@ -399,20 +613,36 @@ export const usePOSStore = create<POSState>((set, get) => ({
       0
     );
 
-    // Calculate GST on food and extra charges
-    const gstAmount = getGstAmount(
-      foodSubtotal + extraChargesSubtotal,
-      gstPercentage
-    );
+    // Calculate Discount
+    const subtotal = foodSubtotal + extraChargesSubtotal;
+    const discountAmount = discounts.reduce((total, discount) => {
+      if (discount.type === "freebie") {
+        return total; // Freebie discounts don't reduce monetary total
+      } else if (discount.type === "flat") {
+        return total + discount.value;
+      } else {
+        return total + (subtotal * discount.value) / 100;
+      }
+    }, 0);
 
-    // Return grand total
-    return foodSubtotal + extraChargesSubtotal + gstAmount;
+    const discountedSubtotal = Math.max(0, subtotal - discountAmount);
+    const discountedFoodSubtotal = Math.max(0, foodSubtotal - discountAmount);
+
+    const ratio = foodSubtotal > 0 ? discountedFoodSubtotal / foodSubtotal : 0;
+    const adjustedItems = cartItems.map((item) => ({
+      price: item.price * ratio,
+      quantity: item.quantity,
+      tax_inclusive: item.tax_inclusive,
+    }));
+    const { additionalGst } = calculateGstForItems(adjustedItems, gstPercentage);
+
+    return discountedSubtotal + additionalGst;
   },
 
   checkout: async () => {
     try {
       set({ loading: true });
-      const { cartItems, extraCharges, isCaptainOrder, qrGroup, orderNote, paymentMethod } = get();
+      const { cartItems, extraCharges, discounts, isCaptainOrder, qrGroup, orderNote, paymentMethod, posOrderType } = get();
       const userData = useAuthStore.getState().userData;
       console.log("User Data:", {
         id: userData?.id,
@@ -420,9 +650,9 @@ export const usePOSStore = create<POSState>((set, get) => ({
         partner_id: (userData as Captain)?.partner_id,
         raw: userData
       });
-      
+
       const userId = userData?.id;
-      
+
       // Get partner ID based on user type
       let partnerId: string;
       let gstPercentage: number;
@@ -444,12 +674,14 @@ export const usePOSStore = create<POSState>((set, get) => ({
         });
         gstPercentage = partnerData.gst_percentage || 0;
       }
-      
+
       console.log("Final partnerId being used:", partnerId);
-      
+
       if (!userId || !partnerId) {
         throw new Error("User ID or Partner ID is not available");
       }
+
+
 
       // Calculate amounts
       const foodSubtotal = cartItems.reduce(
@@ -459,13 +691,37 @@ export const usePOSStore = create<POSState>((set, get) => ({
 
       // Prepare all extra charges (manual + QR group)
       const allExtraCharges = [...extraCharges];
-      
+
       // QR group charges are now included in extraCharges, so no need to add them separately
 
-      const grandTotal =
-        foodSubtotal +
-        allExtraCharges.reduce((sum, charge) => sum + charge.amount, 0) +
-        getGstAmount(foodSubtotal, gstPercentage);
+      const extraChargesTotal = allExtraCharges.reduce((sum, charge) => sum + charge.amount, 0);
+      const subtotal = foodSubtotal + extraChargesTotal;
+
+      const discountAmount = discounts.reduce((total, discount) => {
+        if (discount.type === "freebie") {
+          return total + discount.value; // Freebie discount = item price as flat discount
+        } else if (discount.type === "flat") {
+          return total + discount.value;
+        } else {
+          return total + (subtotal * discount.value) / 100;
+        }
+      }, 0);
+
+      const discountedSubtotal = Math.max(0, subtotal - discountAmount);
+      const discountedFoodSubtotal = Math.max(0, foodSubtotal - discountAmount);
+
+      const discountRatio = foodSubtotal > 0 ? discountedFoodSubtotal / foodSubtotal : 0;
+      const discountAdjustedItems = cartItems.map((item) => ({
+        price: item.price * discountRatio,
+        quantity: item.quantity,
+        tax_inclusive: item.tax_inclusive,
+      }));
+      const { additionalGst: posAdditionalGst } = calculateGstForItems(discountAdjustedItems, gstPercentage);
+
+      const grandTotal = discountedSubtotal + posAdditionalGst;
+
+      const isTakeaway = posOrderType === "takeaway";
+      const orderTypeString = isTakeaway ? "delivery" : "pos";
 
       const orderId = uuidv4();
       const createdAt = new Date().toISOString();
@@ -476,41 +732,134 @@ export const usePOSStore = create<POSState>((set, get) => ({
         userId,
         isCaptainOrder,
         createdAt,
-        totalPrice: foodSubtotal,
-        type: "pos",
-        status: "completed" as "completed",
+        totalPrice: grandTotal,
+        type: orderTypeString,
+        status: "accepted" as "accepted",
         tableNumber: get().tableNumber,
         extraCharges: allExtraCharges,
-        gstIncluded: gstPercentage,
+        discounts: discounts,
+        gstIncluded: posAdditionalGst,
         captainId: isCaptainOrder ? userId : null,
         orderNote: orderNote,
-        paymentMethod 
+        paymentMethod
       });
 
       const getNextDisplayOrderNumber = await getNextOrderNumber(partnerId);
 
+      // Fetch partner details to check for Petpooja ID
+      const partnerData = (isCaptainOrder
+        ? (userData as Captain).partner
+        : (userData as Partner))!;
+
+      // PetPooja Order Push Logic
+      if (partnerData?.petpooja_restaurant_id) {
+        const petpoojaOrder = {
+          id: orderId,
+          total_price: grandTotal,
+          created_at: createdAt,
+          table_number: get().tableNumber || null,
+          qr_id: null,
+          status: "accepted",
+          partner_id: partnerId,
+          user_id: null,
+          type: orderTypeString,
+          delivery_address: isTakeaway ? null : (sanitizePrintText(get().deliveryAddress) || null),
+          phone: get().userPhone || null,
+          notes: orderNote || null,
+          payment_status: "pending",
+          gst_included: posAdditionalGst,
+          extra_charges: allExtraCharges,
+          discounts: discounts,
+          delivery_location: null,
+          orderedby: isCaptainOrder ? "captain" : null,
+          status_history: null,
+          captain_id: isCaptainOrder ? userId : null,
+          payment_details: null,
+          display_id: getNextDisplayOrderNumber.toString(),
+          table_name: get().tableName || null,
+          payment_method: paymentMethod || "cash",
+          petpooja_restaurant_id: partnerData.petpooja_restaurant_id,
+          items: (() => {
+            // Collect freebie pp_ids from discounts to mark matching cart items
+            const freebieItemIds = new Set(
+              discounts
+                .filter((d) => d.type === "freebie" && d.freebie_item_ids)
+                .flatMap((d) => d.freebie_item_ids!.split(",").map((id) => id.trim()))
+            );
+
+            return cartItems.map((item) => {
+              const variantName = item.id?.includes("|") ? item.id.split("|")[1] : null;
+              const isFreebie = freebieItemIds.has(item.pp_id || "");
+
+              return {
+                id: uuidv4(),
+                order_id: orderId,
+                menu_id: item.id?.split("|")[0].split("_custom_")[0],
+                quantity: item.quantity,
+                variant: variantName ? {
+                  id: variantName,
+                  name: variantName,
+                } : null,
+                item: {
+                  id: item.id,
+                  name: item.name,
+                  price: item.price,
+                  offers: item.offers,
+                  category: item.category,
+                  pp_id: item.pp_id,
+                  ...(isFreebie && { is_freebie: true }),
+                  ...(item.tax_inclusive && { tax_inclusive: true }),
+                },
+                created_at: createdAt,
+              };
+            });
+          })(),
+        };
+
+        try {
+          const response = await fetch(`${process.env.NEXT_PUBLIC_PETPOOJA_BACKEND_URL}/api/webhook/push-order`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(petpoojaOrder),
+          });
+
+          if (!response.ok) {
+            const errorData = await response.text();
+            console.error("Failed to push order to PetPooja webhook:", errorData);
+            // We don't throw here to ensure the order is still created in our DB
+            // But you might want to consider how to handle this failure (retry, alert, etc.)
+          }
+        } catch (error) {
+          console.error("Failed to push order to PetPooja webhook", error);
+        }
+      }
+
       // Create order in database
       const orderResponse = await fetchFromHasura(createOrderMutation, {
         id: orderId,
-        totalPrice: foodSubtotal,
-        gst_included: gstPercentage,
-        payment_method: paymentMethod || "cash",
+        totalPrice: grandTotal,
+        gst_included: posAdditionalGst,
+        payment_method: paymentMethod || null,
         extra_charges: allExtraCharges.length > 0 ? allExtraCharges : null,
+        discounts: discounts.length > 0 ? discounts : null,
         createdAt,
         tableNumber: get().tableNumber || null,
         qrId: null,
         partnerId,
         userId: null,
-        type: "pos",
-        status: "completed" as "completed",
-        delivery_address: get().deliveryAddress || null,
+        type: orderTypeString,
+        status: "accepted" as "accepted",
+        delivery_address: isTakeaway ? null : (sanitizePrintText(get().deliveryAddress) || null), // Ensure null for takeaway
         delivery_location: null,
         orderedby: isCaptainOrder ? "captain" : null,
         captain_id: isCaptainOrder ? userId : null,
         notes: orderNote || null,
         phone: get().userPhone || null,
-        display_id: getNextDisplayOrderNumber.toString(), 
+        display_id: getNextDisplayOrderNumber.toString(),
         table_name: get().tableName || null,
+        source: "pos",
       });
 
       if (orderResponse.errors || !orderResponse?.insert_orders_one?.id) {
@@ -518,13 +867,14 @@ export const usePOSStore = create<POSState>((set, get) => ({
           errors: orderResponse.errors,
           sentData: {
             id: orderId,
-            totalPrice: foodSubtotal,
+            totalPrice: grandTotal,
             partnerId,
-            type: "pos",
-            status: "completed" as "completed",
+            type: orderTypeString,
+            status: "accepted" as "accepted",
             tableNumber: get().tableNumber,
             extraCharges: allExtraCharges,
-            gstIncluded: gstPercentage,
+            discounts: discounts,
+            gstIncluded: posAdditionalGst,
             captainId: isCaptainOrder ? userId : null
           }
         });
@@ -544,17 +894,26 @@ export const usePOSStore = create<POSState>((set, get) => ({
           }
         }`,
         {
-          orderItems: cartItems.map((item) => ({
-            order_id: orderId,
-            menu_id: item.id?.split("|")[0],
-            quantity: item.quantity,
-            item: {
-              id: item.id,
-              name: item.name,
-              price: item.price,
-              category: item.category,
-            },
-          })),
+          orderItems: (() => {
+            const freebieItemIds = new Set(
+              discounts
+                .filter((d) => d.type === "freebie" && d.freebie_item_ids)
+                .flatMap((d) => d.freebie_item_ids!.split(",").map((id) => id.trim()))
+            );
+            return cartItems.map((item) => ({
+              order_id: orderId,
+              menu_id: item.id?.split("|")[0].split("_custom_")[0],
+              quantity: item.quantity,
+              item: {
+                id: item.id,
+                name: item.name,
+                price: item.price,
+                category: item.category,
+                ...(freebieItemIds.has(item.pp_id || "") && { is_freebie: true }),
+                ...(item.tax_inclusive && { tax_inclusive: true }),
+              },
+            }));
+          })(),
         }
       );
 
@@ -583,7 +942,7 @@ export const usePOSStore = create<POSState>((set, get) => ({
         createdAt,
         tableNumber: get().tableNumber,
         qrId: undefined,
-        status: "completed",
+        status: "accepted",
         partnerId,
         userId: undefined,
         user: {
@@ -591,15 +950,17 @@ export const usePOSStore = create<POSState>((set, get) => ({
         },
         gstIncluded: gstPercentage,
         extraCharges: allExtraCharges,
-        type: "pos",
+        discounts: discounts,
+        type: orderTypeString,
         deliveryAddress: get().deliveryAddress || undefined,
         phone: get().userPhone || "N/A",
         orderedby: isCaptainOrder ? "captain" : undefined,
         captain_id: isCaptainOrder ? userId : undefined,
         notes: orderNote || undefined,
-        display_id : getNextDisplayOrderNumber.toString(),
-        payment_method: paymentMethod || "cash",
-      };
+        display_id: getNextDisplayOrderNumber.toString(),
+        payment_method: paymentMethod || undefined,
+        extra_charges: allExtraCharges, // For consistency with UI that expects snake_case from DB
+      } as any;
 
       set({ order: newOrder, postCheckoutModalOpen: true });
       toast.success("Order placed successfully!");
@@ -618,10 +979,35 @@ export const usePOSStore = create<POSState>((set, get) => ({
   fetchPastBills: async () => {
     try {
       set({ loadingBills: true });
+      const userData = useAuthStore.getState().userData;
+      let partnerId = userData?.id;
+
+      if (userData?.role === 'captain') {
+        const captainData = userData as Captain;
+        partnerId = captainData.partner_id;
+      }
+
       const response = await fetchFromHasura(getOrdersOfPartnerQuery, {
-        partner_id: useAuthStore.getState().userData?.id,
+        partner_id: partnerId,
       });
-      set({ pastBills: response.orders, loadingBills: false });
+
+      let orders = response.orders;
+
+      // If user is a captain, filter to show only their orders
+      if (userData?.role === 'captain') {
+        orders = orders.filter((order: any) => order.captain_id === userData.id);
+      }
+
+      const mappedOrders = orders.map((order: any) => ({
+        ...order,
+        createdAt: order.created_at,
+        tableNumber: order.table_number,
+        totalPrice: order.total_price,
+        items: order.order_items,
+        gstIncluded: order.gst_included, // Map gst_included to camelCase
+        tableName: order.table_name || order.qr_code?.table_name,
+      }));
+      set({ pastBills: mappedOrders, loadingBills: false });
     } catch (error) {
       console.error("Error fetching past bills:", error);
       set({ loadingBills: false });
@@ -651,7 +1037,7 @@ export const usePOSStore = create<POSState>((set, get) => ({
     try {
       const userData = useAuthStore.getState().userData;
       let partnerId: string;
-      
+
       if (userData?.role === "captain") {
         const captainData = userData as Captain;
         partnerId = captainData.partner_id;
@@ -659,17 +1045,17 @@ export const usePOSStore = create<POSState>((set, get) => ({
         const partnerData = userData as Partner;
         partnerId = partnerData.id;
       }
-      
+
       if (!partnerId) {
         console.error("Partner ID not available");
         return;
       }
 
       const qrGroup = await getQrGroupForTable(partnerId, tableNumber);
-      
+
       if (qrGroup) {
         set({ qrGroup });
-        
+
         // Calculate the QR group charge amount
         const { cartItems } = get();
         const qrGroupCharges = getExtraCharge(
@@ -677,12 +1063,12 @@ export const usePOSStore = create<POSState>((set, get) => ({
           qrGroup.extra_charge,
           qrGroup.charge_type || "FLAT_FEE"
         );
-        
+
         // Only add as extra charge if it's not already removed and has a positive amount
         const { removedQrGroupCharges, extraCharges } = get();
         const isAlreadyRemoved = removedQrGroupCharges.includes(qrGroup.id);
         const isAlreadyAdded = extraCharges.some(charge => charge.name === qrGroup.name);
-        
+
         if (!isAlreadyRemoved && qrGroupCharges > 0 && !isAlreadyAdded) {
           // Add QR group charge as an extra charge
           const newCharge: ExtraCharge = {
@@ -690,7 +1076,7 @@ export const usePOSStore = create<POSState>((set, get) => ({
             name: qrGroup.name,
             amount: qrGroupCharges,
           };
-          
+
           set((state) => ({
             extraCharges: [...state.extraCharges, newCharge],
           }));
@@ -721,21 +1107,21 @@ export const usePOSStore = create<POSState>((set, get) => ({
 
   addQrGroupCharge: (qrGroupId: string) => {
     const { qrGroup, cartItems, extraCharges } = get();
-    
+
     if (qrGroup && qrGroup.id === qrGroupId) {
       const qrGroupCharges = getExtraCharge(
         cartItems as any[],
         qrGroup.extra_charge,
         qrGroup.charge_type || "FLAT_FEE"
       );
-      
+
       if (qrGroupCharges > 0) {
         const newCharge: ExtraCharge = {
           id: `qr-group-${qrGroupId}`,
           name: qrGroup.name,
           amount: qrGroupCharges,
         };
-        
+
         set((state) => ({
           removedQrGroupCharges: state.removedQrGroupCharges.filter((id) => id !== qrGroupId),
           extraCharges: [...state.extraCharges, newCharge],
@@ -752,4 +1138,61 @@ export const usePOSStore = create<POSState>((set, get) => ({
     const event = new CustomEvent('orderUpdated', { detail: { timestamp: Date.now() } });
     window.dispatchEvent(event);
   },
+
+  updateOrderStatus: async (orderId: string, status: string) => {
+    try {
+      await fetchFromHasura(
+        `mutation UpdateOrderStatus($id: uuid!, $status: String!) {
+          update_orders_by_pk(pk_columns: {id: $id}, _set: {status: $status}) {
+            id
+            status
+          }
+        }`,
+        { id: orderId, status }
+      );
+
+      // Update local state
+      const { pastBills, tables } = get();
+      set({
+        pastBills: pastBills.map(order =>
+          order.id === orderId ? { ...order, status: status as any } : order
+        )
+      });
+
+
+
+      toast.success(`Order status updated to ${status}`);
+    } catch (error) {
+      console.error("Error updating order status:", error);
+      toast.error("Failed to update order status");
+    }
+  },
+
+  updateOrderPaymentMethod: async (orderId: string, paymentMethod: string) => {
+    try {
+      await fetchFromHasura(
+        `mutation UpdateOrderPaymentMethod($id: uuid!, $payment_method: String!) {
+          update_orders_by_pk(pk_columns: {id: $id}, _set: {payment_method: $payment_method}) {
+            id
+            payment_method
+          }
+        }`,
+        { id: orderId, payment_method: paymentMethod }
+      );
+
+      const { pastBills } = get();
+      set({
+        pastBills: pastBills.map(order =>
+          order.id === orderId ? { ...order, payment_method: paymentMethod as "cash" | "card" | "upi" } : order
+        ),
+        order: get().order?.id === orderId ? { ...get().order!, payment_method: paymentMethod as "cash" | "card" | "upi" } : get().order
+      });
+
+      toast.success(`Payment method updated to ${paymentMethod}`);
+    } catch (error) {
+      console.error("Error updating payment method:", error);
+      toast.error("Failed to update payment method");
+      throw error;
+    }
+  }
 }));

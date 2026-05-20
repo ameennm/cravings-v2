@@ -1,7 +1,7 @@
 import type { SocialLinks } from "@/app/hotels/[...id]/page";
-import { MapPin, Phone } from "lucide-react";
+import { ExternalLink, MapPin, Phone } from "lucide-react";
 import React from "react";
-import { FaInstagram, FaWhatsapp } from "react-icons/fa";
+import { FaFacebook, FaInstagram, FaWhatsapp } from "react-icons/fa";
 
 const LinkItem = ({
   href,
@@ -28,10 +28,10 @@ const LinkItem = ({
   );
 };
 
-const SocialLinks = ({ socialLinks }: { socialLinks: SocialLinks }) => {
+const SocialLinks = ({ socialLinks, geoLocationLink }: { socialLinks: SocialLinks; geoLocationLink?: string }) => {
   return (
     <>
-      {socialLinks.phone ? (
+      {socialLinks.phone && socialLinks.phone !== "" ? (
         <div>
           <LinkItem
             styles={{
@@ -45,7 +45,7 @@ const SocialLinks = ({ socialLinks }: { socialLinks: SocialLinks }) => {
           />
         </div>
       ) : null}
-      {socialLinks.whatsapp ? (
+      {socialLinks.whatsapp && socialLinks.whatsapp !== "" ? (
         <div>
           <LinkItem
             styles={{
@@ -60,7 +60,7 @@ const SocialLinks = ({ socialLinks }: { socialLinks: SocialLinks }) => {
         </div>
       ) : null}
 
-      {socialLinks.instagram ? (
+      {socialLinks.instagram && socialLinks.instagram !== "" ? (
         <div>
           <LinkItem
             styles={{
@@ -68,14 +68,97 @@ const SocialLinks = ({ socialLinks }: { socialLinks: SocialLinks }) => {
               color: "#ad46ff",
               backgroundColor: "#fbf7ff",
             }}
-            href={socialLinks.instagram}
+            href={
+              socialLinks.instagram.startsWith("http")
+                ? socialLinks.instagram
+                : `${socialLinks.instagram}`
+            }
             icon={<FaInstagram size={15} />}
-            text={socialLinks.instagram?.split("/").pop() || "Instagram"}
+            text="Instagram"
           />
         </div>
       ) : null}
 
-      {socialLinks.location ? (
+      {socialLinks.facebook && socialLinks.facebook !== "" ? (
+        <div>
+          <LinkItem
+            styles={{
+              borderColor: "#c8deff",
+              color: "#1877F2",
+              backgroundColor: "#f0f5ff",
+            }}
+            href={
+              socialLinks.facebook.startsWith("http")
+                ? socialLinks.facebook
+                : `https://facebook.com/${socialLinks.facebook}`
+            }
+            icon={<FaFacebook size={15} />}
+            text="Facebook"
+          />
+        </div>
+      ) : null}
+
+      {socialLinks.zomato && socialLinks.zomato !== "" ? (
+        <div>
+          <LinkItem
+            styles={{
+              borderColor: "#fde0e0",
+              color: "#e23744",
+              backgroundColor: "#fff5f5",
+            }}
+            href={socialLinks.zomato}
+            icon={<ExternalLink size={15} />}
+            text="Zomato"
+          />
+        </div>
+      ) : null}
+
+      {socialLinks.uberEats && socialLinks.uberEats !== "" ? (
+        <div>
+          <LinkItem
+            styles={{
+              borderColor: "#d4edda",
+              color: "#06C167",
+              backgroundColor: "#f4faf6",
+            }}
+            href={socialLinks.uberEats}
+            icon={<ExternalLink size={15} />}
+            text="Uber Eats"
+          />
+        </div>
+      ) : null}
+
+      {socialLinks.talabat && socialLinks.talabat !== "" ? (
+        <div>
+          <LinkItem
+            styles={{
+              borderColor: "#ffe4cc",
+              color: "#ff5a00",
+              backgroundColor: "#fff8f2",
+            }}
+            href={socialLinks.talabat}
+            icon={<ExternalLink size={15} />}
+            text="Talabat"
+          />
+        </div>
+      ) : null}
+
+      {socialLinks.doordash && socialLinks.doordash !== "" ? (
+        <div>
+          <LinkItem
+            styles={{
+              borderColor: "#fde0e0",
+              color: "#FF3008",
+              backgroundColor: "#fff5f3",
+            }}
+            href={socialLinks.doordash}
+            icon={<ExternalLink size={15} />}
+            text="DoorDash"
+          />
+        </div>
+      ) : null}
+
+      {(geoLocationLink || (socialLinks.location && socialLinks.location !== "")) ? (
         <div>
           <LinkItem
             styles={{
@@ -83,7 +166,7 @@ const SocialLinks = ({ socialLinks }: { socialLinks: SocialLinks }) => {
               color: "#2b7fff",
               backgroundColor: "#eff5ff",
             }}
-            href={socialLinks.location}
+            href={(geoLocationLink || socialLinks.location) as string}
             icon={<MapPin size={15} />}
             text="Location"
           />

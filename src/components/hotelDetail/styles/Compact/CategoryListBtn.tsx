@@ -1,13 +1,17 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Book, X } from "lucide-react";
+import { UtensilsCrossed, X } from "lucide-react";
 import useOrderStore from "@/store/orderStore";
 import { Category, formatDisplayName } from "@/store/categoryStore_hasura";
+import { useRouter } from "next/navigation";
+import { useAuthStore } from "@/store/authStore";
+// import { MyOrdersButton } from "./MyOrdersButton";
 
 
-const CategoryListBtn: React.FC<{ categories: Category[] }> = ({
+const CategoryListBtn: React.FC<{ categories: Category[]; hasBottomNav?: boolean }> = ({
   categories,
+  hasBottomNav = false,
 }) => {
   const [isMenuOpen, setMenuOpen] = useState(false);
   const [isMoveUp, setMoveUp] = useState(false);
@@ -15,6 +19,8 @@ const CategoryListBtn: React.FC<{ categories: Category[] }> = ({
   const { items } = useOrderStore();
   const [hasItems, setHasItems] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const { userData } = useAuthStore();
 
   useEffect(() => {
     setHasItems((items?.length ?? 0) > 0);
@@ -58,13 +64,16 @@ const CategoryListBtn: React.FC<{ categories: Category[] }> = ({
   };
 
   // Determines the button's vertical position based on scroll and cart status
+  const baseBottom = hasBottomNav ? "bottom-20" : "bottom-4";
+  const raisedBottom = hasBottomNav ? "bottom-44" : "bottom-28";
+
   const bottomPositionClass = isMoveUp
     ? hasItems
-      ? "bottom-44" // Scrolled up with items
-      : "bottom-20" // Scrolled up without items
+      ? raisedBottom // Scrolled up with items
+      : baseBottom // Scrolled up without items
     : hasItems
-    ? "bottom-28" // Scrolled down with items
-    : "bottom-4"; // Scrolled down without items
+      ? raisedBottom // Scrolled down with items
+      : baseBottom; // Scrolled down without items
 
   return (
     <div
@@ -107,8 +116,12 @@ const CategoryListBtn: React.FC<{ categories: Category[] }> = ({
         className="flex ml-auto items-center justify-center h-14 w-14 bg-black text-white rounded-full shadow-lg hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black transition-all duration-300 transform hover:scale-110"
         aria-label="Toggle category menu"
       >
-        {isMenuOpen ? <X size={24} /> : <Book size={24} />}
+        {isMenuOpen ? <X size={24} /> : <UtensilsCrossed size={22} />}
       </button>
+
+
+      {/* floating button to view orders if user is logged in 
+      <MyOrdersButton /> */}
     </div>
   );
 };

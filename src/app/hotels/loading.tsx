@@ -1,8 +1,5 @@
-import OfferLoadinPage from "@/components/OfferLoadinPage";
-import React from "react";
+import SplashLoaderServer from "@/components/SplashLoaderServer";
 
-const Loading = () => {
-  return <OfferLoadinPage message="Loading Hotel Details...." />;
-};
-
-export default Loading;
+export default function Loading() {
+  return <SplashLoaderServer initial="M" />;
+}

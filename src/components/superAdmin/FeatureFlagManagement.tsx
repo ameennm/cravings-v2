@@ -31,7 +31,20 @@ import { Info, Menu, Search } from "lucide-react";
 
 interface PartnerWithFeatureFlags extends Partner {
   featureFlag: FeatureFlags;
+  growjet_user_id?: string | null;
 }
+
+const hasValidCoordinates = (geo: Partner["geo_location"] | null | undefined): boolean => {
+  if (!geo || typeof geo !== "object" || !("coordinates" in geo)) return false;
+  const coords = (geo as { coordinates?: [number, number] }).coordinates;
+  if (!Array.isArray(coords) || coords.length !== 2) return false;
+  const [lng, lat] = coords;
+  return (
+    typeof lng === "number" &&
+    typeof lat === "number" &&
+    !(lng === 0 && lat === 0)
+  );
+};
 
 const FeatureFlagManagement = () => {
   const [partners, setPartners] = useState<PartnerWithFeatureFlags[]>([]);
@@ -46,7 +59,10 @@ const FeatureFlagManagement = () => {
     multiwhatsapp: "Enables multiple WhatsApp numbers for a partner.",
     pos: "Enables POS feature for a partner.",
     stockmanagement: "Enables stock management feature for a partner.",
-    captainordering: "Enables captain account creation and management for partners. Partners can create and manage captain accounts for taking orders."
+    captainordering: "Enables captain account creation and management for partners. Partners can create and manage captain accounts for taking orders.",
+    whatsappnotifications: "Sends WhatsApp order notifications to customers when an order is placed and status updates.",
+    newonboarding: "Enables the new onboarding flow with login, order type selection, and delivery address screens.",
+    growjet_delivery: "Routes delivery dispatch through Growjet (third-party). Requires partner geo_location and growjet_user_id."
   };
 
   const getAllPartners = async () => {
@@ -58,6 +74,8 @@ const FeatureFlagManagement = () => {
             id
             store_name
             feature_flags
+            geo_location
+            growjet_user_id
           }
         }`
       );
@@ -67,7 +85,7 @@ const FeatureFlagManagement = () => {
           (partner: Partner) => {
             // Get base feature flags
             const featureFlag = getFeatures(partner.feature_flags || "");
-            
+
             // Ensure all features are present and properly initialized
             const defaultFeatures = {
               ordering: { access: false, enabled: false },
@@ -85,9 +103,9 @@ const FeatureFlagManagement = () => {
               // Ensure captainordering is present
               captainordering: featureFlag.captainordering || { access: false, enabled: false }
             };
-            
+
             console.log("Merged feature flags for", partner.store_name, ":", mergedFeatureFlag);
-            
+
             return {
               ...partner,
               featureFlag: mergedFeatureFlag
@@ -110,6 +128,14 @@ const FeatureFlagManagement = () => {
     type: "access" | "enabled",
     value: boolean
   ) => {
+    if (feature === "growjet_delivery" && value) {
+      const target = partners.find((p) => p.id === partnerId);
+      if (!hasValidCoordinates(target?.geo_location)) {
+        toast.error("Set partner coordinates before enabling Growjet delivery.");
+        return;
+      }
+    }
+
     try {
       setPartners(prev => prev.map(partner => {
         if (partner.id === partnerId) {
@@ -179,7 +205,7 @@ const FeatureFlagManagement = () => {
   };
 
   const filteredPartners = partners.filter(partner =>
-    partner.store_name.toLowerCase().includes(searchQuery.toLowerCase())
+    (partner.store_name || "").toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   useEffect(() => {

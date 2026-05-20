@@ -1,12 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { HotelData, HotelDataMenus } from "@/app/hotels/[...id]/page";
 import { Styles } from "@/screens/HotelMenuPage_v2";
+import { applyVisibilityState } from "@/lib/visibility";
 import { Category, formatDisplayName } from "@/store/categoryStore_hasura";
 import ItemCard from "./ItemCard";
-import { useSearchParams } from "next/navigation";
 import { Offer } from "@/store/offerStore_hasura";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 const MenuItemsList = ({
   styles,
@@ -14,21 +15,126 @@ const MenuItemsList = ({
   categories,
   hotelData,
   setSelectedCategory,
+  selectedCategory: selectedCategoryProp,
   currency,
   tableNumber,
+  hideOtherCategories,
 }: {
   styles: Styles;
   items: HotelDataMenus[];
   categories: Category[];
   hotelData: HotelData;
   setSelectedCategory: (category: string) => void;
+  selectedCategory?: string;
   currency: string;
   tableNumber: number;
+  hideOtherCategories?: boolean;
 }) => {
-  const serachParaams = useSearchParams();
-  const selectedCat = serachParaams.get("cat") || "all";
+  const selectedCat = selectedCategoryProp || "all";
   const isOfferCategory = selectedCat === "Offer";
+  const [vegFilter, setVegFilter] = useState<"all" | "veg" | "non-veg">("all");
 
+  // Swipe navigation between categories
+  const touchStartX = useRef<number>(0);
+  const touchStartY = useRef<number>(0);
+  const isDragging = useRef(false);
+  const itemsRef = useRef<HTMLDivElement>(null);
+  const allCats = useMemo(() => ["all", ...categories.map(c => c.name)], [categories]);
+
+  const handleTouchStart = useCallback((e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX;
+    touchStartY.current = e.touches[0].clientY;
+    isDragging.current = false;
+    if (itemsRef.current) {
+      itemsRef.current.style.transition = 'none';
+    }
+  }, []);
+
+  // Native touchmove with { passive: false } to allow preventDefault
+  useEffect(() => {
+    const el = itemsRef.current;
+    if (!el) return;
+    const onTouchMove = (e: TouchEvent) => {
+      const dx = e.touches[0].clientX - touchStartX.current;
+      const dy = e.touches[0].clientY - touchStartY.current;
+      if (!isDragging.current) {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+          isDragging.current = true;
+        } else if (Math.abs(dy) > 10) return;
+      }
+      if (isDragging.current) {
+        e.preventDefault(); // Prevent browser overscroll/bounce
+        const damped = dx * 0.35;
+        el.style.transform = `translateX(${damped}px)`;
+        el.style.opacity = `${1 - Math.min(Math.abs(dx) / 600, 0.4)}`;
+      }
+    };
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => el.removeEventListener('touchmove', onTouchMove);
+  }, []);
+
+  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
+    const dx = e.changedTouches[0].clientX - touchStartX.current;
+    if (!isDragging.current || !itemsRef.current) {
+      if (itemsRef.current) {
+        itemsRef.current.style.transform = '';
+        itemsRef.current.style.opacity = '';
+      }
+      return;
+    }
+    const currentIdx = allCats.indexOf(selectedCat);
+    const goNext = dx < -60 && currentIdx < allCats.length - 1;
+    const goPrev = dx > 60 && currentIdx > 0;
+
+    if (goNext || goPrev) {
+      itemsRef.current.style.transition = 'transform 0.2s ease-out, opacity 0.2s ease-out';
+      itemsRef.current.style.transform = `translateX(${dx < 0 ? '-100%' : '100%'})`;
+      itemsRef.current.style.opacity = '0';
+      setTimeout(() => {
+        if (goNext) setSelectedCategory(allCats[currentIdx + 1]);
+        else setSelectedCategory(allCats[currentIdx - 1]);
+        if (itemsRef.current) {
+          itemsRef.current.style.transition = 'none';
+          itemsRef.current.style.transform = `translateX(${dx < 0 ? '40%' : '-40%'})`;
+          itemsRef.current.style.opacity = '0';
+          requestAnimationFrame(() => {
+            if (itemsRef.current) {
+              itemsRef.current.style.transition = 'transform 0.3s ease-out, opacity 0.3s ease-out';
+              itemsRef.current.style.transform = 'translateX(0)';
+              itemsRef.current.style.opacity = '1';
+            }
+          });
+        }
+      }, 200);
+    } else {
+      itemsRef.current.style.transition = 'transform 0.25s ease-out, opacity 0.25s ease-out';
+      itemsRef.current.style.transform = 'translateX(0)';
+      itemsRef.current.style.opacity = '1';
+    }
+    isDragging.current = false;
+  }, [allCats, selectedCat, setSelectedCategory]);
+
+  // Check if any menu items have is_veg set (not null)
+  const hasVegFilter = useMemo(() => {
+    return hotelData?.menus?.some(
+      (item) => item.is_veg !== null && item.is_veg !== undefined
+    );
+  }, [hotelData?.menus]);
+
+  // Filter items based on veg/non-veg selection + visibility config
+  const filteredItems = useMemo(() => {
+    const tz = (hotelData as any)?.timezone || "Asia/Kolkata";
+    const hideUnav = (hotelData as any)?.hide_unavailable;
+    const base = items
+      .map((item) => applyVisibilityState(item as any, tz, undefined, hideUnav))
+      .filter(Boolean) as typeof items;
+    if (vegFilter === "all" || !hasVegFilter) return base;
+    return base.filter((item) => {
+      if (vegFilter === "veg") return item.is_veg === true;
+      if (vegFilter === "non-veg") return item.is_veg === false;
+      return true;
+    });
+  }, [items, vegFilter, hasVegFilter, hotelData]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -46,25 +152,26 @@ const MenuItemsList = ({
         // className="flex gap-x-2 overflow-x-scroll scrollbar-hidden "
         className="flex gap-2 flex-wrap justify-start"
       >
-        <button
-          onClick={() => {
-            setSelectedCategory("all");
-            window.scrollTo({
-              top: document.getElementById("menu-items")?.offsetTop,
-              behavior: "smooth",
-            });
-          }}
-          style={{
-            ...styles.border,
-            color: selectedCat === "all" ? "white" : "black",
-            backgroundColor: selectedCat === "all" ? styles.accent : "white",
-          }}
-          // className="font-semibold capitalize text-nowrap rounded-full px-5 py-[10px] snap-start flex-shrink-0"
-          className="font-semibold capitalize text-xs text-nowrap rounded-full px-5 py-[10px] snap-start flex-shrink-0"
-          key={"all"}
-        >
-          All
-        </button>
+        {!hideOtherCategories && (
+          <button
+            onClick={() => {
+              setSelectedCategory("all");
+              window.scrollTo({
+                top: document.getElementById("menu-items")?.offsetTop,
+                behavior: "smooth",
+              });
+            }}
+            style={{
+              ...styles.border,
+              color: selectedCat === "all" ? "white" : "black",
+              backgroundColor: selectedCat === "all" ? styles.accent : "white",
+            }}
+            className="font-semibold capitalize text-xs text-nowrap rounded-full px-5 py-[10px] snap-start flex-shrink-0"
+            key={"all"}
+          >
+            All
+          </button>
+        )}
 
         {categories.map((category, index) => (
           <button
@@ -90,9 +197,100 @@ const MenuItemsList = ({
         ))}
       </div>
 
+      {/* Veg/Non-Veg Filter - only show if menu has items with is_veg set */}
+      {hasVegFilter && (
+        <div
+          className="sticky top-0 z-20 w-full transition-all"
+          style={{
+            backgroundColor: styles.backgroundColor,
+            boxShadow: "0 2px 8px rgba(0,0,0,0.08)",
+          }}
+        >
+          <div className="px-[8%] flex justify-center gap-3 flex-wrap py-3">
+            <button
+              onClick={() => setVegFilter("all")}
+              style={{
+                ...styles.border,
+                color:
+                  vegFilter === "all" ? styles.backgroundColor : styles.color,
+                backgroundColor:
+                  vegFilter === "all" ? styles.accent : styles.backgroundColor,
+                borderColor: styles.border.borderColor,
+              }}
+              className="font-semibold text-sm text-nowrap rounded-full px-4 py-2 border transition-colors"
+            >
+              All
+            </button>
+            <button
+              onClick={() => setVegFilter("veg")}
+              style={{
+                ...styles.border,
+                color: vegFilter === "veg" ? "white" : styles.color,
+                backgroundColor:
+                  vegFilter === "veg" ? "#22c55e" : styles.backgroundColor,
+                borderColor:
+                  vegFilter === "veg" ? "#22c55e" : styles.border.borderColor,
+              }}
+              className="font-semibold text-sm text-nowrap rounded-full px-4 py-2 flex items-center gap-1 border transition-colors"
+            >
+              <div
+                className={`w-2.5 h-2.5 border-[1.5px] ${
+                  vegFilter === "veg" ? "border-white" : "border-green-600"
+                } flex items-center justify-center`}
+              >
+                <div
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    vegFilter === "veg" ? "bg-white" : "bg-green-600"
+                  }`}
+                ></div>
+              </div>
+              Veg
+            </button>
+            <button
+              onClick={() => setVegFilter("non-veg")}
+              style={{
+                ...styles.border,
+                color: vegFilter === "non-veg" ? "white" : styles.color,
+                backgroundColor:
+                  vegFilter === "non-veg" ? "#ef4444" : styles.backgroundColor,
+                borderColor:
+                  vegFilter === "non-veg"
+                    ? "#ef4444"
+                    : styles.border.borderColor,
+              }}
+              className="font-semibold text-sm text-nowrap rounded-full px-4 py-2 flex items-center gap-1 border transition-colors"
+            >
+              <div
+                className={`w-2.5 h-2.5 border-[1.5px] ${
+                  vegFilter === "non-veg" ? "border-white" : "border-red-600"
+                } flex items-center justify-center`}
+              >
+                <div
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    vegFilter === "non-veg" ? "bg-white" : "bg-red-600"
+                  }`}
+                ></div>
+              </div>
+              Non-Veg
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Swipe hint + item count */}
+      <div className="px-[8%] flex items-center justify-between">
+        <span className="text-[11px] font-medium opacity-50">{filteredItems?.length || 0} items</span>
+        <div className="flex items-center gap-1 text-[10px] font-medium opacity-40">
+          <ChevronLeft size={12} />
+          <span>Swipe for more</span>
+          <ChevronRight size={12} />
+        </div>
+      </div>
+
       {/* items  */}
-      <div id="menu-items" className="px-[8%] grid h-fit gap-3 rounded-3xl ">
-        {items
+      <div className="overflow-hidden">
+      <div ref={itemsRef} id="menu-items" className="px-[8%] grid h-fit gap-3 rounded-3xl" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
+        {filteredItems
           ?.sort((a, b) => {
             // First, sort by priority
             const priorityDiff = (a.priority ?? 0) - (b.priority ?? 0);
@@ -250,6 +448,7 @@ const MenuItemsList = ({
               />
             );
           })}
+      </div>
       </div>
     </div>
   );

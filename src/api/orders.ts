@@ -11,11 +11,27 @@ export const getOrdersOfPartnerQuery = `
       created_at
       table_number
       type
+      qr_id
       delivery_address
       status
       partner_id
-}
-}`;
+      display_id
+      table_name
+      payment_method
+      notes
+      gst_included
+      extra_charges
+      discounts
+      phone
+      captain_id
+      order_items {
+        id
+        quantity
+        item
+      }
+    }
+  }
+`;
 
 //mutation
 export const createOrderMutation = `
@@ -39,7 +55,9 @@ export const createOrderMutation = `
     $notes: String,
     $display_id: String,
     $table_name: String,
-    $payment_method: String
+    $payment_method: String,
+    $discounts: jsonb,
+    $source: String
   ) {
     insert_orders_one(object: {
       id: $id
@@ -62,6 +80,8 @@ export const createOrderMutation = `
       display_id: $display_id
       table_name: $table_name
       payment_method: $payment_method
+      discounts: $discounts
+      source: $source
     }) {
       id
       total_price
@@ -81,6 +101,7 @@ export const createOrderItemsMutation = `
 export const createOrderWithItemsMutation = `
   mutation CreateOrderWithItems(
     $id: uuid,
+    $short_id: String,
     $totalPrice: float8!,
     $createdAt: timestamptz!,
     $tableNumber: Int,
@@ -99,10 +120,13 @@ export const createOrderWithItemsMutation = `
     $notes: String,
     $display_id: String,
     $table_name: String,
-    $orderItems: [order_items_insert_input!]!
+    $orderItems: [order_items_insert_input!]!,
+    $discounts: jsonb,
+    $source: String
   ) {
     insert_orders_one(object: {
       id: $id
+      short_id: $short_id
       total_price: $totalPrice
       created_at: $createdAt
       table_number: $tableNumber
@@ -121,12 +145,15 @@ export const createOrderWithItemsMutation = `
       notes: $notes
       display_id: $display_id
       table_name: $table_name
+      discounts: $discounts
+      source: $source
 
       order_items: {
         data: $orderItems
       }
     }) {
       id
+      short_id
       total_price
       created_at
       order_items {
@@ -144,6 +171,7 @@ export const updateOrderMutation = `
     $phone: String,
     $tableNumber: Int,
     $extraCharges: jsonb,
+    $discounts: jsonb,
     $notes: String
   ) {
     update_orders_by_pk(
@@ -153,6 +181,7 @@ export const updateOrderMutation = `
         phone: $phone,
         table_number: $tableNumber,
         extra_charges: $extraCharges,
+        discounts: $discounts,
         notes: $notes
       }
     ) {
@@ -160,6 +189,7 @@ export const updateOrderMutation = `
       total_price
       table_number
       extra_charges
+      discounts
       notes
     }
   }
@@ -208,6 +238,7 @@ export const getOrderByIdQuery = `
       notes
       gst_included
       extra_charges
+      discounts
       captainid {
         id
         name
@@ -237,10 +268,7 @@ subscription GetPartnerOrders($partner_id: uuid!, $today_start: timestamptz!, $t
   orders(
     where: { 
       partner_id: { _eq: $partner_id },
-      _or: [
-        { orderedby: { _is_null: true } },
-        { orderedby: { _eq: "captain" } }
-      ],
+
       created_at: { _gte: $today_start, _lte: $today_end }
     }
     order_by: { created_at: desc }
@@ -249,6 +277,7 @@ subscription GetPartnerOrders($partner_id: uuid!, $today_start: timestamptz!, $t
     total_price
     created_at
     table_number
+    table_name
     notes
     qr_id
     type
@@ -256,19 +285,35 @@ subscription GetPartnerOrders($partner_id: uuid!, $today_start: timestamptz!, $t
     delivery_location
     status
     status_history
+    cancel_reason
+    cancelled_by
     partner_id
     gst_included
     extra_charges
+    discounts
     phone
     user_id
     orderedby
     display_id
     payment_method
+    is_paid
+    cashfree_payment_id
     captain_id
     captainid {
       id
       name
       email
+    }
+    delivery_boy_id
+    assigned_at
+    delivered_at
+    delivery_boy {
+      id
+      name
+      phone
+      current_lat
+      current_lng
+      location_updated_at
     }
     user {
       full_name
@@ -309,16 +354,12 @@ subscription GetPaginatedPartnerOrders(
   $limit: Int!
   $offset: Int!
   $today_start: timestamptz!
-  $today_end: timestamptz!
 ) {
   orders(
-    where: { 
+    where: {
       partner_id: { _eq: $partner_id },
-      _or: [
-        { orderedby: { _is_null: true } },
-        { orderedby: { _eq: "captain" } }
-      ],
-      created_at: { _gte: $today_start, _lte: $today_end }
+
+      created_at: { _gte: $today_start }
     }
     order_by: { created_at: desc }
     limit: $limit
@@ -335,10 +376,15 @@ subscription GetPaginatedPartnerOrders(
     delivery_location
     status
     status_history
+    cancel_reason
+    cancelled_by
     partner_id
     gst_included
     extra_charges
+    discounts
     payment_method
+    is_paid
+    cashfree_payment_id
     phone
     display_id
     user_id
@@ -351,6 +397,24 @@ subscription GetPaginatedPartnerOrders(
       id
       name
       email
+    }
+    delivery_boy_id
+    assigned_at
+    delivered_at
+    growjet_order_number
+    delivery_agent
+    delivery_provider
+    delivery_provider_order_id
+    delivery_provider_state
+    delivery_provider_meta
+    delivery_provider_last_event_at
+    delivery_boy {
+      id
+      name
+      phone
+      current_lat
+      current_lng
+      location_updated_at
     }
     user {
       full_name
@@ -390,10 +454,7 @@ subscription GetOrdersCount($partner_id: uuid!) {
   orders_aggregate(
     where: { 
       partner_id: { _eq: $partner_id },
-      _or: [
-        { orderedby: { _is_null: true } },
-        { orderedby: { _eq: "captain" } }
-      ]
+
     }
   ) {
     aggregate {
@@ -424,6 +485,10 @@ subscription GetUserOrders($user_id: uuid!) {
     notes
     status
     status_history
+    cancel_reason
+    cancelled_by
+    is_paid
+    display_id
     partner_id
     partner {
       gst_percentage
@@ -433,8 +498,23 @@ subscription GetUserOrders($user_id: uuid!) {
     }
     gst_included
     extra_charges
+    discounts
     phone
     user_id
+    delivery_boy_id
+    assigned_at
+    delivered_at
+    delivery_boy {
+      id
+      name
+      phone
+      current_lat
+      current_lng
+      location_updated_at
+    }
+    delivery_provider
+    delivery_provider_state
+    delivery_provider_meta
     user {
       full_name
       phone
@@ -453,6 +533,107 @@ subscription GetUserOrders($user_id: uuid!) {
         }
       }
     }
+    reviews {
+      id
+      rating
+      comment
+      created_at
+    }
+  }
+}
+`;
+
+// Real-time subscription for the user's most recent orders WITH a single
+// partner. Used by CompactOrders. Drops live-tracking fields (delivery_boy
+// gps) that fire on every rider tick — the list view doesn't show those.
+export const userPartnerOrdersSubscription = `
+subscription UserPartnerOrders($user_id: uuid!, $partner_id: uuid!, $limit: Int!) {
+  orders(
+    where: { user_id: { _eq: $user_id }, partner_id: { _eq: $partner_id } }
+    order_by: { created_at: desc }
+    limit: $limit
+  ) {
+    id
+    total_price
+    created_at
+    status
+    is_paid
+    display_id
+    partner_id
+    partner {
+      gst_percentage
+      currency
+      country
+      store_name
+      name
+    }
+    gst_included
+    extra_charges
+    discounts
+    order_items {
+      id
+      quantity
+      item
+      menu {
+        category {
+          name
+          id
+        }
+      }
+    }
+    reviews(limit: 1) {
+      id
+      rating
+      comment
+      created_at
+    }
+  }
+}
+`;
+
+// One-shot paginated fetch for older pages. Same shape as the subscription.
+export const userPartnerOrdersPageQuery = `
+query UserPartnerOrdersPage($user_id: uuid!, $partner_id: uuid!, $limit: Int!, $offset: Int!) {
+  orders(
+    where: { user_id: { _eq: $user_id }, partner_id: { _eq: $partner_id } }
+    order_by: { created_at: desc }
+    limit: $limit
+    offset: $offset
+  ) {
+    id
+    total_price
+    created_at
+    status
+    is_paid
+    display_id
+    partner_id
+    partner {
+      gst_percentage
+      currency
+      country
+      store_name
+      name
+    }
+    gst_included
+    extra_charges
+    discounts
+    order_items {
+      id
+      quantity
+      item
+      menu {
+        category {
+          name
+          id
+        }
+      }
+    }
+    reviews(limit: 1) {
+      id
+      rating
+      comment
+      created_at
+    }
   }
 }
 `;
@@ -467,3 +648,5 @@ export const getCaptainsQuery = `
     }
   }
 `;
+
+

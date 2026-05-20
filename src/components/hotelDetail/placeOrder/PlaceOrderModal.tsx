@@ -1,30 +1,26 @@
 "use client";
 import useOrderStore, { OrderItem } from "@/store/orderStore";
-import React, { useEffect, useRef, useState, useCallback } from "react";
-import { useAuthStore, User } from "@/store/authStore";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuthStore } from "@/store/authStore";
 import { toast } from "sonner";
 import {
   Loader2,
   ArrowLeft,
   MapPin,
-  LocateFixed,
-  X,
   CheckCircle2,
-  Edit,
-  Trash2,
-  Plus,
   ChevronDown,
+  X,
+  MessageCircle,
+  CreditCard,
+  Banknote,
 } from "lucide-react";
 import { useLocationStore } from "@/store/geolocationStore";
-import mapboxgl, { LngLatLike, IControl } from "mapbox-gl";
-import "mapbox-gl/dist/mapbox-gl.css";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HotelData } from "@/app/hotels/[...id]/page";
-import Link from "next/link";
-import { getGstAmount, calculateDeliveryDistanceAndCost } from "../OrderDrawer";
+import { Styles } from "@/screens/HotelMenuPage_v2";
+import { getGstAmount, calculateGstForItems, calculateDeliveryDistanceAndCost } from "../OrderDrawer";
 import { QrGroup } from "@/app/admin/qr-management/page";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { getFeatures } from "@/lib/getFeatures";
@@ -32,28 +28,34 @@ import DescriptionWithTextBreak from "@/components/DescriptionWithTextBreak";
 import { useQrDataStore } from "@/store/qrDataStore";
 import { motion, AnimatePresence } from "framer-motion";
 import { fetchFromHasura } from "@/lib/hasuraClient";
-import { updateUserAddressesMutation } from "@/api/auth";
+import { updateUserAddressesMutation, updateUserFullNameMutation, updateUserPhoneMutation } from "@/api/auth";
+import {
+  validatePhoneNumber,
+  getPhoneValidationError,
+} from "@/lib/getUserCountry";
+import { getPhoneDigitsForCountry } from "@/lib/countryPhoneMap";
+import { validateDiscountQuery, incrementDiscountUsageMutation, getUserDiscountUsageQuery } from "@/api/discounts";
+import { Tag } from "lucide-react";
+import { UpiPaymentScreen } from "./UpiPaymentScreen";
+import AddressManagementModal, { type SavedAddress, type AddressModalTheme } from "./AddressManagementModal";
+import { Notification } from "@/app/actions/notification";
+import { useWhatsAppOtp } from "@/hooks/useWhatsAppOtp";
+import { OtpInput } from "@/components/ui/otp-input";
+import { createCashfreeOrderForPartner, verifyCashfreePayment, markOrderAsPaid } from "@/app/actions/cashfree";
+import { load as loadCashfree } from "@cashfreepayments/cashfree-js";
+import CashfreeEmbedModal from "@/components/CashfreeEmbedModal";
+import { isWithinTimeWindow } from "@/lib/isWithinTimeWindow";
+import { checkDeliveryAgentAvailability } from "@/app/actions/deliveryAgent";
 
-// Local types for user addresses (stored in users.addresses jsonb)
-type SavedAddress = {
-  id: string;
-  label: string; // Home/Work/Other/Custom
-  customLabel?: string; // For when label is "Other"
-  house_no?: string;
-  flat_no?: string;
-  street?: string;
-  road_no?: string;
-  area?: string;
-  landmark?: string;
-  city?: string;
-  district?: string;
-  pincode?: string;
-  address?: string; // full address text
-  latitude?: number;
-  longitude?: number;
-  isDefault?: boolean;
-  customLocation?: string;
-};
+// Helper: detect if a hex color is dark
+function isDarkColor(hex: string): boolean {
+  const c = hex.replace("#", "");
+  const r = parseInt(c.substring(0, 2), 16);
+  const g = parseInt(c.substring(2, 4), 16);
+  const b = parseInt(c.substring(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance < 0.5;
+}
 
 // Add type for deliveryInfo
 interface DeliveryInfo {
@@ -64,627 +66,37 @@ interface DeliveryInfo {
   minimumOrderAmount: number;
 }
 
-// Add type for MapboxGeocoder
-type MapboxGeocoder = IControl & {
-  on: (
-    event: string,
-    callback: (e: {
-      result: { center: [number, number]; place_name: string };
-    }) => void
-  ) => void;
-};
-
 // =================================================================
-// Full-Page Address Management Component
-// =================================================================
-
-const AddressManagementModal = ({
-  open,
-  onClose,
-  onSaved,
-  editAddress = null,
-  hotelData,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onSaved: (addr: SavedAddress) => void;
-  editAddress?: SavedAddress | null;
-  hotelData: HotelData;
-}) => {
-  const [label, setLabel] = useState<string>("Home");
-  const [customLabel, setCustomLabel] = useState<string>("");
-  const [flatNo, setFlatNo] = useState<string>("");
-  const [houseNo, setHouseNo] = useState<string>("");
-  const [roadNo, setRoadNo] = useState<string>("");
-  const [street, setStreet] = useState<string>("");
-  const [area, setArea] = useState<string>("");
-  const [district, setDistrict] = useState<string>("");
-  const [landmark, setLandmark] = useState<string>("");
-  const [city, setCity] = useState<string>("");
-  const [pincode, setPincode] = useState<string>("");
-  const [coordinates, setCoordinates] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [showMap, setShowMap] = useState(false);
-  const mapRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<mapboxgl.Map | null>(null);
-  const markerRef = useRef<mapboxgl.Marker | null>(null);
-  const [customLocation, setCustomLocation] = useState<string>("");
-
-  const isIndia = hotelData?.country === "India";
-
-  console.log("Hotel Country:", hotelData?.country, isIndia);
-
-  // Pre-fill form when editing
-  useEffect(() => {
-    if (editAddress) {
-      setLabel(editAddress.label);
-      setCustomLabel(editAddress.customLabel || "");
-      setFlatNo(editAddress.flat_no || "");
-      setHouseNo(editAddress.house_no || "");
-      setRoadNo(editAddress.road_no || "");
-      setStreet(editAddress.street || "");
-      setArea(editAddress.area || "");
-      setDistrict(editAddress.district || "");
-      setLandmark(editAddress.landmark || "");
-      setCity(editAddress.city || "");
-      setPincode(editAddress.pincode || "");
-      setCustomLocation(editAddress.customLocation || "");
-      if (editAddress.latitude && editAddress.longitude) {
-        setCoordinates({
-          lat: editAddress.latitude,
-          lng: editAddress.longitude,
-        });
-      }
-    } else {
-      // Reset form for new address
-      setLabel("Home");
-      setCustomLabel("");
-      setFlatNo("");
-      setHouseNo("");
-      setRoadNo("");
-      setStreet("");
-      setArea("");
-      setDistrict("");
-      setLandmark("");
-      setCity("");
-      setCustomLocation("");
-      setPincode("");
-      setCoordinates(null);
-    }
-  }, [editAddress, open]);
-
-  const getCurrentLocation = () => {
-    console.log("REFRESH LOCATION");
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const { latitude, longitude } = position.coords;
-          setCoordinates({ lat: latitude, lng: longitude });
-          reverseGeocodeNominatim(latitude, longitude);
-          toast.success("Location Displayed successfully");
-        },
-        (error) => {
-          toast.error("Unable to get your location");
-          console.error(error);
-        }
-      );
-    }
-  };
-
-  useEffect(() => {
-    if (coordinates && !pincode) {
-      reverseGeocodeNominatim(coordinates.lat, coordinates.lng);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coordinates]);
-
-  const initializeMap = () => {
-    if (!mapRef.current || mapInstanceRef.current) return;
-
-    const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
-    if (!token) {
-      toast.error(
-        "Mapbox token missing. Please set NEXT_PUBLIC_MAPBOX_TOKEN environment variable"
-      );
-      return;
-    }
-    mapboxgl.accessToken = token as string;
-
-    mapInstanceRef.current = new mapboxgl.Map({
-      container: mapRef.current,
-      style: "mapbox://styles/mapbox/streets-v11",
-      center: coordinates
-        ? [coordinates.lng, coordinates.lat]
-        : [76.322455, 10.050525],
-      zoom: 10,
-      accessToken: token,
-    });
-
-    mapInstanceRef.current.on("load", () => {
-      if (hotelData?.geo_location?.coordinates) {
-        const [lng, lat] = hotelData.geo_location.coordinates;
-        const el = document.createElement("div");
-        el.className =
-          "w-12 h-12 rounded-full overflow-hidden border-2 border-white shadow-lg";
-        el.style.backgroundImage = `url(${hotelData.store_banner})`;
-        el.style.backgroundSize = "cover";
-
-        new mapboxgl.Marker(el)
-          .setLngLat([lng, lat])
-          .addTo(mapInstanceRef.current!);
-      }
-    });
-
-    mapInstanceRef.current.on("click", (e) => {
-      const { lng, lat } = e.lngLat;
-      setCoordinates({ lat, lng });
-
-      if (markerRef.current) {
-        markerRef.current.remove();
-      }
-      markerRef.current = new mapboxgl.Marker()
-        .setLngLat([lng, lat])
-        .addTo(mapInstanceRef.current!);
-
-      reverseGeocodeNominatim(lat, lng);
-    });
-
-    if (coordinates) {
-      markerRef.current = new mapboxgl.Marker()
-        .setLngLat([coordinates.lng, coordinates.lat])
-        .addTo(mapInstanceRef.current);
-    }
-  };
-
-  useEffect(() => {
-    if (showMap && open) {
-      setTimeout(initializeMap, 100);
-    }
-
-    return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-      if (markerRef.current) {
-        markerRef.current.remove();
-        markerRef.current = null;
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showMap, open]);
-
-  const isFormValid = () => {
-    let isValid = true;
-
-    if (isIndia) {
-      isValid =
-        !!label &&
-        !!(flatNo || houseNo) &&
-        !!(street || roadNo) &&
-        !!area &&
-        !!city &&
-        !!pincode &&
-        coordinates !== null;
-    } else {
-      isValid = !!label && !!customLocation && coordinates !== null;
-    }
-
-    return isValid;
-  };
-
-  // ✅ CHANGE 1: This function now resets to the choice screen
-  const resetLocationSelection = () => {
-    setCoordinates(null);
-    setShowMap(false); // Set to false to show the choice screen
-    if (markerRef.current) {
-      markerRef.current.remove();
-      markerRef.current = null;
-    }
-  };
-
-  const reverseGeocodeNominatim = async (lat: number, lng: number) => {
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=jsonv2&addressdetails=1&zoom=18&countrycodes=in&accept-language=en`;
-      const res = await fetch(url, {
-        headers: {
-          Accept: "application/json",
-          Origin: window.location.origin,
-          "User-Agent": "CravingsApp/1.0 (your-email@example.com)",
-        },
-        mode: "cors",
-      });
-      if (!res.ok) {
-        console.error("Nominatim response not ok", res.status, res.statusText);
-        return;
-      }
-      const data = await res.json();
-      const addr = data?.address || {};
-      const districtVal =
-        addr.state_district || addr.district || addr.county || "";
-      const cityVal = addr.city || addr.town || addr.village || "";
-      const postcode = addr.postcode || "";
-      const neighbourhood =
-        addr.neighbourhood ||
-        addr.suburb ||
-        addr.quarter ||
-        addr.residential ||
-        "";
-
-      if (districtVal) setDistrict(districtVal);
-      if (cityVal) setCity(cityVal);
-      if (postcode) {
-        setPincode(postcode);
-      } else {
-        const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
-        if (token) {
-          try {
-            const mapboxUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?types=postcode,address,place&language=en&access_token=${token}`;
-            const mbRes = await fetch(mapboxUrl);
-            const mbData = await mbRes.json();
-            const features = mbData?.features || [];
-            let mbPostcode = "";
-            for (const f of features) {
-              if (f.place_type?.includes("postcode")) {
-                mbPostcode = f.text || f.properties?.short_code || "";
-              }
-              if (!mbPostcode && Array.isArray(f.context)) {
-                const pc = f.context.find((c: any) =>
-                  (c.id as string)?.startsWith("postcode.")
-                );
-                if (pc) mbPostcode = pc.text || pc.properties?.short_code || "";
-              }
-              if (mbPostcode) break;
-            }
-            if (mbPostcode) setPincode(mbPostcode);
-          } catch (err) {
-            console.error("Mapbox fallback geocode failed", err);
-          }
-        }
-      }
-      if (neighbourhood && !area) setArea(neighbourhood);
-    } catch (e) {
-      console.error("Nominatim reverse geocode failed", e);
-    }
-  };
-
-  const handleSave = async () => {
-    if (!coordinates) {
-      toast.error(
-        "Please select a location on the map or use your current location"
-      );
-      return;
-    }
-
-    if (!isFormValid()) {
-      toast.error("Please fill all required fields");
-      return;
-    }
-
-    if (label === "Other" && !customLabel.trim()) {
-      toast.error("Please provide a custom label");
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const fullAddress = isIndia
-        ? [
-            flatNo,
-            houseNo,
-            roadNo,
-            street,
-            area,
-            district,
-            landmark ? `near ${landmark}` : null,
-            city,
-            pincode,
-          ]
-            .filter(Boolean)
-            .join(", ")
-        : customLocation.trim(); // For non-India, use customLocation as full address
-
-      const normalizedLabel = label === "Other" ? customLabel.trim() : label;
-
-      const addr: SavedAddress = {
-        id: editAddress?.id || `${Date.now()}`,
-        label: normalizedLabel,
-        customLabel: undefined,
-        flat_no: flatNo || undefined,
-        house_no: houseNo || undefined,
-        road_no: roadNo || undefined,
-        street: street || undefined,
-        area: area || undefined,
-        district: district || undefined,
-        landmark: landmark || undefined,
-        city: city || undefined,
-        pincode: pincode || undefined,
-        address: fullAddress,
-        latitude: coordinates?.lat,
-        longitude: coordinates?.lng,
-        isDefault: false,
-      };
-
-      
-
-      onSaved(addr);
-      onClose();
-      toast.success(
-        editAddress
-          ? "Address updated successfully"
-          : "Address saved successfully"
-      );
-    } catch (error) {
-      toast.error("Failed to save address");
-      console.error(error);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!open) return null;
-
-  return (
-    <div className="fixed inset-0 z-[70] bg-white h-[100dvh]">
-      {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b bg-white">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <h1 className="text-lg font-semibold">
-            {editAddress ? "Edit Address" : "Add New Address"}
-          </h1>
-        </div>
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-4 space-y-6 max-h-[calc(100vh-140px)]">
-        {/* Location Selection */}
-        {/* This block shows the choice buttons */}
-        {!coordinates && !showMap ? (
-          <div className="space-y-3">
-            <Button
-              onClick={getCurrentLocation}
-              className="w-full"
-              variant="outline"
-            >
-              <LocateFixed className="mr-2 h-4 w-4" />
-              Use My Current Location
-            </Button>
-
-            <div className="flex items-center">
-              <div className="flex-1 h-px bg-gray-200" />
-              <span className="px-3 text-xs text-gray-500">OR</span>
-              <div className="flex-1 h-px bg-gray-200" />
-            </div>
-
-            <Button
-              onClick={() => setShowMap(true)}
-              className="w-full"
-              variant="outline"
-            >
-              <MapPin className="mr-2 h-4 w-4" />
-              Select Location on Map
-            </Button>
-          </div>
-        ) : !showMap ? ( // This block shows the "Change location" button when coordinates are set
-          <div className="space-y-3">
-            <div className="p-3 rounded-md bg-green-50 text-green-700 border border-green-200">
-              Location selected successfully
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onClick={resetLocationSelection}
-            >
-              Change location
-            </Button>
-          </div>
-        ) : null}
-
-        {/* Map */}
-        {showMap && (
-          <div className="space-y-3">
-            <div className="h-80 rounded-lg overflow-hidden border">
-              <div ref={mapRef} className="w-full h-full" />
-            </div>
-            {/* ✅ CHANGE 2: Add a Cancel button next to the Confirm button */}
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                onClick={() => setShowMap(false)}
-                className="w-full"
-              >
-                Cancel
-              </Button>
-              <Button
-                onClick={() => setShowMap(false)}
-                className="w-full"
-                disabled={!coordinates}
-              >
-                Confirm Location
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Address Form */}
-        <div className="space-y-4">
-          {/* Label Selection */}
-          <div>
-            <Label className="text-sm font-medium">Address Label</Label>
-            <div className="flex gap-2 mt-2">
-              {["Home", "Work", "Other"].map((option) => (
-                <Button
-                  key={option}
-                  type="button"
-                  variant={label === option ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setLabel(option)}
-                >
-                  {option}
-                </Button>
-              ))}
-            </div>
-            {label === "Other" && (
-              <Input
-                placeholder="Name of Location"
-                value={customLabel}
-                onChange={(e) => setCustomLabel(e.target.value)}
-                className="mt-2"
-              />
-            )}
-          </div>
-
-          {!isIndia && (
-            <div className="mt-4">
-              <Label className="text-sm font-medium">Location Detail</Label>
-              <Textarea
-                placeholder="E.g., Opposite City Mall, Next to ABC Store"
-                value={customLocation}
-                onChange={(e) => setCustomLocation(e.target.value)}
-                className="mt-2"
-                rows={2}
-              />
-            </div>
-          )}
-
-          {isIndia && (
-            <>
-              <div>
-                <Label htmlFor="house_flat">Flat No / House No *</Label>
-                <Input
-                  id="house_flat"
-                  placeholder="Flat No / House No"
-                  value={flatNo || houseNo}
-                  onChange={(e) => {
-                    setFlatNo(e.target.value);
-                    setHouseNo("");
-                  }}
-                  required
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="road_street">Road Name / Street Name *</Label>
-                <Input
-                  id="road_street"
-                  placeholder="Road Name / Street Name"
-                  value={street || roadNo}
-                  onChange={(e) => {
-                    setStreet(e.target.value);
-                    setRoadNo("");
-                  }}
-                  required
-                />
-              </div>
-
-              <div>
-                <Label className="text-sm font-medium">Area/Locality *</Label>
-                <Input
-                  placeholder="Area or Locality"
-                  value={area}
-                  onChange={(e) => setArea(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div>
-                <Label className="text-sm font-medium">District</Label>
-                <Input
-                  placeholder="District"
-                  value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <Label className="text-sm font-medium">Landmark</Label>
-                <Input
-                  placeholder="Landmark (Optional)"
-                  value={landmark}
-                  onChange={(e) => setLandmark(e.target.value)}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label className="text-sm font-medium">City *</Label>
-                  <Input
-                    placeholder="City"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    required
-                  />
-                </div>
-                <div>
-                  <Label className="text-sm font-medium">Pincode *</Label>
-                  <Input
-                    placeholder="Pincode"
-                    value={pincode}
-                    onChange={(e) => setPincode(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Footer */}
-      <div className="p-4 border-t bg-white">
-        <Button onClick={handleSave} disabled={saving} className="w-full">
-          {saving ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Saving...
-            </>
-          ) : editAddress ? (
-            "Update Address"
-          ) : (
-            "Save Address"
-          )}
-        </Button>
-      </div>
-    </div>
-  );
-};
-
-// =================================================================
-// Unified Address Section Component
+// Modern Address Section Component
 // =================================================================
 
 const UnifiedAddressSection = ({
-  address,
   setAddress,
-  deliveryInfo,
-  hotelData, // <-- MODIFICATION: Added hotelData prop
+  hotelData,
+  theme,
 }: {
   address: string;
   setAddress: (addr: string) => void;
   deliveryInfo: DeliveryInfo | null;
-  hotelData: HotelData; // <-- MODIFICATION: Added hotelData prop type
+  hotelData: HotelData;
+  theme?: AddressModalTheme;
 }) => {
   const { userData: user } = useAuthStore();
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(
-    null
+    null,
   );
   const [showDropdown, setShowDropdown] = useState(false);
   const [showAddressModal, setShowAddressModal] = useState(false);
   const [editingAddress, setEditingAddress] = useState<SavedAddress | null>(
-    null
+    null,
   );
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const headerAddress = useOrderStore((s) => s.userAddress);
 
-  const savedAddresses = ((user as any)?.addresses || []) as SavedAddress[];
+  const savedAddresses = useMemo(
+    () => ((user as any)?.addresses || []) as SavedAddress[],
+    [(user as any)?.addresses],
+  );
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -700,18 +112,19 @@ const UnifiedAddressSection = ({
   }, []);
 
   useEffect(() => {
-    if (savedAddresses.length === 0) {
-      return;
+    // Only show address if user explicitly selected one from the location header
+    const orderCoords = useOrderStore.getState().coordinates;
+    const orderAddress = useOrderStore.getState().userAddress;
+    if (orderCoords && orderAddress && !selectedAddressId) {
+      const matchingAddr = savedAddresses.find(
+        (a) => a.latitude === orderCoords.lat && a.longitude === orderCoords.lng
+      );
+      if (matchingAddr) {
+        setSelectedAddressId(matchingAddr.id);
+      }
+      setAddress(orderAddress);
     }
-    const defaultAddress =
-      savedAddresses.find((addr) => addr.isDefault) || savedAddresses[0];
-    if (
-      defaultAddress &&
-      defaultAddress.id !== selectedAddressId &&
-      !selectedAddressId
-    ) {
-      handleAddressSelect(defaultAddress);
-    }
+    // No auto-selection of default saved address — user must pick from location header
   }, [savedAddresses, selectedAddressId]);
 
   const saveAddressesForUser = async (addresses: SavedAddress[]) => {
@@ -742,7 +155,6 @@ const UnifiedAddressSection = ({
   };
 
   const handleAddressSelect = (addr: SavedAddress | null) => {
-    console.log("Selected Address:", addr);
     setSelectedAddressId(addr?.id || null);
 
     const fullAddress =
@@ -763,25 +175,11 @@ const UnifiedAddressSection = ({
     setAddress(fullAddress);
 
     if (addr?.latitude && addr?.longitude) {
-      const locationData = {
-        state: {
-          coords: {
-            lat: addr.latitude,
-            lng: addr.longitude,
-          },
-        },
-      };
-      localStorage?.setItem(
-        "user-location-store",
-        JSON.stringify(locationData)
-      );
-    }
-
-    if (addr?.latitude && addr?.longitude) {
-      useOrderStore.getState().setUserCoordinates({
-        lat: addr.latitude,
-        lng: addr.longitude,
-      });
+      const newCoords = { lat: addr.latitude, lng: addr.longitude };
+      useOrderStore.getState().setUserCoordinates(newCoords);
+      // Also update geolocation store so LocationHeader syncs
+      const { setCoords } = useLocationStore.getState();
+      setCoords(newCoords);
     } else {
       useOrderStore.getState().setUserCoordinates(null);
     }
@@ -792,6 +190,13 @@ const UnifiedAddressSection = ({
   const handleAddressSaved = async (addr: SavedAddress) => {
     const existing = [...savedAddresses];
     const index = existing.findIndex((a) => a.id === addr.id);
+
+    // If address already exists and hasn't changed, just select it without re-saving
+    if (index >= 0 && JSON.stringify(existing[index]) === JSON.stringify(addr)) {
+      setEditingAddress(null);
+      handleAddressSelect(addr);
+      return;
+    }
 
     if (index >= 0) {
       existing[index] = addr;
@@ -821,145 +226,60 @@ const UnifiedAddressSection = ({
   };
 
   const selectedAddress = savedAddresses.find(
-    (a) => a.id === selectedAddressId
+    (a) => a.id === selectedAddressId,
   );
 
   return (
-    <div className="bg-white rounded-lg shadow p-4 mb-4">
-      <div className="flex justify-between items-center mb-3">
-        <h3 className="font-bold text-lg">Delivery Address</h3>
-        <Button
-          variant="outline"
-          className="border border-black hover:bg-gray-200"
-          size="sm"
-          onClick={() => {
-            setEditingAddress(null);
-            setShowAddressModal(true);
-          }}
-        >
-          <Plus className="h-4 w-4 mr-1" />
-          Add Address
-        </Button>
-      </div>
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="overflow-hidden"
+    >
+      <div>
+        {/* Header */}
+        <div className="flex justify-between items-center mb-2">
+          <span className="font-semibold text-sm" style={{ color: "var(--pom-text-muted)" }}>Deliver to</span>
+          <button
+            onClick={() => { setEditingAddress(null); setShowAddressModal(true); }}
+            className="text-xs font-semibold text-[var(--pom-accent,#ea580c)]"
+          >
+            Change
+          </button>
+        </div>
 
-      {/* Address Dropdown */}
-      <div className="relative mb-3" ref={dropdownRef}>
-        <button
-          type="button"
-          onClick={() => setShowDropdown(!showDropdown)}
-          className="w-full p-3 border rounded-md bg-white text-left flex justify-between items-center hover:bg-gray-50"
-        >
-          <span className="text-sm">
-            {selectedAddress
-              ? `${selectedAddress.label}${
-                  selectedAddress.customLabel
-                    ? ` (${selectedAddress.customLabel})`
-                    : ""
-                }`
-              : "Select address"}
-          </span>
-          <ChevronDown
-            className={`h-4 w-4 transition-transform ${
-              showDropdown ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-
-        {showDropdown && (
-          <div className="absolute top-full left-0 right-0 mt-1 bg-white border rounded-md shadow-lg z-50 max-h-48 overflow-y-auto">
-            {savedAddresses.length > 0 ? (
-              savedAddresses.map((addr) => (
-                <div
-                  key={addr.id}
-                  className="p-3 hover:bg-gray-50 cursor-pointer border-b last:border-b-0"
-                  onClick={() => handleAddressSelect(addr)}
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="font-medium text-sm">
-                        {addr.label}
-                        {addr.customLabel ? ` (${addr.customLabel})` : ""}
-                      </div>
-                      <div className="text-xs text-gray-600 truncate">
-                        {addr.address ||
-                          [
-                            addr.flat_no,
-                            addr.house_no,
-                            addr.area,
-                            addr.district,
-                            addr.city,
-                          ]
-                            .filter(Boolean)
-                            .join(", ")}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="p-3 text-sm text-gray-500">
-                No saved addresses
+        {selectedAddress ? (() => {
+          const addressText =
+            selectedAddress.address ||
+            [selectedAddress.flat_no, selectedAddress.house_no, selectedAddress.area, selectedAddress.city]
+              .filter(Boolean)
+              .join(", ");
+          return (
+            <div className="flex items-center gap-2.5">
+              <MapPin className="h-4 w-4 shrink-0 text-[var(--pom-accent,#ea580c)]" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-inherit truncate">{selectedAddress.label}</p>
+                <p className="text-xs truncate" style={{ color: "var(--pom-text-muted)" }}>{addressText}</p>
               </div>
-            )}
+            </div>
+          );
+        })() : headerAddress ? (
+          <div className="flex items-center gap-2.5">
+            <MapPin className="h-4 w-4 shrink-0 text-[var(--pom-accent,#ea580c)]" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-inherit truncate">Selected Location</p>
+              <p className="text-xs truncate" style={{ color: "var(--pom-text-muted)" }}>{headerAddress}</p>
+            </div>
           </div>
+        ) : (
+          <button
+            onClick={() => { setEditingAddress(null); setShowAddressModal(true); }}
+            className="flex items-center gap-2.5 w-full text-left"
+          >
+            <MapPin className="h-4 w-4 shrink-0 text-[var(--pom-accent,#ea580c)]" />
+            <span className="text-sm text-[var(--pom-accent,#ea580c)] font-medium">Add delivery address</span>
+          </button>
         )}
       </div>
-
-      {/* Selected Address Display - Expanded but dropdown remains */}
-      {selectedAddress && (
-        <div className="border rounded-lg p-4 mb-3 bg-gray-50">
-          <div className="flex justify-between items-start">
-            <div className="flex-1">
-              <div className="font-medium text-base mb-2">
-                {selectedAddress.label}
-                {selectedAddress.customLabel
-                  ? ` (${selectedAddress.customLabel})`
-                  : ""}
-                {selectedAddress.isDefault && (
-                  <span className="ml-2 text-xs bg-black text-white px-2 py-0.5 rounded">
-                    Default
-                  </span>
-                )}
-              </div>
-              <div className="text-sm text-gray-700 leading-relaxed">
-                {selectedAddress.address ||
-                  [
-                    selectedAddress.flat_no,
-                    selectedAddress.house_no,
-                    selectedAddress.road_no,
-                    selectedAddress.street,
-                    selectedAddress.area,
-                    selectedAddress.district,
-                    selectedAddress.landmark,
-                    selectedAddress.city,
-                    selectedAddress.pincode,
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-              </div>
-            </div>
-            <div className="flex gap-2 ml-3">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setEditingAddress(selectedAddress);
-                  setShowAddressModal(true);
-                }}
-              >
-                <Edit className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => handleDeleteAddress(selectedAddress.id)}
-              >
-                <Trash2 className="h-4 w-4 text-red-500" />
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Address Management Modal */}
       <AddressManagementModal
@@ -970,28 +290,45 @@ const UnifiedAddressSection = ({
         }}
         onSaved={handleAddressSaved}
         editAddress={editingAddress}
-        hotelData={hotelData} // <-- MODIFICATION: Pass hotelData down
+        hotelData={hotelData}
+        savedAddresses={savedAddresses}
+        onDeleteAddress={handleDeleteAddress}
+        theme={theme}
       />
-    </div>
+    </motion.div>
   );
 };
 
 // =================================================================
-// New Order Status Dialog Component
+// Modern Order Status Dialog
 // =================================================================
 
 const OrderStatusDialog = ({
   status,
   onClose,
+  partnerId,
+  whatsappLink,
+  isPetpooja,
+  hasUpiQr,
+  cashfreePaid,
+  orderId,
+  failReason,
 }: {
-  status: "idle" | "loading" | "success";
+  status: "idle" | "loading" | "verifying" | "success" | "failed";
   onClose: () => void;
+  partnerId?: string;
+  whatsappLink?: string;
+  isPetpooja?: boolean;
+  hasUpiQr?: boolean;
+  cashfreePaid?: boolean;
+  orderId?: string;
+  failReason?: string;
 }) => {
   const [loadingText, setLoadingText] = useState("Getting your items...");
 
   useEffect(() => {
     if (status === "loading") {
-      setLoadingText("Getting your items..."); // Reset on open
+      setLoadingText("Getting your items...");
       const texts = ["Preparing your order...", "Finalizing your order..."];
       let currentIndex = 0;
       const interval = setInterval(() => {
@@ -1001,10 +338,12 @@ const OrderStatusDialog = ({
         } else {
           clearInterval(interval);
         }
-      }, 2000); // Change text every 2 seconds
+      }, 2000);
       return () => clearInterval(interval);
     }
   }, [status]);
+
+  const isLoading = status === "loading" || status === "verifying";
 
   return (
     <AnimatePresence>
@@ -1015,7 +354,7 @@ const OrderStatusDialog = ({
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-[7000] flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm"
         >
-          {status === "loading" && (
+          {isLoading && (
             <motion.div
               key="loading"
               initial={{ scale: 0.8, opacity: 0 }}
@@ -1027,13 +366,13 @@ const OrderStatusDialog = ({
               <Loader2 className="w-16 h-16 animate-spin mx-auto text-white" />
               <AnimatePresence mode="wait">
                 <motion.p
-                  key={loadingText}
+                  key={status === "verifying" ? "verifying" : loadingText}
                   initial={{ y: 20, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   exit={{ y: -20, opacity: 0 }}
                   className="mt-6 text-2xl font-semibold"
                 >
-                  {loadingText}
+                  {status === "verifying" ? "Verifying payment..." : loadingText}
                 </motion.p>
               </AnimatePresence>
             </motion.div>
@@ -1042,10 +381,10 @@ const OrderStatusDialog = ({
           {status === "success" && (
             <motion.div
               key="success"
-              initial={{ scale: 0.8, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ type: "spring", stiffness: 300, damping: 20 }}
-              className="text-center text-white p-8 bg-black/30 rounded-2xl shadow-lg flex flex-col items-center"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.2 }}
+              className="text-center text-white flex flex-col items-center justify-center w-full h-full px-6"
             >
               <motion.div
                 initial={{ scale: 0 }}
@@ -1060,17 +399,83 @@ const OrderStatusDialog = ({
                 <CheckCircle2 className="w-24 h-24 text-green-400 mx-auto" />
               </motion.div>
               <h2 className="mt-6 text-3xl font-bold">
-                Order Placed Successfully!
+                {cashfreePaid ? "Payment Completed!" : "Order Placed Successfully!"}
               </h2>
-              <p className="mt-2 text-gray-300">
-                Your order is confirmed and is being prepared.
-              </p>
-              <Button
-                onClick={onClose}
-                className="mt-8 bg-white text-black hover:bg-gray-200"
+              {cashfreePaid && (
+                <p className="mt-3 text-sm text-white/80 text-center px-4">
+                  Your payment has been received and your order has been placed successfully.
+                </p>
+              )}
+              {!cashfreePaid && partnerId === "098fa941-3476-4a2c-b1f8-ea88eb15ad4f" && (
+                <p className="mt-3 text-sm text-white/80 text-center px-4">
+                  Kindly make the payment using the WhatsApp QR code and share the payment confirmation screenshot to confirm your order.
+                </p>
+              )}
+              <div className="w-full mt-8 px-4 space-y-3">
+                {whatsappLink && !isPetpooja && !hasUpiQr && !cashfreePaid && (
+                  <a href={whatsappLink} target="_blank" rel="noopener noreferrer">
+                    <button className="w-full flex items-center justify-center gap-2 px-6 py-2.5 bg-green-500 text-white rounded-xl font-medium text-sm shadow-lg shadow-green-500/30 hover:bg-green-600 transition-colors">
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      Send Order to WhatsApp
+                    </button>
+                  </a>
+                )}
+                {cashfreePaid && orderId ? (
+                  <a
+                    href={`/order/${orderId}`}
+                    className="w-full px-6 py-2.5 border rounded-xl font-medium hover:opacity-80 transition-colors block text-center"
+                    style={{ borderColor: "var(--pom-card-border, #d6d3d1)" }}
+                  >
+                    View Order Details
+                  </a>
+                ) : (
+                  <button
+                    onClick={onClose}
+                    className="w-full px-6 py-2.5 border rounded-xl font-medium hover:opacity-80 transition-colors"
+                    style={{ borderColor: "var(--pom-card-border, #d6d3d1)" }}
+                  >
+                    Back to Menu
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+
+          {status === "failed" && (
+            <motion.div
+              key="failed"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.2 }}
+              className="text-center text-white flex flex-col items-center justify-center w-full h-full px-6"
+            >
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{
+                  delay: 0.2,
+                  type: "spring",
+                  stiffness: 400,
+                  damping: 15,
+                }}
               >
-                Close
-              </Button>
+                <X className="w-24 h-24 text-red-400 mx-auto" />
+              </motion.div>
+              <h2 className="mt-6 text-3xl font-bold">
+                Payment Failed
+              </h2>
+              <p className="mt-3 text-sm text-white/80 text-center px-4">
+                {failReason || "Your payment could not be completed. Please try again."}
+              </p>
+              <div className="w-full mt-8 px-4 space-y-3">
+                <button
+                  onClick={onClose}
+                  className="w-full px-6 py-2.5 border rounded-xl font-medium hover:opacity-80 transition-colors"
+                  style={{ borderColor: "var(--pom-card-border, #d6d3d1)" }}
+                >
+                  Try Again
+                </button>
+              </div>
             </motion.div>
           )}
         </motion.div>
@@ -1080,98 +485,402 @@ const OrderStatusDialog = ({
 };
 
 // =================================================================
-// Unchanged Components (OrderTypeCard, MultiWhatsappCard, etc.)
+// Modern Items Card
 // =================================================================
 
-// Order Type Card Component
-const OrderTypeCard = ({
-  orderType,
-  setOrderType,
+const ItemsCard = ({
+  items,
+  increaseQuantity,
+  decreaseQuantity,
+  removeItem,
+  currency,
+  onAddMore,
 }: {
-  orderType: "takeaway" | "delivery" | null;
-  setOrderType: (type: "takeaway" | "delivery") => void;
+  items: OrderItem[];
+  increaseQuantity: (id: string) => void;
+  decreaseQuantity: (id: string) => void;
+  removeItem: (id: string) => void;
+  currency: string;
+  onAddMore?: () => void;
 }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  return (
+    <div>
+      {items.map((item, index) => (
+        <div
+          key={item.id}
+          className={`flex items-start justify-between py-3.5 ${index !== items.length - 1 ? "border-b" : ""}`}
+          style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}
+        >
+          {/* Left: Name + Price stacked */}
+          <div className="flex-1 min-w-0 pr-4">
+            <DescriptionWithTextBreak
+              spanClassName="text-[14px] font-semibold leading-tight !opacity-100"
+              style={{ color: "inherit" }}
+              accent="black"
+              maxChars={35}
+            >
+              {item.name}
+            </DescriptionWithTextBreak>
+            <p className="text-[13px] mt-1 font-medium" style={{ color: "var(--pom-text-muted)" }}>
+              {currency}{" "}{(item.price * item.quantity).toFixed(2)}
+            </p>
+          </div>
+          {/* Right: Quantity control */}
+          <div className="shrink-0 flex items-center rounded-lg overflow-hidden" style={{ backgroundColor: "var(--pom-accent, #ea580c)" }}>
+            <button
+              onClick={() => {
+                if (item.quantity > 1) {
+                  decreaseQuantity(item.id as string);
+                } else {
+                  removeItem(item.id as string);
+                }
+              }}
+              className="w-9 h-9 flex items-center justify-center text-white font-bold text-lg active:brightness-90"
+            >
+              −
+            </button>
+            <span className="text-sm font-bold w-5 text-center text-white">
+              {item.quantity}
+            </span>
+            <button
+              onClick={() => increaseQuantity(item.id as string)}
+              className="w-9 h-9 flex items-center justify-center text-white font-bold text-lg active:brightness-90"
+            >
+              +
+            </button>
+          </div>
+        </div>
+      ))}
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(event.target as Node)
-      ) {
-        setIsOpen(false);
-      }
-    };
+      {/* Add more items */}
+      {onAddMore && (
+        <button
+          onClick={onAddMore}
+          className="flex items-center gap-1.5 mt-3 text-[13px] font-semibold active:opacity-70"
+          style={{ color: "var(--pom-accent, #ea580c)" }}
+        >
+          <span className="text-base leading-none">+</span>
+          Add more items
+        </button>
+      )}
+    </div>
+  );
+};
 
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+// =================================================================
+// Modern Bill Card
+// =================================================================
 
-  const options = [
-    { value: "takeaway", label: "Takeaway" },
-    { value: "delivery", label: "Delivery" },
-  ];
+interface BillCardProps {
+  items: OrderItem[];
+  currency: string;
+  gstPercentage?: number;
+  deliveryInfo: DeliveryInfo | null;
+  isDelivery: boolean;
+  hotelData: HotelData;
+  qrGroup: QrGroup | null;
+  tableNumber: number;
+  discount?: { code?: string; type: "percentage" | "flat" | "freebie"; value: number; max_discount_amount?: number; freebie_item_count?: number; freebie_item_ids?: string; freebie_item_names?: string } | null;
+  /** When set, the bill uses the 3PL agent quote instead of `deliveryInfo`. */
+  agentQuote?: {
+    available: boolean;
+    estimatedPrice?: number;
+    distanceKm?: number;
+    etaToPickupMin?: number;
+  } | null;
+  useAgentForCharge?: boolean;
+}
+
+const BillCard = ({
+  items,
+  currency,
+  gstPercentage,
+  deliveryInfo,
+  isDelivery,
+  hotelData,
+  qrGroup,
+  tableNumber,
+  discount,
+  agentQuote,
+  useAgentForCharge,
+}: BillCardProps) => {
+  const subtotal = items.reduce(
+    (acc, item) => acc + item.price * item.quantity,
+    0,
+  );
+
+  const qrExtraCharges = qrGroup?.extra_charge
+    ? getExtraCharge(
+      items,
+      qrGroup.extra_charge,
+      qrGroup.charge_type || "FLAT_FEE",
+    )
+    : 0;
+
+  const hideDeliveryCharge = hotelData?.delivery_rules?.hide_delivery_charge ?? false;
+  const useAgent = !!useAgentForCharge && !!agentQuote?.available;
+  const agentPrice = useAgent && typeof agentQuote?.estimatedPrice === "number" ? agentQuote.estimatedPrice : 0;
+  const agentDistance = useAgent && typeof agentQuote?.distanceKm === "number" ? agentQuote.distanceKm : null;
+  const deliveryCharges = useAgent
+    ? (isDelivery ? agentPrice : 0)
+    : isDelivery && deliveryInfo?.cost && !deliveryInfo?.isOutOfRange && !hideDeliveryCharge
+      ? deliveryInfo.cost
+      : 0;
+
+  const totalItemCount = items.reduce((acc, item) => acc + item.quantity, 0);
+  const parcelChargeType = hotelData?.delivery_rules?.parcel_charge_type || "fixed";
+  const parcelChargeValue = hotelData?.delivery_rules?.parcel_charge || 0;
+  let parcelCharge = 0;
+  if (tableNumber === 0 && parcelChargeValue > 0) {
+    if (parcelChargeType === "itemwise") {
+      const custCharges = hotelData?.delivery_rules?.parcel_charge_items || {};
+      parcelCharge = items.reduce((acc, item) => {
+        const charge = custCharges[item.id.split("|")[0]] ?? parcelChargeValue;
+        return acc + charge * item.quantity;
+      }, 0);
+    } else {
+      parcelCharge = parcelChargeType === "variable"
+        ? totalItemCount * parcelChargeValue
+        : parcelChargeValue;
+    }
+  }
+
+  const { additionalGst: gstAmount } = calculateGstForItems(
+    (items || []).map((item) => {
+      const baseId = item.id.split("|")[0];
+      const mi = hotelData?.menus?.find((m) => m.id === baseId);
+      return { price: item.price, quantity: item.quantity, tax_inclusive: mi?.tax_inclusive ?? (item as any).tax_inclusive };
+    }),
+    gstPercentage || 0,
+  );
+  // Calculate freebie item prices
+  const freebieItems = discount?.type === "freebie" && discount.freebie_item_ids
+    ? discount.freebie_item_ids.split(",").map((id) => {
+        const item = hotelData?.menus?.find((m) => m.id === id.trim());
+        return item ? { name: item.name, price: item.price } : null;
+      }).filter(Boolean) as { name: string; price: number }[]
+    : [];
+  const freebieCount = discount?.freebie_item_count || 1;
+  const freebieTotalPrice = freebieItems.reduce((sum, item) => sum + item.price * freebieCount, 0);
+
+  let discountSavings = 0;
+  if (discount) {
+    if (discount.type === "freebie") {
+      discountSavings = freebieTotalPrice;
+    } else if (discount.type === "percentage") {
+      discountSavings = (subtotal * discount.value) / 100;
+    } else {
+      discountSavings = discount.value;
+    }
+    if (discount.max_discount_amount) {
+      discountSavings = Math.min(discountSavings, discount.max_discount_amount);
+    }
+    discountSavings = Math.min(discountSavings, subtotal);
+  }
+  const grandTotal = Math.max(0, subtotal + qrExtraCharges + deliveryCharges + parcelCharge + gstAmount - discountSavings);
 
   return (
-    <div className="border rounded-lg p-4 bg-white relative" ref={dropdownRef}>
-      <h3 className="font-medium mb-3">Order Type</h3>
-      <div className="relative">
-        <button
-          type="button"
-          onClick={() => setIsOpen(!isOpen)}
-          className="w-full p-3 border border-gray-300 rounded-md bg-white text-black focus:outline-none focus:ring-2 focus:ring-black/20 focus:border-black text-left flex justify-between items-center"
-        >
-          <span>
-            {orderType
-              ? options.find((opt) => opt.value === orderType)?.label
-              : "Select order type"}
-          </span>
-          <svg
-            className={`w-4 h-4 transition-transform ${
-              isOpen ? "rotate-180" : ""
-            }`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M19 9l-7 7-7-7"
-            />
-          </svg>
-        </button>
+    <div>
+      <h3 className="font-bold text-inherit text-[15px] mb-3">Bill Details</h3>
+      <div className="space-y-2.5">
+        <div className="flex justify-between text-sm">
+          <span style={{ color: "var(--pom-text-muted)" }}>Item Total</span>
+          <span className="text-inherit">{currency}{" "}{(subtotal + freebieTotalPrice).toFixed(2)}</span>
+        </div>
 
-        {isOpen && (
-          <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-md shadow-lg z-50 max-h-48 overflow-y-auto">
-            <div
-              className="px-3 py-2 hover:bg-gray-100 cursor-pointer"
-              onClick={() => {
-                setOrderType("takeaway");
-                setIsOpen(false);
-              }}
-            >
-              Takeaway
+        {qrGroup && qrExtraCharges > 0 && (
+          <div className="flex justify-between text-sm">
+            <span style={{ color: "var(--pom-text-muted)" }}>
+              {qrGroup.name || "Service Charge"}
+              {qrGroup.charge_type === "PER_ITEM" && <span className="text-xs ml-1">(Per item)</span>}
+            </span>
+            <span className="text-inherit">{currency}{" "}{qrExtraCharges.toFixed(2)}</span>
+          </div>
+        )}
+
+        {isDelivery && hideDeliveryCharge && !useAgent && (
+          <div className="flex justify-between text-sm">
+            <span style={{ color: "var(--pom-text-muted)" }}>Delivery Fee</span>
+            <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>
+              Informed at delivery
+            </span>
+          </div>
+        )}
+
+        {isDelivery && useAgent && (
+          <div>
+            <div className="flex justify-between text-sm">
+              <span style={{ color: "var(--pom-text-muted)" }}>Delivery Charges</span>
+              {agentPrice > 0 ? (
+                <span className="text-inherit">{currency}{" "}{agentPrice.toFixed(2)}</span>
+              ) : (
+                <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>
+                  Free
+                </span>
+              )}
             </div>
-            <div
-              className="px-3 py-2 hover:bg-gray-100 cursor-pointer"
-              onClick={() => {
-                setOrderType("delivery");
-                setIsOpen(false);
-              }}
-            >
-              Delivery
+            {agentDistance != null && (
+              <div className="text-xs mt-0.5" style={{ color: "var(--pom-text-muted)" }}>
+                {agentDistance.toFixed(1)} kms
+              </div>
+            )}
+          </div>
+        )}
+
+        {isDelivery && !useAgent && !hideDeliveryCharge && !deliveryInfo?.isOutOfRange && deliveryInfo?.distance != null && (
+          <div>
+            <div className="flex justify-between text-sm">
+              <span style={{ color: "var(--pom-text-muted)" }}>Delivery Charges</span>
+              {(deliveryInfo?.cost ?? 0) > 0 ? (
+                <span className="text-inherit">{currency}{" "}{deliveryInfo.cost.toFixed(2)}</span>
+              ) : (
+                <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>
+                  Free
+                </span>
+              )}
+            </div>
+            <div className="text-xs mt-0.5" style={{ color: "var(--pom-text-muted)" }}>
+              {deliveryInfo.distance.toFixed(1)} kms
             </div>
           </div>
         )}
+
+
+        {parcelCharge > 0 && (
+          <div className="flex justify-between text-sm">
+            <span style={{ color: "var(--pom-text-muted)" }}>
+              Parcel Charge
+              {parcelChargeType === "variable" && <span className="text-xs ml-1">({totalItemCount} items)</span>}
+            </span>
+            <span className="text-inherit">{currency}{" "}{parcelCharge.toFixed(2)}</span>
+          </div>
+        )}
+
+        {gstAmount > 0 ? (
+          <>
+            <div className="border-t my-2" style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }} />
+            <div className="flex justify-between text-sm">
+              <span style={{ color: "var(--pom-text-muted)" }}>
+                {hotelData?.country === "United Arab Emirates" ? "VAT" : "GST"} &amp; Other Charges ({gstPercentage}%)
+              </span>
+              <span className="text-inherit">{currency}{" "}{gstAmount.toFixed(2)}</span>
+            </div>
+          </>
+        ) : null}
+
+        {discountSavings > 0 && (
+          <div className="flex justify-between text-sm opacity-80">
+            <span className="font-medium">
+              {discount?.type === "freebie" ? "Freebie Discount" : "Discount"}
+              {discount?.code ? ` (${discount.code})` : ""}
+            </span>
+            <span style={{ color: "var(--pom-accent, #ea580c)" }}>
+              -{currency}{" "}{discountSavings.toFixed(2)}
+            </span>
+          </div>
+        )}
+
+        <div className="border-t pt-3 mt-1" style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}>
+          <div className="flex justify-between items-center">
+            <span className="font-extrabold text-inherit text-[15px]">Grand Total</span>
+            <span className="font-extrabold text-inherit text-lg">
+              {currency}{" "}{grandTotal.toFixed(2)}
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );
 };
 
+// =================================================================
+// Modern Order Type Card
+// =================================================================
+
+const OrderTypeCard = ({
+  orderType,
+  setOrderType,
+  deliveryTimeAllowed,
+  takeawayTimeAllowed,
+  isDeliveryActive = true,
+}: {
+  orderType: "takeaway" | "delivery" | null;
+  setOrderType: (type: "takeaway" | "delivery") => void;
+  deliveryTimeAllowed?: { from: string; to: string } | null;
+  takeawayTimeAllowed?: { from: string; to: string } | null;
+  isDeliveryActive?: boolean;
+}) => {
+  const { isWithinTimeWindow, formatTime12h } = (() => {
+    const check = (tw: { from: string; to: string } | null | undefined) => {
+      if (!tw?.from || !tw?.to) return true;
+      const now = new Date();
+      const [fH, fM] = tw.from.split(":").map(Number);
+      const [tH, tM] = tw.to.split(":").map(Number);
+      const s = new Date(); s.setHours(fH, fM, 0, 0);
+      const e = new Date(); e.setHours(tH, tM, 0, 0);
+      return s > e ? (now >= s || now <= e) : (now >= s && now <= e);
+    };
+    const fmt = (t: string) => {
+      const [h, m] = t.split(":").map(Number);
+      const p = h >= 12 ? "PM" : "AM";
+      return `${h === 0 ? 12 : h > 12 ? h - 12 : h}:${m.toString().padStart(2, "0")} ${p}`;
+    };
+    return { isWithinTimeWindow: check, formatTime12h: fmt };
+  })();
+
+  const timeMap: Record<string, { allowed: boolean; window?: { from: string; to: string } | null; inactiveMsg?: string }> = {
+    delivery: {
+      allowed: isDeliveryActive && isWithinTimeWindow(deliveryTimeAllowed),
+      window: deliveryTimeAllowed,
+      inactiveMsg: !isDeliveryActive ? "Delivery is currently unavailable" : undefined,
+    },
+    takeaway: { allowed: isWithinTimeWindow(takeawayTimeAllowed), window: takeawayTimeAllowed },
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex gap-2">
+        {(["delivery", "takeaway"] as const).map((type) => {
+          const { allowed } = timeMap[type];
+          return (
+            <button
+              key={type}
+              onClick={() => allowed && setOrderType(type)}
+              disabled={!allowed}
+              className={`px-5 py-2 rounded-full text-sm font-semibold transition-all ${
+                !allowed ? "opacity-40 cursor-not-allowed" : ""
+              } ${orderType === type ? "text-white" : ""}`}
+              style={orderType === type
+                ? { backgroundColor: "var(--pom-accent, #ea580c)" }
+                : { backgroundColor: "color-mix(in srgb, var(--pom-accent, #ea580c) 12%, transparent)", color: "var(--pom-text-muted)" }
+              }
+            >
+              {type.charAt(0).toUpperCase() + type.slice(1)}
+            </button>
+          );
+        })}
+      </div>
+      {(["delivery", "takeaway"] as const).map((type) => {
+        const { allowed, window: tw, inactiveMsg } = timeMap[type];
+        if (allowed) return null;
+        if (inactiveMsg) return (
+          <p key={type} className="text-[11px] text-red-500 px-1">{inactiveMsg}</p>
+        );
+        if (!tw) return null;
+        return (
+          <p key={type} className="text-[11px] text-red-500 px-1">
+            {type.charAt(0).toUpperCase() + type.slice(1)} available {formatTime12h(tw.from)} - {formatTime12h(tw.to)}
+          </p>
+        );
+      })}
+    </div>
+  );
+};
+
+// =================================================================
 // Multi WhatsApp Card Component
+// =================================================================
+
 const MultiWhatsappCard = ({
   hotelData,
   selectedLocation,
@@ -1205,129 +914,61 @@ const MultiWhatsappCard = ({
   }, []);
 
   return (
-    <div className="border rounded-lg p-4 bg-white relative" ref={dropdownRef}>
-      <h3 className="font-medium mb-3">Select Hotel Location</h3>
+    <div className="rounded-xl p-4" ref={dropdownRef} style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
       <div className="relative">
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="w-full p-3 border border-gray-300 rounded-md bg-white text-black focus:outline-none focus:ring-2 focus:ring-black/20 focus:border-black text-left flex justify-between items-center"
+          className="w-full py-3 px-4 border rounded-lg text-left flex justify-between items-center transition-colors"
+          style={{ borderColor: "var(--pom-card-border, #d6d3d1)" }}
         >
-          <span>
-            {selectedLocation ? selectedLocation.toUpperCase() : "Select Area"}
-          </span>
-          <svg
-            className={`w-4 h-4 transition-transform ${
-              isOpen ? "rotate-180" : ""
-            }`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M19 9l-7 7-7-7"
-            />
-          </svg>
+          <div>
+            <span className="text-xs block" style={{ color: "var(--pom-text-muted)" }}>Hotel Location</span>
+            <span className="text-sm font-medium text-inherit">
+              {selectedLocation ? selectedLocation.toUpperCase() : "Select Area"}
+            </span>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 opacity-50 transition-transform ${isOpen ? "rotate-180" : ""}`}
+          />
         </button>
 
-        {isOpen && (
-          <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-md shadow-lg z-50 max-h-48 overflow-y-auto">
-            <div
-              className="px-3 py-2 hover:bg-gray-100 cursor-pointer"
-              onClick={() => {
-                setSelectedLocation("");
-                setIsOpen(false);
-              }}
+        <AnimatePresence>
+          {isOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="absolute top-full left-0 right-0 mt-1 border rounded-lg shadow-lg z-50 max-h-48 overflow-y-auto"
+              style={{ borderColor: "var(--pom-card-border, #d6d3d1)", backgroundColor: "var(--pom-modal-bg, white)", backdropFilter: "blur(24px)" }}
             >
-              Select Area
-            </div>
-            {hotelData.whatsapp_numbers.map((item) => (
               <div
-                key={item.area}
-                className="px-3 py-2 hover:bg-gray-100 cursor-pointer"
-                onClick={() => {
-                  setSelectedLocation(item.area);
-                  setIsOpen(false);
-                }}
+                className="p-3 cursor-pointer transition-colors hover:opacity-70"
+                onClick={() => { setSelectedLocation(""); setIsOpen(false); }}
               >
-                {item.area.toUpperCase()}
+                <span className="text-sm" style={{ color: "var(--pom-text-muted)" }}>Select Area</span>
               </div>
-            ))}
-          </div>
-        )}
+              {hotelData.whatsapp_numbers.map((item) => (
+                <div
+                  key={item.area}
+                  className="p-3 cursor-pointer border-t transition-colors hover:opacity-70"
+                  style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}
+                  onClick={() => { setSelectedLocation(item.area); setIsOpen(false); }}
+                >
+                  <span className="text-sm font-medium text-inherit">{item.area.toUpperCase()}</span>
+                </div>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );
 };
 
-const ItemsCard = ({
-  items,
-  increaseQuantity,
-  decreaseQuantity,
-  removeItem,
-  currency,
-}: {
-  items: OrderItem[];
-  increaseQuantity: (id: string) => void;
-  decreaseQuantity: (id: string) => void;
-  removeItem: (id: string) => void;
-  currency: string;
-}) => {
-  return (
-    <div className="bg-white rounded-lg shadow p-4 mb-4">
-      <h3 className="font-bold text-lg mb-3">Your Order</h3>
-      <div className="space-y-3">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="flex justify-between items-center border-b pb-2 gap-5"
-          >
-            <div>
-              <DescriptionWithTextBreak
-                spanClassName="text-sm text-black"
-                accent="black"
-                maxChars={15}
-              >
-                {item.name}
-              </DescriptionWithTextBreak>
-              <p className="text-xs text-gray-500">{item.category.name}</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    if (item.quantity > 1) {
-                      decreaseQuantity(item.id as string);
-                    } else {
-                      removeItem(item.id as string);
-                    }
-                  }}
-                  className="w-6 h-6 rounded-full flex items-center justify-center border"
-                >
-                  -
-                </button>
-                <span>{item.quantity}</span>
-                <button
-                  onClick={() => increaseQuantity(item.id as string)}
-                  className="w-6 h-6 rounded-full flex items-center justify-center border"
-                >
-                  +
-                </button>
-              </div>
-              <span className="font-medium min-w-[60px] text-right">
-                {currency}
-                {(item.price * item.quantity).toFixed(2)}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
+// =================================================================
+// Table Number Card
+// =================================================================
 
 const TableNumberCard = ({
   tableNumber,
@@ -1338,140 +979,21 @@ const TableNumberCard = ({
   hotelData: HotelData;
   tableName?: string;
 }) => {
-  const isRoom = hotelData?.id === "33f5474e-4644-4e47-a327-94684c71b170"; //Krishnakripa Residency
+  const isRoom = hotelData?.id === "33f5474e-4644-4e47-a327-94684c71b170";
 
   return (
-    <div className="bg-white rounded-lg shadow p-4 mb-4">
-      <h3 className="font-bold text-lg mb-3">
-        {isRoom ? "Room" : "Table"} Information
-      </h3>
-
-      {!tableName && (
-        <div className="flex items-center text-sm gap-2">
-          {isRoom ? null : <span className="font-medium">Table Number:</span>}
-          <span className="text-lg font-semibold">{tableNumber}</span>
-        </div>
-      )}
-
-      {tableName && (
-        <div className="flex items-center text-sm gap-2">
-          {isRoom ? null : <span className="font-medium">Table Name:</span>}
-          <span className="text-lg font-semibold"> {tableName}</span>
-        </div>
-      )}
+    <div className="flex items-center justify-between py-1">
+      <span className="text-sm" style={{ color: "var(--pom-text-muted)" }}>{isRoom ? "Room" : "Table"}</span>
+      <span className="text-sm font-semibold text-inherit">
+        {tableName || tableNumber}
+      </span>
     </div>
   );
 };
 
-interface BillCardProps {
-  items: OrderItem[];
-  currency: string;
-  gstPercentage?: number;
-  deliveryInfo: DeliveryInfo | null;
-  isDelivery: boolean;
-  hotelData: HotelData;
-  qrGroup: QrGroup | null;
-}
-
-const BillCard = ({
-  items,
-  currency,
-  gstPercentage,
-  deliveryInfo,
-  isDelivery,
-  hotelData,
-  qrGroup,
-}: BillCardProps) => {
-  const subtotal = items.reduce(
-    (acc, item) => acc + item.price * item.quantity,
-    0
-  );
-
-  const qrExtraCharges = qrGroup?.extra_charge
-    ? getExtraCharge(
-        items,
-        qrGroup.extra_charge,
-        qrGroup.charge_type || "FLAT_FEE"
-      )
-    : 0;
-
-  const deliveryCharges =
-    isDelivery && deliveryInfo?.cost && !deliveryInfo?.isOutOfRange
-      ? deliveryInfo.cost
-      : 0;
-
-  const taxableAmount = subtotal + qrExtraCharges;
-  const gstAmount = (taxableAmount * (gstPercentage || 0)) / 100;
-
-  const grandTotal = subtotal + qrExtraCharges + gstAmount + deliveryCharges;
-
-  return (
-    <div className="bg-white rounded-lg shadow p-4">
-      <h3 className="font-bold text-lg mb-3">Bill Summary</h3>
-      <div className="space-y-2">
-        <div className="flex justify-between">
-          <span>Items Subtotal</span>
-          <span>
-            {currency}
-            {subtotal.toFixed(2)}
-          </span>
-        </div>
-
-        {qrGroup && qrExtraCharges > 0 ? (
-          <div className="flex justify-between">
-            <div>
-              <span>{qrGroup.name || "Service Charge"}</span>
-              <p className="text-xs text-gray-500">
-                {qrGroup.charge_type === "PER_ITEM"
-                  ? "Per item charge"
-                  : "Fixed charge"}
-              </p>
-            </div>
-            <span>
-              {currency}
-              {qrExtraCharges.toFixed(2)}
-            </span>
-          </div>
-        ) : null}
-
-        {gstPercentage ? (
-          <div className="flex justify-between">
-            <span>{`${
-              hotelData?.country === "United Arab Emirates" ? "VAT" : "GST"
-            } (${gstPercentage}%)`}</span>
-            <span>
-              {currency}
-              {gstAmount.toFixed(2)}
-            </span>
-          </div>
-        ) : null}
-
-        {isDelivery && deliveryInfo?.cost && !deliveryInfo?.isOutOfRange ? (
-          <div className="flex justify-between">
-            <div>
-              <span>Delivery Charge</span>
-              <p className="text-xs text-gray-500">
-                Distance: {deliveryInfo.distance} km
-              </p>
-            </div>
-            <span>
-              {currency}
-              {deliveryInfo.cost.toFixed(2)}
-            </span>
-          </div>
-        ) : null}
-
-        <div className="border-t pt-2 mt-2 flex justify-between font-bold text-lg">
-          <span>Grand Total</span>
-          <span>
-            {currency}
-            {grandTotal.toFixed(2)}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-};
+// =================================================================
+// Login Card
+// =================================================================
 
 const LoginCard = ({
   setShowLoginDrawer,
@@ -1479,51 +1001,183 @@ const LoginCard = ({
   setShowLoginDrawer: (show: boolean) => void;
 }) => {
   return (
-    <div className="bg-white rounded-lg shadow p-4 mb-4">
-      <h3 className="font-bold text-lg mb-2">Almost there!</h3>
-      <p className="text-gray-600 mb-4">
-        Login/create account quickly to place order
-      </p>
-      <Button onClick={() => setShowLoginDrawer(true)} className="w-full">
-        Proceed with Phone Number
-      </Button>
+    <div className="py-2 text-center">
+      <p className="text-sm mb-3" style={{ color: "var(--pom-text-muted)" }}>Login to place your order</p>
+      <button
+        onClick={() => setShowLoginDrawer(true)}
+        className="w-full py-3.5 rounded-xl text-white font-bold text-sm transition-all active:scale-[0.98]"
+        style={{ backgroundColor: "var(--pom-accent, #ea580c)", boxShadow: "0 4px 14px color-mix(in srgb, var(--pom-accent, #ea580c) 40%, transparent)" }}
+      >
+        Continue with Phone Number
+      </button>
     </div>
   );
 };
+
+// =================================================================
+// Login Drawer
+// =================================================================
 
 const LoginDrawer = ({
   showLoginDrawer,
   setShowLoginDrawer,
   hotelId,
+  hotelData,
   onLoginSuccess,
+  requireOtp = false,
 }: {
   showLoginDrawer: boolean;
   setShowLoginDrawer: (show: boolean) => void;
   hotelId: string;
+  hotelData: HotelData;
   onLoginSuccess: () => void;
+  requireOtp?: boolean;
 }) => {
   const [phoneNumber, setPhoneNumber] = useState("");
+  const [userName, setUserName] = useState("");
+  const [otp, setOtp] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { signInWithPhone } = useAuthStore();
+  const needUserName = hotelData?.delivery_rules?.need_user_name ?? false;
+  const {
+    step: otpStep,
+    isSending,
+    isVerifying,
+    error: otpError,
+    sendOtp,
+    verifyOtp,
+    reset: resetOtp,
+  } = useWhatsAppOtp(hotelId);
 
-  const handleLogin = async () => {
-    if (!phoneNumber) {
-      toast.error("Please enter your phone number");
+  // Reset state when drawer closes
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (showLoginDrawer && !wasOpen.current) {
+      resetOtp();
+      setOtp("");
+      setPhoneNumber("");
+      setUserName("");
+    }
+    wasOpen.current = showLoginDrawer;
+  }, [showLoginDrawer, resetOtp]);
+
+  const handleDirectLogin = async () => {
+    const countryCode = hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+    const phoneDigits = getPhoneDigitsForCountry(countryCode);
+
+    if (!phoneNumber || !validatePhoneNumber(phoneNumber, countryCode)) {
+      toast.error(getPhoneValidationError(countryCode));
+      return;
+    }
+
+    if (needUserName && !userName.trim()) {
+      toast.error("Please enter your name");
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const result = await signInWithPhone(phoneNumber, hotelId);
+      const result = await signInWithPhone(phoneNumber, hotelId, {
+        country: hotelData?.country || "India",
+        countryCode,
+        callingCode: hotelData?.country_code || "+91",
+        phoneDigits,
+      });
       if (result) {
+        if (userName.trim() && result.id) {
+          try {
+            await fetchFromHasura(updateUserFullNameMutation, {
+              id: result.id,
+              full_name: userName.trim(),
+            });
+            useAuthStore.setState({
+              userData: { ...result, full_name: userName.trim(), role: "user" } as any,
+            });
+          } catch { }
+        }
         toast.success("Logged in successfully");
+        Notification.token.save(hotelId);
         onLoginSuccess();
         setShowLoginDrawer(false);
       } else {
         toast.error("Login failed. Please try again.");
       }
-    } catch {
-      toast.error("Login failed. Please try again.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Login failed"
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSendOtp = async () => {
+    const countryCode = hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+    const phoneDigits = getPhoneDigitsForCountry(countryCode);
+
+    if (!phoneNumber || !validatePhoneNumber(phoneNumber, countryCode)) {
+      toast.error(getPhoneValidationError(countryCode));
+      return;
+    }
+
+    if (needUserName && !userName.trim()) {
+      toast.error("Please enter your name");
+      return;
+    }
+
+    try {
+      const fullPhone = `${hotelData?.country_code || "+91"}${phoneNumber}`;
+      await sendOtp(fullPhone);
+      toast.success("OTP sent to your WhatsApp!");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to send OTP"
+      );
+    }
+  };
+
+  const handleVerifyAndLogin = async () => {
+    if (otp.length !== 6) {
+      toast.error("Please enter a 6-digit OTP");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await verifyOtp(otp);
+
+      const countryCode = hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+      const phoneDigits = getPhoneDigitsForCountry(countryCode);
+
+      const result = await signInWithPhone(phoneNumber, hotelId, {
+        country: hotelData?.country || "India",
+        countryCode,
+        callingCode: hotelData?.country_code || "+91",
+        phoneDigits,
+      });
+      if (result) {
+        if (userName.trim() && result.id) {
+          try {
+            await fetchFromHasura(updateUserFullNameMutation, {
+              id: result.id,
+              full_name: userName.trim(),
+            });
+            useAuthStore.setState({
+              userData: { ...result, full_name: userName.trim(), role: "user" } as any,
+            });
+          } catch { }
+        }
+        toast.success("Logged in successfully");
+        Notification.token.save(hotelId);
+        onLoginSuccess();
+        setShowLoginDrawer(false);
+      } else {
+        toast.error("Login failed. Please try again.");
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Verification failed"
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -1532,66 +1186,376 @@ const LoginDrawer = ({
   if (!showLoginDrawer) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40">
-      <div className="bg-white rounded-lg p-6 w-[90vw] max-w-md shadow-lg">
-        <h2 className="text-xl font-bold mb-2">Login</h2>
-        <p className="text-gray-600 mb-4">Enter your phone number to proceed</p>
-        <div className="mb-4">
-          <Label htmlFor="phone">Phone Number</Label>
+    <AnimatePresence>
+      <motion.div
+        initial={{ opacity: 0, y: "100%" }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: "100%" }}
+        transition={{ type: "spring", duration: 0.4, bounce: 0.15 }}
+        className="fixed inset-0 z-[70] flex flex-col"
+        style={{ backgroundColor: "var(--pom-modal-bg, white)" }}
+      >
+        {/* Top bar with close */}
+        <div className="shrink-0 flex items-center justify-between px-4 py-4">
+          <button
+            onClick={() => {
+              if (otpStep === "otp" && requireOtp) {
+                resetOtp();
+                setOtp("");
+              } else {
+                setShowLoginDrawer(false);
+              }
+            }}
+            className="p-1.5 rounded-full hover:opacity-80 transition-all duration-200"
+            aria-label={otpStep === "otp" && requireOtp ? "Back" : "Close"}
+          >
+            <ArrowLeft className="h-6 w-6" />
+          </button>
+          <span className="text-base font-bold">
+            {otpStep === "otp" && requireOtp ? "Verify OTP" : "Login"}
+          </span>
+          <div className="w-9" />
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto px-6 flex flex-col justify-center max-w-md mx-auto w-full">
+          {otpStep === "phone" || !requireOtp ? (
+            <>
+              {/* Header */}
+              <div className="mb-8 text-center">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.1 }}
+                >
+                  <h2 className="text-3xl font-bold text-inherit mb-3">
+                    Welcome Back
+                  </h2>
+                  <p className="opacity-70 text-[15px] leading-relaxed">
+                    Please enter your phone number to place your order
+                  </p>
+                </motion.div>
+              </div>
+
+              {/* Name Input */}
+              {needUserName && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.15 }}
+                  className="mb-4"
+                >
+                  <Label
+                    htmlFor="userName"
+                    className="text-sm font-semibold text-inherit mb-3 block"
+                  >
+                    Your Name <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    type="text"
+                    id="userName"
+                    value={userName}
+                    onChange={(e) => setUserName(e.target.value)}
+                    placeholder="Enter your name"
+                    className="rounded-xl text-inherit placeholder:opacity-70 bg-transparent border-[var(--pom-card-border,#e7e5e4)] focus:border-[var(--pom-accent,#ea580c)] focus:ring-2 focus:ring-[var(--pom-accent,#ea580c)]/20 h-14 text-base px-5 transition-all duration-200"
+                  />
+                </motion.div>
+              )}
+
+              {/* Phone Input */}
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2 }}
+                className="mb-8"
+              >
+                <Label
+                  htmlFor="phone"
+                  className="text-sm font-semibold text-inherit mb-3 block"
+                >
+                  Phone Number
+                  {hotelData?.country && (
+                    <span className="opacity-60 font-normal ml-2 text-xs">
+                      ({hotelData.country})
+                    </span>
+                  )}
+                </Label>
+                <div className="flex gap-3">
+                  <div className="flex items-center justify-center px-5 rounded-xl text-base font-bold text-[var(--pom-accent,#ea580c)] border border-[var(--pom-card-border,#e7e5e4)]" style={{ backgroundColor: "color-mix(in srgb, var(--pom-accent, #ea580c) 10%, transparent)" }}>
+                    {hotelData?.country_code || "+91"}
+                  </div>
+                  <Input
+                    type="tel"
+                    id="phone"
+                    value={phoneNumber}
+                    onChange={(e) => {
+                      const countryCode =
+                        hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+                      const maxDigits = getPhoneDigitsForCountry(countryCode);
+                      setPhoneNumber(
+                        e.target.value.replace(/\D/g, "").slice(0, maxDigits),
+                      );
+                    }}
+                    placeholder="Enter your phone number"
+                    className="flex-1 rounded-xl text-inherit placeholder:opacity-70 bg-transparent border-[var(--pom-card-border,#e7e5e4)] focus:border-[var(--pom-accent,#ea580c)] focus:ring-2 focus:ring-[var(--pom-accent,#ea580c)]/20 h-14 text-base px-5 transition-all duration-200"
+                    autoFocus
+                  />
+                </div>
+              </motion.div>
+
+              {/* Send OTP / Continue Button */}
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.3 }}
+                className="space-y-4"
+              >
+                <button
+                  onClick={requireOtp ? handleSendOtp : handleDirectLogin}
+                  disabled={(requireOtp ? isSending : isSubmitting) || !phoneNumber || (needUserName && !userName.trim())}
+                  className="w-full px-6 py-4 text-[var(--pom-accent,#ea580c)] rounded-full hover:text-white border border-[var(--pom-accent,#ea580c)] transition-all duration-300 font-semibold text-base disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]"
+                  style={{ backgroundColor: "color-mix(in srgb, var(--pom-accent, #ea580c) 15%, transparent)" }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--pom-accent, #ea580c)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "color-mix(in srgb, var(--pom-accent, #ea580c) 15%, transparent)"; }}
+                >
+                  {(requireOtp ? isSending : isSubmitting) ? (
+                    <span className="flex items-center justify-center gap-2">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      {requireOtp ? "Sending OTP..." : "Logging in..."}
+                    </span>
+                  ) : (
+                    requireOtp ? "Send OTP" : "Continue"
+                  )}
+                </button>
+
+                <button
+                  onClick={() => setShowLoginDrawer(false)}
+                  className="w-full px-6 py-3.5 rounded-full border bg-transparent hover:opacity-80 transition-all duration-200 font-medium text-base"
+                  style={{ borderColor: "var(--pom-card-border, #d6d3d1)" }}
+                >
+                  Cancel
+                </button>
+              </motion.div>
+
+              {/* Privacy Note */}
+              <motion.p
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.4 }}
+                className="text-xs opacity-60 text-center mt-6 leading-relaxed"
+              >
+                By continuing, you agree to our{" "}
+                <span className="text-[var(--pom-accent,#ea580c)] hover:underline cursor-pointer">
+                  Terms of Service
+                </span>{" "}
+                and{" "}
+                <span className="text-[var(--pom-accent,#ea580c)] hover:underline cursor-pointer">
+                  Privacy Policy
+                </span>
+              </motion.p>
+            </>
+          ) : (
+            <>
+              {/* OTP Verification Step */}
+              <div className="mb-8 text-center">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.1 }}
+                >
+                  <h2 className="text-3xl font-bold text-inherit mb-3">
+                    Verify OTP
+                  </h2>
+                  <p className="opacity-70 text-[15px] leading-relaxed">
+                    Enter the 6-digit code sent to{" "}
+                    <span className="font-semibold">
+                      {hotelData?.country_code || "+91"} {phoneNumber}
+                    </span>
+                  </p>
+                </motion.div>
+              </div>
+
+              {/* OTP Input */}
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2 }}
+                className="mb-8"
+              >
+                <OtpInput
+                  value={otp}
+                  onChange={setOtp}
+                  accentColor="var(--pom-accent, #ea580c)"
+                />
+                {otpError && (
+                  <p className="text-sm text-red-500 text-center mt-2">{otpError}</p>
+                )}
+              </motion.div>
+
+              {/* Verify Button */}
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.3 }}
+                className="space-y-4"
+              >
+                <button
+                  onClick={handleVerifyAndLogin}
+                  disabled={isVerifying || isSubmitting || otp.length !== 6}
+                  className="w-full px-6 py-4 text-[var(--pom-accent,#ea580c)] rounded-full hover:text-white border border-[var(--pom-accent,#ea580c)] transition-all duration-300 font-semibold text-base disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]"
+                  style={{ backgroundColor: "color-mix(in srgb, var(--pom-accent, #ea580c) 15%, transparent)" }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--pom-accent, #ea580c)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "color-mix(in srgb, var(--pom-accent, #ea580c) 15%, transparent)"; }}
+                >
+                  {isVerifying || isSubmitting ? (
+                    <span className="flex items-center justify-center gap-2">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      {isVerifying ? "Verifying OTP..." : "Logging in..."}
+                    </span>
+                  ) : (
+                    "Verify & Continue"
+                  )}
+                </button>
+
+                <div className="flex justify-between items-center">
+                  <button
+                    onClick={() => {
+                      resetOtp();
+                      setOtp("");
+                    }}
+                    className="text-sm font-medium transition-colors"
+                    style={{ color: "var(--pom-text-muted, #78716c)" }}
+                  >
+                    Change Number
+                  </button>
+                  <button
+                    onClick={handleSendOtp}
+                    disabled={isSending}
+                    className="text-sm font-medium transition-colors disabled:opacity-50"
+                    style={{ color: "var(--pom-accent, #ea580c)" }}
+                  >
+                    {isSending ? "Sending..." : "Resend OTP"}
+                  </button>
+                </div>
+              </motion.div>
+            </>
+          )}
+        </div>
+
+      </motion.div>
+    </AnimatePresence>
+  );
+};
+
+// =================================================================
+// Phone Number Card with inline editing
+// =================================================================
+
+const PhoneNumberCard = ({
+  user,
+  hotelData,
+}: {
+  user: any;
+  hotelData: HotelData;
+}) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [newPhone, setNewPhone] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const countryCode = hotelData?.country_code?.replace(/[\+\s]/g, "") || "91";
+  const maxDigits = getPhoneDigitsForCountry(countryCode);
+
+  const handleSave = async () => {
+    if (!newPhone || !validatePhoneNumber(newPhone, countryCode)) {
+      toast.error(getPhoneValidationError(countryCode));
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const fullPhone = `${hotelData?.country_code || "+91"}${newPhone}`;
+      await fetchFromHasura(updateUserPhoneMutation, { id: user.id, phone: fullPhone });
+      useAuthStore.setState({ userData: { ...user, phone: fullPhone } as any });
+      toast.success("Phone number updated");
+      setIsEditing(false);
+      setNewPhone("");
+    } catch {
+      toast.error("Failed to update phone number");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+      <label className="text-sm font-semibold block mb-1" style={{ color: "var(--pom-text-muted)" }}>Phone Number</label>
+      {isEditing ? (
+        <div className="flex gap-2 items-center">
+          <div className="flex items-center justify-center px-3 rounded-lg text-sm font-bold border" style={{ borderColor: "var(--pom-card-border, #e7e5e4)", color: "var(--pom-accent, #ea580c)" }}>
+            {hotelData?.country_code || "+91"}
+          </div>
           <Input
             type="tel"
-            id="phone"
-            value={phoneNumber}
-            onChange={(e) =>
-              setPhoneNumber(e.target.value.replace(/\D/g, "").slice(0, 10))
-            }
-            placeholder="Enter your phone number"
+            value={newPhone}
+            onChange={(e) => setNewPhone(e.target.value.replace(/\D/g, "").slice(0, maxDigits))}
+            placeholder="New phone number"
+            className="flex-1 rounded-lg text-sm text-inherit placeholder:text-inherit placeholder:opacity-40 focus-visible:ring-0 shadow-none"
+            style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}
+            autoFocus
           />
-        </div>
-        <div className="flex gap-2">
-          <Button
-            onClick={() => setShowLoginDrawer(false)}
-            variant="outline"
-            className="flex-1"
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isSaving}
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg text-white"
+            style={{ backgroundColor: "var(--pom-accent, #ea580c)" }}
           >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleLogin}
-            className="flex-1"
-            disabled={isSubmitting}
+            {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setIsEditing(false); setNewPhone(""); }}
+            className="text-xs font-semibold px-2 py-1.5 rounded-lg"
+            style={{ color: "var(--pom-text-muted)" }}
           >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Continuing...
-              </>
-            ) : (
-              "Continue"
-            )}
-          </Button>
+            <X className="h-4 w-4" />
+          </button>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-inherit">{user.phone}</span>
+          <button
+            type="button"
+            onClick={() => setIsEditing(true)}
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors"
+            style={{ color: "var(--pom-accent, #ea580c)", backgroundColor: "color-mix(in srgb, var(--pom-accent, #ea580c) 10%, transparent)" }}
+          >
+            Change
+          </button>
+        </div>
+      )}
     </div>
   );
 };
 
 // =================================================================
-// Main PlaceOrderModal Component (Updated Logic)
+// Main PlaceOrderModal Component
 // =================================================================
 
 const PlaceOrderModal = ({
   hotelData,
   tableNumber,
-  getWhatsappLink,
+  getWhatsappLink: _getWhatsappLinkProp,
   qrId,
   qrGroup,
+  tableName,
+  styles: themeStyles,
 }: {
   hotelData: HotelData;
   tableNumber: number;
   getWhatsappLink: (orderId: string) => string;
   qrId: string | null;
   qrGroup: QrGroup | null;
+  tableName?: string;
+  styles?: Styles;
 }) => {
   const {
     open_place_order_modal,
@@ -1617,14 +1581,81 @@ const PlaceOrderModal = ({
 
   const { userData: user } = useAuthStore();
 
+  // Check for cart items incompatible with current order type
+  // Use allMenus (unfiltered) since filtered menus already excludes incompatible items
+  const allMenus = (hotelData as any)?.allMenus || hotelData?.menus || [];
+  const incompatibleItems = useMemo(() => {
+    if (!orderType || !items?.length || !allMenus.length) return [];
+    return items.filter((cartItem) => {
+      const menuItem = allMenus.find((m: any) => m.id === cartItem.id);
+      if (!menuItem) return false;
+      if (orderType === "delivery" && menuItem.show_on_delivery === false) return true;
+      if (orderType === "takeaway" && menuItem.show_on_takeaway === false) return true;
+      return false;
+    });
+  }, [orderType, items, allMenus]);
+
+  const hasIncompatibleItems = incompatibleItems.length > 0;
+
   const [showLoginDrawer, setShowLoginDrawer] = useState(false);
+  const [showCashfreeEmbed, setShowCashfreeEmbed] = useState(false);
+  const cashfreeContainerRef = useRef<HTMLDivElement | null>(null);
+  // Guards verifyAndPlaceCfOrder against running twice for the same cfOrderId
+  // (e.g. embed-flow + mount-time redirect-return both firing). The first call
+  // wins; the second short-circuits.
+  const verifyingCfOrderRef = useRef<string | null>(null);
   const [selectedLocation, setSelectedLocation] = useState<string>("");
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
 
+  const showGrid = themeStyles?.showGrid === true;
+  const isDark = themeStyles ? isDarkColor(themeStyles.backgroundColor || "#fafaf9") : false;
+
+  // Check immediately on first render if returning from Cashfree
+  const hasCashfreeReturn = typeof window !== "undefined" && !!sessionStorage.getItem("cashfree_pending_order");
+
   const [orderStatus, setOrderStatus] = useState<
-    "idle" | "loading" | "success"
-  >("idle");
+    "idle" | "loading" | "verifying" | "success" | "failed"
+  >(hasCashfreeReturn ? "verifying" : "idle");
+  const [paymentFailReason, setPaymentFailReason] = useState("");
+  const [showUpiScreen, setShowUpiScreen] = useState(false);
+  const [finalOrderAmount, setFinalOrderAmount] = useState(0);
+  const [generatedWhatsappLink, setGeneratedWhatsappLink] = useState<string>("");
+  const [cashfreePaid, setCashfreePaid] = useState(hasCashfreeReturn);
+
+  // Customer name state
+  const needUserName = hotelData?.delivery_rules?.need_user_name ?? false;
+  const [customerName, setCustomerName] = useState("");
+  const [customerNameSaved, setCustomerNameSaved] = useState(false);
+
+  // Discount code state
+  const [discountInput, setDiscountInput] = useState("");
+  const [appliedDiscount, setAppliedDiscount] = useState<{
+    id: string;
+    code: string;
+    type: "percentage" | "flat" | "freebie";
+    value: number;
+    max_discount_amount?: number;
+    min_order_value?: number;
+    description?: string;
+    terms_conditions?: string;
+    discount_on_total?: boolean;
+    discount_order_types?: string;
+    valid_days?: string;
+    valid_time_from?: string;
+    valid_time_to?: string;
+    applicable_on?: string;
+    category_item_ids?: string;
+    has_coupon?: boolean;
+    rank?: number;
+    pp_discount_id?: string;
+    freebie_item_count?: number;
+    freebie_item_ids?: string;
+  } | null>(null);
+  const [discountError, setDiscountError] = useState("");
+  const [validatingCode, setValidatingCode] = useState(false);
+  const [hasActiveCodes, setHasActiveCodes] = useState(false);
+  const [availableDiscounts, setAvailableDiscounts] = useState<{ id: string; code: string; description: string | null; discount_type: string; discount_value: number; min_order_value: number | null; max_discount_amount: number | null; }[]>([]);
 
   useEffect(() => {
     if (typeof navigator !== "undefined") {
@@ -1634,9 +1665,245 @@ const PlaceOrderModal = ({
 
   const isDelivery =
     tableNumber === 0 ? orderType === "delivery" : !tableNumber;
-
   const hasDelivery = hotelData?.geo_location;
   const isQrScan = qrId !== null && tableNumber !== 0;
+
+  const getFreebieItemsTotal = (disc: typeof appliedDiscount) => {
+    if (!disc || disc.type !== "freebie" || !disc.freebie_item_ids) return 0;
+    const count = disc.freebie_item_count || 1;
+    return disc.freebie_item_ids.split(",").reduce((total, id) => {
+      const item = hotelData?.menus?.find((m) => m.id === id.trim());
+      return total + (item?.price || 0) * count;
+    }, 0);
+  };
+
+  const computeDiscountSavings = (disc: typeof appliedDiscount) => {
+    if (!disc) return 0;
+    if (disc.type === "freebie") return getFreebieItemsTotal(disc);
+    const sub = items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
+    let savings = disc.type === "percentage" ? (sub * disc.value) / 100 : disc.value;
+    if (disc.max_discount_amount) savings = Math.min(savings, disc.max_discount_amount);
+    return Math.min(savings, sub);
+  };
+
+  const hotelFeatures = getFeatures(hotelData?.feature_flags || "");
+  const showDiscountSection =
+    (isQrScan ? hotelFeatures?.ordering?.enabled : hotelFeatures?.delivery?.enabled);
+
+  /* ---------------- 3PL delivery-agent serviceability + quote -------------
+   * Default-on: when the partner has the `delivery_agent` feature enabled and
+   * has NOT explicitly set `use_delivery_agent_charge = false`, treat it as
+   * on. Lets new 3PL stores get auto-calc out of the box. */
+  const useAgentForCharge =
+    !!hotelFeatures?.delivery_agent?.access &&
+    !!hotelFeatures?.delivery_agent?.enabled &&
+    hotelData?.delivery_rules?.use_delivery_agent_charge !== false;
+
+  const partnerCoords = useMemo(() => {
+    const geo: any = hotelData?.geo_location;
+    if (geo && typeof geo === "object" && Array.isArray(geo.coordinates) && geo.coordinates.length === 2) {
+      return { lat: geo.coordinates[1] as number, lng: geo.coordinates[0] as number };
+    }
+    return null;
+  }, [hotelData?.geo_location]);
+
+  const [agentQuote, setAgentQuote] = useState<{
+    available: boolean;
+    etaToPickupMin?: number;
+    distanceKm?: number;
+    estimatedPrice?: number;
+    reason?: "UNSERVICEABLE" | "DISTANCE_TOO_LONG" | "OTHER";
+  } | null>(null);
+  const [agentQuoteLoading, setAgentQuoteLoading] = useState(false);
+
+  useEffect(() => {
+    if (!useAgentForCharge || !isDelivery || isQrScan || orderType !== "delivery") {
+      setAgentQuote(null);
+      return;
+    }
+    if (!partnerCoords || !selectedCoords) {
+      setAgentQuote(null);
+      return;
+    }
+    let cancelled = false;
+    setAgentQuoteLoading(true);
+    const t = setTimeout(async () => {
+      const res = await checkDeliveryAgentAvailability({
+        pickup: { lat: partnerCoords.lat, lng: partnerCoords.lng },
+        drop: { lat: selectedCoords.lat, lng: selectedCoords.lng },
+        paymentMethod: "online",
+      });
+      if (cancelled) return;
+      setAgentQuoteLoading(false);
+      if (res.ok) {
+        const d = res.data as any;
+        setAgentQuote({
+          available: !!d.available,
+          ...(d.etaToPickupMin !== undefined ? { etaToPickupMin: d.etaToPickupMin } : {}),
+          ...(d.distanceKm !== undefined ? { distanceKm: d.distanceKm } : {}),
+          ...(d.estimatedPrice !== undefined ? { estimatedPrice: d.estimatedPrice } : {}),
+          ...(d.reason ? { reason: d.reason } : {}),
+        });
+      } else {
+        const reason =
+          res.status === 422
+            ? ((res as any).code === "DISTANCE_TOO_LONG" ? "DISTANCE_TOO_LONG" : "UNSERVICEABLE")
+            : "OTHER";
+        setAgentQuote({ available: false, reason: reason as any });
+      }
+    }, 500);
+    return () => {
+      cancelled = true;
+      setAgentQuoteLoading(false);
+      clearTimeout(t);
+    };
+  }, [
+    useAgentForCharge,
+    isDelivery,
+    isQrScan,
+    orderType,
+    partnerCoords?.lat,
+    partnerCoords?.lng,
+    selectedCoords?.lat,
+    selectedCoords?.lng,
+  ]);
+
+  // Block placement until we have an `available: true` quote. While the
+  // quote is loading or hasn't run yet (coords missing), the place-order
+  // button stays disabled — the existing `selectedCoords` guard handles the
+  // missing-coords case, this just enforces "must have a successful quote".
+  const agentBlocksOrder =
+    useAgentForCharge &&
+    isDelivery &&
+    orderType === "delivery" &&
+    !!selectedCoords &&
+    (agentQuoteLoading || !agentQuote?.available);
+
+  // Fetch active coupon discounts for this partner
+  useEffect(() => {
+    if (!showDiscountSection || !hotelData?.id) return;
+    fetchFromHasura(
+      `query GetActiveDiscounts($partner_id: uuid!) {
+        discounts(where: { partner_id: { _eq: $partner_id }, is_active: { _eq: true }, has_coupon: { _eq: true }, _or: [{ expires_at: { _is_null: true } }, { expires_at: { _gt: "now()" } }] }, order_by: [{ rank: asc_nulls_last }], limit: 5) {
+          id code description discount_type discount_value min_order_value max_discount_amount
+        }
+      }`,
+      { partner_id: hotelData.id }
+    ).then((res) => {
+      const discs = res?.discounts ?? [];
+      setAvailableDiscounts(discs);
+      setHasActiveCodes(discs.length > 0);
+    }).catch(() => { });
+  }, [hotelData?.id, showDiscountSection]);
+
+  // Auto-apply non-coupon discounts (e.g. freebies) when order qualifies
+  useEffect(() => {
+    if (!showDiscountSection || !hotelData?.id || appliedDiscount) return;
+    if (!items || items.length === 0) return;
+    const subtotal = items.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
+    if (subtotal <= 0) return;
+
+    fetchFromHasura(
+      `query GetAutoApplyDiscounts($partner_id: uuid!) {
+        discounts(
+          where: {
+            partner_id: { _eq: $partner_id }
+            is_active: { _eq: true }
+            has_coupon: { _eq: false }
+            _or: [
+              { expires_at: { _is_null: true } }
+              { expires_at: { _gt: "now()" } }
+            ]
+          }
+          order_by: [{ rank: asc_nulls_last }]
+        ) {
+          id code description discount_type discount_value min_order_value
+          max_discount_amount discount_order_types discount_on_total
+          has_coupon applicable_on category_item_ids rank pp_discount_id
+          freebie_item_count freebie_item_ids valid_days starts_at
+          expires_at valid_time_from valid_time_to terms_conditions
+          usage_limit per_user_usage_limit used_count
+        }
+      }`,
+      { partner_id: hotelData.id }
+    ).then(async (res) => {
+      const discs = res?.discounts ?? [];
+      const now = new Date();
+      const currentOrderTypeMap: Record<string, string> = { delivery: "1", takeaway: "2" };
+      const currentTypeCode = isQrScan ? "3" : (currentOrderTypeMap[orderType || "delivery"] || "1");
+      const today = now.toLocaleDateString("en-US", { weekday: "short" });
+
+      const baseFiltered = discs.filter((disc: any) => {
+        if (disc.starts_at && new Date(disc.starts_at) > now) return false;
+        if (disc.usage_limit != null && disc.used_count >= disc.usage_limit) return false;
+        if (disc.min_order_value && subtotal < Number(disc.min_order_value)) return false;
+        if (disc.discount_order_types) {
+          const allowed = disc.discount_order_types.split(",").map((t: string) => t.trim());
+          if (!allowed.includes(currentTypeCode)) return false;
+        }
+        if (disc.valid_days && disc.valid_days !== "All") {
+          const validDays = disc.valid_days.split(",").map((d: string) => d.trim());
+          if (!validDays.includes(today)) return false;
+        }
+        return true;
+      });
+
+      let eligible: any = null;
+      for (const disc of baseFiltered) {
+        if (disc.per_user_usage_limit != null && (user as any)?.id) {
+          try {
+            const usageRes = await fetchFromHasura(getUserDiscountUsageQuery, {
+              user_id: (user as any).id,
+              partner_id: hotelData.id,
+              code: disc.code,
+            });
+            const userUsed = usageRes?.orders_aggregate?.aggregate?.count ?? 0;
+            if (userUsed >= Number(disc.per_user_usage_limit)) continue;
+          } catch {
+            continue;
+          }
+        }
+        eligible = disc;
+        break;
+      }
+
+      if (eligible) {
+        setAppliedDiscount({
+          id: eligible.id,
+          code: eligible.code,
+          type: eligible.discount_type,
+          value: Number(eligible.discount_value),
+          max_discount_amount: eligible.max_discount_amount ? Number(eligible.max_discount_amount) : undefined,
+          min_order_value: eligible.min_order_value ? Number(eligible.min_order_value) : undefined,
+          description: eligible.description || undefined,
+          terms_conditions: eligible.terms_conditions || undefined,
+          discount_on_total: eligible.discount_on_total,
+          discount_order_types: eligible.discount_order_types || undefined,
+          valid_days: eligible.valid_days || undefined,
+          valid_time_from: eligible.valid_time_from || undefined,
+          valid_time_to: eligible.valid_time_to || undefined,
+          applicable_on: eligible.applicable_on || undefined,
+          category_item_ids: eligible.category_item_ids || undefined,
+          has_coupon: eligible.has_coupon,
+          rank: eligible.rank ? Number(eligible.rank) : undefined,
+          pp_discount_id: eligible.pp_discount_id || undefined,
+          freebie_item_count: eligible.freebie_item_count ? Number(eligible.freebie_item_count) : undefined,
+          freebie_item_ids: eligible.freebie_item_ids || undefined,
+        });
+      }
+    }).catch(() => {});
+  }, [hotelData?.id, showDiscountSection, items, appliedDiscount, orderType, isQrScan]);
+
+  // Prefill customer name from user data
+  useEffect(() => {
+    if (user && needUserName && !customerNameSaved) {
+      const fullName = (user as any)?.full_name || "";
+      // Only prefill if it's not a default generated name like "User12345"
+      if (fullName && !/^User\d+$/.test(fullName)) {
+        setCustomerName(fullName);
+      }
+    }
+  }, [user, needUserName, customerNameSaved]);
 
   useEffect(() => {
     if (open_place_order_modal && items?.length === 0) {
@@ -1650,11 +1917,40 @@ const PlaceOrderModal = ({
     setOpenPlaceOrderModal,
   ]);
 
+  // Read onboarding data from localStorage
+  const isDeliveryAvailable =
+    (hotelData?.delivery_rules?.isDeliveryActive ?? true) &&
+    isWithinTimeWindow(hotelData?.delivery_rules?.delivery_time_allowed);
+
   useEffect(() => {
     if (open_place_order_modal && tableNumber === 0 && !orderType) {
-      setOrderType("delivery");
+      try {
+        const savedType = localStorage.getItem("onboarding_order_type");
+        if (savedType === "delivery" || savedType === "takeaway") {
+          setOrderType(!isDeliveryAvailable && savedType === "delivery" ? "takeaway" : savedType);
+        } else {
+          setOrderType(isDeliveryAvailable ? "delivery" : "takeaway");
+        }
+      } catch {
+        setOrderType(isDeliveryAvailable ? "delivery" : "takeaway");
+      }
     }
-  }, [open_place_order_modal, tableNumber, orderType, setOrderType]);
+  }, [open_place_order_modal, tableNumber, orderType, setOrderType, isDeliveryAvailable]);
+
+  // Pre-fill address from onboarding
+  useEffect(() => {
+    if (open_place_order_modal && !address) {
+      try {
+        const savedAddr = localStorage.getItem("onboarding_address");
+        if (savedAddr) {
+          const parsed = JSON.parse(savedAddr);
+          if (parsed.address) {
+            setAddress(parsed.address);
+          }
+        }
+      } catch {}
+    }
+  }, [open_place_order_modal, address, setAddress]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -1682,6 +1978,32 @@ const PlaceOrderModal = ({
     getFeatures(hotelData?.feature_flags || "")?.multiwhatsapp?.enabled &&
     hotelData?.whatsapp_numbers?.length > 0;
 
+  const hasCashfree =
+    (hotelData as any)?.accept_payments_via_cashfree === true &&
+    !!(hotelData as any)?.cashfree_merchant_id;
+
+  const hasCod = (hotelData as any)?.accept_cod !== false; // default true if null/undefined
+
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<"cod" | "cashfree">(
+    hasCashfree ? "cashfree" : "cod"
+  );
+  const [showPaymentSheet, setShowPaymentSheet] = useState(false);
+  const [paymentSheetClosing, setPaymentSheetClosing] = useState(false);
+  const closePaymentSheet = (newMethod?: "cod" | "cashfree") => {
+    if (newMethod) setSelectedPaymentMethod(newMethod);
+    setPaymentSheetClosing(true);
+    setTimeout(() => {
+      setShowPaymentSheet(false);
+      setPaymentSheetClosing(false);
+    }, 250);
+  };
+
+  const hasUpiQr =
+    hotelData?.show_payment_qr === true &&
+    !!hotelData?.upi_id;
+
+  const postPaymentMessage = hotelData?.post_payment_message ?? null;
+
   useEffect(() => {
     if (
       selectedLocation &&
@@ -1690,7 +2012,7 @@ const PlaceOrderModal = ({
       return;
     }
     const savedArea = localStorage?.getItem(
-      `hotel-${hotelData.id}-selected-area`
+      `hotel-${hotelData.id}-selected-area`,
     );
     if (
       savedArea &&
@@ -1700,11 +2022,11 @@ const PlaceOrderModal = ({
       return;
     }
     const selectedPhone = localStorage?.getItem(
-      `hotel-${hotelData.id}-whatsapp-area`
+      `hotel-${hotelData.id}-whatsapp-area`,
     );
     if (selectedPhone) {
       const location = hotelData.whatsapp_numbers?.find(
-        (item) => item.number === selectedPhone
+        (item) => item.number === selectedPhone,
       );
       if (location) {
         setSelectedLocation(location.area);
@@ -1717,7 +2039,7 @@ const PlaceOrderModal = ({
   useEffect(() => {
     if (user && !selectedLocation) {
       const savedArea = localStorage?.getItem(
-        `hotel-${hotelData.id}-selected-area`
+        `hotel-${hotelData.id}-selected-area`,
       );
       if (
         savedArea &&
@@ -1732,11 +2054,11 @@ const PlaceOrderModal = ({
     setSelectedLocation(location || "");
     if (location) {
       const phoneNumber = hotelData.whatsapp_numbers?.find(
-        (item) => item.area === location
+        (item) => item.area === location,
       )?.number;
       localStorage?.setItem(
         `hotel-${hotelData.id}-whatsapp-area`,
-        phoneNumber || ""
+        phoneNumber || "",
       );
       localStorage?.setItem(`hotel-${hotelData.id}-selected-area`, location);
     } else {
@@ -1775,9 +2097,316 @@ const PlaceOrderModal = ({
       !isQrScan &&
       orderType === "delivery"
     ) {
-      calculateDeliveryDistanceAndCost(hotelData as HotelData);
+      calculateDeliveryDistanceAndCost(hotelData as HotelData, selectedCoords);
     }
   }, [selectedCoords, isDelivery, hasDelivery, isQrScan, orderType, hotelData]);
+
+  const handleApplyDiscount = async () => {
+    if (!discountInput.trim()) return;
+    setDiscountError("");
+    setValidatingCode(true);
+    try {
+      const subtotal = totalPrice || 0;
+      const res = await fetchFromHasura(validateDiscountQuery, {
+        partner_id: hotelData.id,
+        code: discountInput.trim().toUpperCase(),
+      });
+      const disc = res?.discounts?.[0];
+      if (!disc) {
+        setDiscountError("Invalid or expired discount code.");
+        return;
+      }
+      if (disc.usage_limit != null && disc.used_count >= disc.usage_limit) {
+        setDiscountError("This code has reached its usage limit.");
+        return;
+      }
+      // Check start date
+      if (disc.starts_at && new Date(disc.starts_at) > new Date()) {
+        setDiscountError("This discount is not active yet.");
+        return;
+      }
+      // Check valid days
+      if (disc.valid_days && disc.valid_days !== "All") {
+        const today = new Date().toLocaleDateString("en-US", { weekday: "short" });
+        const validDays = disc.valid_days.split(",").map((d: string) => d.trim());
+        if (!validDays.includes(today)) {
+          setDiscountError("This discount is not valid today.");
+          return;
+        }
+      }
+      // Check valid date/time window
+      const now = new Date();
+      if (disc.starts_at && now < new Date(disc.starts_at)) {
+        setDiscountError(`This discount starts on ${new Date(disc.starts_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`);
+        return;
+      }
+      if (disc.expires_at && now > new Date(disc.expires_at)) {
+        setDiscountError("This discount has expired.");
+        return;
+      }
+      // Check order type
+      if (disc.discount_order_types) {
+        const allowedTypes = disc.discount_order_types.split(",").map((t: string) => t.trim());
+        const currentOrderTypeMap: Record<string, string> = { delivery: "1", takeaway: "2" };
+        const currentTypeCode = isQrScan ? "3" : (currentOrderTypeMap[orderType || "delivery"] || "1");
+        if (!allowedTypes.includes(currentTypeCode)) {
+          setDiscountError("This discount is not valid for your order type.");
+          return;
+        }
+      }
+      if (disc.min_order_value && subtotal < Number(disc.min_order_value)) {
+        setDiscountError(`Minimum order of ${hotelData?.currency || "₹"}${disc.min_order_value} required.`);
+        return;
+      }
+      if (disc.per_user_usage_limit != null && (user as any)?.id) {
+        try {
+          const usageRes = await fetchFromHasura(getUserDiscountUsageQuery, {
+            user_id: (user as any).id,
+            partner_id: hotelData.id,
+            code: disc.code,
+          });
+          const userUsed = usageRes?.orders_aggregate?.aggregate?.count ?? 0;
+          if (userUsed >= Number(disc.per_user_usage_limit)) {
+            setDiscountError(`You've already used this code ${userUsed} time${userUsed === 1 ? "" : "s"}.`);
+            return;
+          }
+        } catch {
+          setDiscountError("Failed to validate code. Please try again.");
+          return;
+        }
+      }
+      const discountValue = Number(disc.discount_value);
+      setAppliedDiscount({
+        id: disc.id,
+        code: disc.code,
+        type: disc.discount_type,
+        value: discountValue,
+        max_discount_amount: disc.max_discount_amount ? Number(disc.max_discount_amount) : undefined,
+        min_order_value: disc.min_order_value ? Number(disc.min_order_value) : undefined,
+        description: disc.description || undefined,
+        terms_conditions: disc.terms_conditions || undefined,
+        discount_on_total: disc.discount_on_total,
+        discount_order_types: disc.discount_order_types || undefined,
+        valid_days: disc.valid_days || undefined,
+        valid_time_from: disc.valid_time_from || undefined,
+        valid_time_to: disc.valid_time_to || undefined,
+        applicable_on: disc.applicable_on || undefined,
+        category_item_ids: disc.category_item_ids || undefined,
+        has_coupon: disc.has_coupon,
+        rank: disc.rank ? Number(disc.rank) : undefined,
+        pp_discount_id: disc.pp_discount_id || undefined,
+        freebie_item_count: disc.freebie_item_count ? Number(disc.freebie_item_count) : undefined,
+        freebie_item_ids: disc.freebie_item_ids || undefined,
+      });
+      setDiscountInput("");
+    } catch {
+      setDiscountError("Failed to validate code. Please try again.");
+    } finally {
+      setValidatingCode(false);
+    }
+  };
+
+  // Auto-revalidate discount when items or order type change
+  useEffect(() => {
+    if (!appliedDiscount) return;
+    // Skip revalidation if order was just placed (items cleared)
+    if (!items || items.length === 0) return;
+    const subtotal = items.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
+
+    // Check min order value
+    if (appliedDiscount.min_order_value && subtotal < appliedDiscount.min_order_value) {
+      setAppliedDiscount(null);
+      setDiscountError("");
+      toast.info("Discount removed: order below minimum amount.");
+      return;
+    }
+
+    // Check order type
+    if (appliedDiscount.discount_order_types) {
+      const allowedTypes = appliedDiscount.discount_order_types.split(",").map((t: string) => t.trim());
+      const currentOrderTypeMap: Record<string, string> = { delivery: "1", takeaway: "2" };
+      const currentTypeCode = isQrScan ? "3" : (currentOrderTypeMap[orderType || "delivery"] || "1");
+      if (!allowedTypes.includes(currentTypeCode)) {
+        setAppliedDiscount(null);
+        setDiscountError("");
+        toast.info("Discount removed: not valid for this order type.");
+        return;
+      }
+    }
+  }, [items, appliedDiscount, orderType, isQrScan]);
+
+  const handleRemoveDiscount = () => {
+    setAppliedDiscount(null);
+    setDiscountError("");
+    setDiscountInput("");
+  };
+
+  // Complete WhatsApp link generation with all order details
+  const getWhatsappLink = (orderId?: string) => {
+    // Client timezone (used for formatting times in messages)
+    const tz = typeof window !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
+
+    // First try to get order ID from function parameter, then from localStorage, then from order store
+    const finalOrderId = orderId || localStorage?.getItem('last-order-id') || useOrderStore.getState().orderId;
+    const savedAddress = address || "N/A";
+    const selectedWhatsAppNumber = localStorage?.getItem(
+      `hotel-${hotelData.id}-whatsapp-area`
+    );
+    const selectedArea = localStorage?.getItem(
+      `hotel-${hotelData.id}-selected-area`
+    );
+
+    const currentSelectedArea = selectedArea || "";
+
+    // Get location from localStorage or from the order store
+    let locationLink = "";
+    const userLocationData = localStorage?.getItem("user-location-store") ||
+      JSON.stringify({ state: { coords: selectedCoords } });
+
+    if (userLocationData) {
+      try {
+        const location = JSON.parse(userLocationData);
+        if (location?.state?.coords) {
+          const { lat, lng } = location.state.coords;
+          locationLink = `\n*📍 Location:* https://www.google.com/maps?q=${lat},${lng}`;
+        }
+      } catch (error) {
+        console.error("Error parsing location data:", error);
+      }
+    }
+
+    const baseTotal =
+      items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
+    const qrCharge = qrGroup?.extra_charge
+      ? getExtraCharge(
+        items || [],
+        qrGroup.extra_charge,
+        qrGroup.charge_type || "FLAT_FEE"
+      )
+      : 0;
+    const deliveryCharge = (() => {
+      if (isQrScan || orderType !== "delivery") return 0;
+      if (hotelData?.delivery_rules?.hide_delivery_charge) return 0;
+      if (useAgentForCharge) {
+        return agentQuote?.available && typeof agentQuote.estimatedPrice === "number"
+          ? agentQuote.estimatedPrice
+          : 0;
+      }
+      return deliveryInfo?.cost && !deliveryInfo?.isOutOfRange ? deliveryInfo.cost : 0;
+    })();
+    const parcelChargeType = hotelData?.delivery_rules?.parcel_charge_type || "fixed";
+    const parcelItemCount = items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+    let parcelCharge = 0;
+    if (tableNumber === 0 && hotelData?.delivery_rules?.parcel_charge) {
+      if (parcelChargeType === "itemwise") {
+        const defC = hotelData.delivery_rules.parcel_charge || 0;
+        const custC = hotelData.delivery_rules.parcel_charge_items || {};
+        parcelCharge = (items || []).reduce((acc, item) => acc + (custC[item.id.split("|")[0]] ?? defC) * item.quantity, 0);
+      } else {
+        parcelCharge = parcelChargeType === "variable"
+          ? parcelItemCount * hotelData.delivery_rules.parcel_charge
+          : hotelData.delivery_rules.parcel_charge;
+      }
+    }
+    const { totalGst: gstAmount, additionalGst: gstAdditional } = hotelData?.gst_percentage
+      ? calculateGstForItems((items || []).map((item) => {
+          const baseId = item.id.split("|")[0];
+          const mi = hotelData?.menus?.find((m) => m.id === baseId);
+          return { price: item.price, quantity: item.quantity, tax_inclusive: mi?.tax_inclusive ?? (item as any).tax_inclusive };
+        }), hotelData.gst_percentage)
+      : { totalGst: 0, additionalGst: 0 };
+
+    const discountSavingsAmount = appliedDiscount ? computeDiscountSavings(appliedDiscount) : 0;
+    const grandTotal = Math.max(0, baseTotal + qrCharge + deliveryCharge + parcelCharge + gstAdditional - discountSavingsAmount);
+
+    const hasMultiWhatsapp = getFeatures(hotelData?.feature_flags || "")
+      ?.multiwhatsapp?.enabled;
+    const hasMultipleWhatsappNumbers = hotelData?.whatsapp_numbers?.length > 1;
+    const shouldShowHotelLocation =
+      (hasMultiWhatsapp || hasMultipleWhatsappNumbers) &&
+      currentSelectedArea &&
+      currentSelectedArea.trim() !== "";
+
+    const showTableLabel = hotelData?.id !== '33f5474e-4644-4e47-a327-94684c71b170'; // Krishnakripa Residency
+    const nowTime = new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "numeric", hour12: true, timeZone: tz }).format(new Date());
+
+    const currentOrder = useOrderStore.getState().order;
+    const displayId = currentOrder?.id === finalOrderId ? currentOrder?.display_id : null;
+    const dateParts = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).formatToParts(new Date());
+    const day = dateParts.find(p => p.type === 'day')?.value;
+    const month = dateParts.find(p => p.type === 'month')?.value;
+
+    const shortId = displayId || (finalOrderId ? finalOrderId.slice(0, 4).toUpperCase() : 'N/A');
+    const formattedOrderId = `${shortId}-${month} ${day}`;
+
+    const headerLine = hotelData?.id === '7eb04e2d-9c20-42ba-a6b6-fce8019cad5f' ? '*Order Details*' : '*🍽️ Order Details 🍽️*';
+    const tableLine = (tableNumber ?? 0) > 0
+      ? `${showTableLabel ? "*Table:* " : ""}${qrData?.table_name || tableName || tableNumber}`
+      : `*Order Type:* ${orderType || "Delivery"}`;
+    const itemsList = items
+      ?.map(
+        (item, index) =>
+          `${index + 1}. ${item.name} (${item.category.name})\n   ➤ Qty: ${item.quantity} × ${hotelData.currency}${item.price.toFixed(2)} = ${hotelData.currency}${(item.price * item.quantity).toFixed(2)}`
+      )
+      .join("\n\n") || "";
+
+    const billingLines = [
+      `*Subtotal:* ${hotelData.currency}${baseTotal.toFixed(2)}`,
+      hotelData?.gst_percentage && gstAdditional > 0 ? `*${hotelData?.country === "United Arab Emirates" ? "VAT" : "GST"} (${hotelData.gst_percentage}%):* ${hotelData.currency}${gstAdditional.toFixed(2)}` : "",
+      !isQrScan && orderType === "delivery" && deliveryCharge > 0 ? `*Delivery Charge:* ${hotelData.currency}${deliveryCharge.toFixed(2)}` : "",
+      qrGroup?.extra_charge ? `*${qrGroup.name}:* ${hotelData.currency}${qrCharge.toFixed(2)}` : "",
+      parcelCharge > 0 ? `*Parcel Charge:* ${hotelData.currency}${parcelCharge.toFixed(2)}` : "",
+      discountSavingsAmount > 0 ? `*Discount:* -${hotelData.currency}${discountSavingsAmount.toFixed(2)}` : "",
+      `*Total Price:* ${hotelData.currency}${grandTotal.toFixed(2)}`,
+    ].filter(Boolean).join("\n");
+
+    const infoLines = [
+      `*Order ID:* ${formattedOrderId}`,
+      tableLine,
+      shouldShowHotelLocation ? `*Hotel Location:* ${currentSelectedArea.toUpperCase()}` : "",
+      orderType === "delivery" ? `*Delivery Address:* ${savedAddress}${locationLink}` : "",
+      (user as any)?.phone ? `*Customer Phone:* ${(user as any).phone}` : "",
+      customerName?.trim() ? `*Customer Name:* ${customerName.trim()}` : "",
+      `*Time:* ${nowTime}`,
+    ].filter(Boolean).join("\n");
+
+    const whatsappMsg = [
+      headerLine,
+      "",
+      infoLines,
+      "",
+      "*📋 Order Items:*",
+      itemsList,
+      "",
+      billingLines,
+      orderNote ? `\n*📝 Note:* ${orderNote}` : "",
+    ].filter((line) => line !== undefined).join("\n");
+
+    // Get WhatsApp number (prefer whatsapp_numbers over phone)
+    let number =
+      selectedWhatsAppNumber ||
+      hotelData?.whatsapp_numbers?.[0]?.number ||
+      hotelData?.phone ||
+      "8590115462";
+
+    // Clean the number (remove non-digits)
+    number = number.replace(/\D/g, "");
+
+    // Get and clean country code
+    const countryCode = hotelData?.country_code;
+    if (countryCode) {
+      const cleanCountryCode = countryCode.replace(/\D/g, "");
+      // Only prepend country code if number doesn't already start with it
+      if (!number.startsWith(cleanCountryCode)) {
+        number = cleanCountryCode + number;
+      }
+    }
+
+    // Add + prefix for international format
+    const formattedNumber = number.startsWith('+') ? number : `+${number}`;
+
+    return `https://api.whatsapp.com/send?phone=${formattedNumber}&text=${encodeURIComponent(whatsappMsg)}`;
+  };
 
   const handlePlaceOrder = async (onSuccessCallback?: () => void) => {
     if (tableNumber === 0 && !orderType) {
@@ -1785,27 +2414,51 @@ const PlaceOrderModal = ({
       return;
     }
 
-    // Check if address is selected for delivery orders
+    if (needUserName && !customerName.trim()) {
+      toast.error("Please enter your name");
+      return;
+    }
+
     if (orderType === "delivery" && !address?.trim()) {
       toast.error("Please select a delivery address");
       return;
     }
 
-    // Enhanced delivery address validation
     if (isDelivery) {
-      if (hotelData?.delivery_rules?.needDeliveryLocation ?? true) {
-        if (!address?.trim()) {
-          toast.error("Please enter your delivery address");
-          return;
-        }
+      const needLocation =
+        hotelData?.delivery_rules?.needDeliveryLocation ?? true;
+      if (!address?.trim()) {
+        toast.error("Please enter your delivery address");
+        return;
+      }
 
+      if (needLocation) {
         if (hasDelivery && !selectedCoords) {
           toast.error("Please select your location on the map");
           return;
         }
 
-        if (deliveryInfo?.isOutOfRange) {
+        if (!useAgentForCharge && deliveryInfo?.isOutOfRange) {
           toast.error("Delivery is not available to your location");
+          return;
+        }
+      }
+
+      if (useAgentForCharge) {
+        if (agentQuoteLoading) {
+          toast.error("Checking delivery partner availability — please wait a moment");
+          return;
+        }
+        if (!agentQuote) {
+          toast.error("Could not check delivery partner availability. Try again");
+          return;
+        }
+        if (!agentQuote.available) {
+          toast.error(
+            agentQuote.reason === "DISTANCE_TOO_LONG"
+              ? "Selected address is too far for our delivery partner"
+              : "Delivery partner can't serve this address right now",
+          );
           return;
         }
       }
@@ -1825,17 +2478,13 @@ const PlaceOrderModal = ({
     try {
       const subtotal =
         items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
-      const gstAmount = getGstAmount(
-        subtotal,
-        hotelData?.gst_percentage as number
-      );
       const extraCharges = [];
 
       if (isQrScan && qrGroup && qrGroup.name) {
         const qrChargeAmount = getExtraCharge(
           items || [],
           qrGroup.extra_charge,
-          qrGroup.charge_type || "FLAT_FEE"
+          qrGroup.charge_type || "FLAT_FEE",
         );
         if (qrChargeAmount > 0) {
           extraCharges.push({
@@ -1851,12 +2500,12 @@ const PlaceOrderModal = ({
         tableNumber === 0 &&
         qrGroup &&
         qrGroup.name &&
-        orderType === "delivery"
+        (orderType === "delivery" || orderType === "takeaway")
       ) {
         const table0ChargeAmount = getExtraCharge(
           items || [],
           qrGroup.extra_charge,
-          qrGroup.charge_type || "FLAT_FEE"
+          qrGroup.charge_type || "FLAT_FEE",
         );
         if (table0ChargeAmount > 0) {
           extraCharges.push({
@@ -1869,52 +2518,464 @@ const PlaceOrderModal = ({
 
       if (
         !isQrScan &&
-        deliveryInfo?.cost &&
-        !deliveryInfo?.isOutOfRange &&
-        orderType === "delivery"
+        orderType === "delivery" &&
+        !(hotelData?.delivery_rules?.hide_delivery_charge)
       ) {
+        const amt = useAgentForCharge
+          ? (agentQuote?.available && typeof agentQuote.estimatedPrice === "number" ? agentQuote.estimatedPrice : 0)
+          : (deliveryInfo?.cost && !deliveryInfo?.isOutOfRange ? deliveryInfo.cost : 0);
+        if (amt > 0) {
+          extraCharges.push({
+            name: "Delivery Charge",
+            amount: amt,
+            charge_type: "FLAT_FEE",
+          });
+        }
+      }
+
+      if (
+        tableNumber === 0 &&
+        hotelData?.delivery_rules?.parcel_charge &&
+        hotelData.delivery_rules.parcel_charge > 0
+      ) {
+        const chargeType = hotelData.delivery_rules.parcel_charge_type || "fixed";
+        const itemCount = items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+        let parcelAmount: number;
+        if (chargeType === "itemwise") {
+          const defC = hotelData.delivery_rules.parcel_charge || 0;
+          const custC = hotelData.delivery_rules.parcel_charge_items || {};
+          parcelAmount = (items || []).reduce((acc, item) => acc + (custC[item.id.split("|")[0]] ?? defC) * item.quantity, 0);
+        } else {
+          parcelAmount = chargeType === "variable"
+            ? itemCount * hotelData.delivery_rules.parcel_charge
+            : hotelData.delivery_rules.parcel_charge;
+        }
         extraCharges.push({
-          name: "Delivery Charge",
-          amount: deliveryInfo.cost,
+          name: "Parcel Charge",
+          amount: parcelAmount,
           charge_type: "FLAT_FEE",
         });
       }
+
+      const { totalGst: gstAmount, additionalGst: gstAdditionalOrder } = calculateGstForItems(
+        (items || []).map((item) => {
+          const baseId = item.id.split("|")[0];
+          const mi = hotelData?.menus?.find((m) => m.id === baseId);
+          return { price: item.price, quantity: item.quantity, tax_inclusive: mi?.tax_inclusive ?? (item as any).tax_inclusive };
+        }),
+        hotelData?.gst_percentage as number,
+      );
+
+      const extraChargesTotal = extraCharges.reduce((acc, c) => acc + c.amount, 0);
+      const discountSavingsAmount = appliedDiscount ? computeDiscountSavings(appliedDiscount) : 0;
+      setFinalOrderAmount(Math.max(0, subtotal + extraChargesTotal + gstAdditionalOrder - discountSavingsAmount));
+
+      // Generate WhatsApp link BEFORE placing order to capture current state
+      const whatsappLink = getWhatsappLink(orderId as string);
+      setGeneratedWhatsappLink(whatsappLink);
 
       const result = await placeOrder(
         hotelData,
         tableNumber,
         qrId as string,
-        gstAmount,
+        gstAdditionalOrder,
         extraCharges.length > 0 ? extraCharges : null,
         undefined,
-        orderNote || ""
+        orderNote || "",
+        tableName,
+        appliedDiscount ? {
+          code: appliedDiscount.code,
+          type: appliedDiscount.type,
+          value: appliedDiscount.value,
+          savings: discountSavingsAmount,
+          pp_discount_id: appliedDiscount.pp_discount_id,
+          description: appliedDiscount.description,
+          terms_conditions: appliedDiscount.terms_conditions,
+          max_discount_amount: appliedDiscount.max_discount_amount,
+          min_order_value: appliedDiscount.min_order_value,
+          discount_on_total: appliedDiscount.discount_on_total,
+          discount_order_types: appliedDiscount.discount_order_types,
+          valid_days: appliedDiscount.valid_days,
+          applicable_on: appliedDiscount.applicable_on,
+          rank: appliedDiscount.rank,
+          freebie_item_count: appliedDiscount.freebie_item_count,
+          freebie_item_ids: appliedDiscount.freebie_item_ids,
+          freebie_item_names: appliedDiscount.freebie_item_ids
+            ? appliedDiscount.freebie_item_ids.split(",").map((id) => hotelData?.menus?.find((m) => m.id === id.trim())?.name).filter(Boolean).join(", ")
+            : undefined,
+          freebie_items: appliedDiscount.type === "freebie" && appliedDiscount.freebie_item_ids
+            ? appliedDiscount.freebie_item_ids.split(",").map((id) => {
+                const m = hotelData?.menus?.find((menu) => menu.id === id.trim());
+                return m ? { id: m.id, name: m.name, price: m.price, pp_id: (m as any).pp_id, category: m.category } : null;
+              }).filter(Boolean) as { id: string; name: string; price: number; pp_id?: string; category?: any }[]
+            : undefined,
+        } : null,
+        needUserName ? customerName.trim() : undefined,
+        (user as any)?.phone || undefined,
       );
 
       if (result) {
-        // Store order ID in localStorage for WhatsApp message
         if (result.id) {
           localStorage?.setItem("last-order-id", result.id);
         }
 
-        // Execute callback first (for Android), then show success screen.
+        if (appliedDiscount?.id) {
+          fetchFromHasura(incrementDiscountUsageMutation, { id: appliedDiscount.id }).catch(() => { });
+        }
+
+        setAppliedDiscount(null);
+        setDiscountInput("");
+        setDiscountError("");
+        useOrderStore.getState().notifyOrderPlaced();
+
+        // Clear only the sessionStorage order type so the order type screen re-prompts on reload.
+        try {
+          sessionStorage.removeItem(`order_type_${hotelData.id}`);
+        } catch {}
+
         if (onSuccessCallback) {
           onSuccessCallback();
         }
         setOrderStatus("success");
       } else {
         toast.error("Failed to place order. Please try again.");
-        setOrderStatus("idle"); // Reset on failure
+        setOrderStatus("idle");
       }
     } catch (error) {
       console.error("Error placing order:", error);
       toast.error("Failed to place order. Please try again.");
-      setOrderStatus("idle"); // Reset on error
+      setOrderStatus("idle");
     }
   };
 
+  const handleCashfreePayAndPlaceOrder = async () => {
+    // Run the same validations as handlePlaceOrder
+    if (tableNumber === 0 && !orderType) {
+      toast.error("Please select an order type");
+      return;
+    }
+    if (needUserName && !customerName.trim()) {
+      toast.error("Please enter your name");
+      return;
+    }
+    if (orderType === "delivery" && !address?.trim()) {
+      toast.error("Please select a delivery address");
+      return;
+    }
+    if (isDelivery) {
+      const needLocation = hotelData?.delivery_rules?.needDeliveryLocation ?? true;
+      if (!address?.trim()) { toast.error("Please enter your delivery address"); return; }
+      if (needLocation) {
+        if (hasDelivery && !selectedCoords) { toast.error("Please select your location on the map"); return; }
+        if (deliveryInfo?.isOutOfRange) { toast.error("Delivery is not available to your location"); return; }
+      }
+    }
+    if (hasMultiWhatsapp && !selectedLocation) { toast.error("Please select a hotel location"); return; }
+    if (!user) { toast.error("Please login first"); return; }
+
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setOrderStatus("loading");
+
+    try {
+      // Compute the grand total (same logic as handlePlaceOrder)
+      const subtotal = items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
+      const extraCharges: { name: string; amount: number; charge_type: string }[] = [];
+      if (isQrScan && qrGroup && qrGroup.name) {
+        const amt = getExtraCharge(items || [], qrGroup.extra_charge, qrGroup.charge_type || "FLAT_FEE");
+        if (amt > 0) extraCharges.push({ name: qrGroup.name, amount: amt, charge_type: qrGroup.charge_type || "FLAT_FEE" });
+      }
+      if (!isQrScan && tableNumber === 0 && qrGroup && qrGroup.name && (orderType === "delivery" || orderType === "takeaway")) {
+        const amt = getExtraCharge(items || [], qrGroup.extra_charge, qrGroup.charge_type || "FLAT_FEE");
+        if (amt > 0) extraCharges.push({ name: qrGroup.name, amount: amt, charge_type: qrGroup.charge_type || "FLAT_FEE" });
+      }
+      if (!isQrScan && orderType === "delivery" && !(hotelData?.delivery_rules?.hide_delivery_charge)) {
+        const amt = useAgentForCharge
+          ? (agentQuote?.available && typeof agentQuote.estimatedPrice === "number" ? agentQuote.estimatedPrice : 0)
+          : (deliveryInfo?.cost && !deliveryInfo?.isOutOfRange ? deliveryInfo.cost : 0);
+        if (amt > 0) extraCharges.push({ name: "Delivery Charge", amount: amt, charge_type: "FLAT_FEE" });
+      }
+      if (tableNumber === 0 && hotelData?.delivery_rules?.parcel_charge && hotelData.delivery_rules.parcel_charge > 0) {
+        const chargeType = hotelData.delivery_rules.parcel_charge_type || "fixed";
+        const itemCount = items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+        let parcelAmount: number;
+        if (chargeType === "itemwise") {
+          const defC = hotelData.delivery_rules.parcel_charge || 0;
+          const custC = hotelData.delivery_rules.parcel_charge_items || {};
+          parcelAmount = (items || []).reduce((acc, item) => acc + (custC[item.id.split("|")[0]] ?? defC) * item.quantity, 0);
+        } else {
+          parcelAmount = chargeType === "variable" ? itemCount * hotelData.delivery_rules.parcel_charge : hotelData.delivery_rules.parcel_charge;
+        }
+        extraCharges.push({ name: "Parcel Charge", amount: parcelAmount, charge_type: "FLAT_FEE" });
+      }
+      const { additionalGst: gstAmountCalc } = calculateGstForItems(
+        (items || []).map((item) => {
+          const baseId = item.id.split("|")[0];
+          const mi = hotelData?.menus?.find((m) => m.id === baseId);
+          return { price: item.price, quantity: item.quantity, tax_inclusive: mi?.tax_inclusive ?? (item as any).tax_inclusive };
+        }),
+        hotelData?.gst_percentage as number,
+      );
+      const extraChargesTotal = extraCharges.reduce((acc, c) => acc + c.amount, 0);
+      const discountSavingsAmount = appliedDiscount ? computeDiscountSavings(appliedDiscount) : 0;
+      const grandTotal = Math.max(0, subtotal + extraChargesTotal + gstAmountCalc - discountSavingsAmount);
+
+      // Create a temporary order ID for Cashfree
+      const cfOrderId = `CF_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      // Store order context in sessionStorage so we can resume after redirect
+      sessionStorage.setItem("cashfree_pending_order", JSON.stringify({
+        cfOrderId,
+        partnerId: hotelData.id,
+        amount: grandTotal,
+        orderType: orderType || null,
+        address: address || null,
+        customerName: customerName || null,
+        orderNote: orderNote || null,
+        selectedLocation: selectedLocation || null,
+        discountId: appliedDiscount?.id || null,
+      }));
+
+      // Build return URL — current page URL so Cashfree redirects back here.
+      // back=true suppresses the storefront/onboarding flow on re-entry.
+      const returnUrl = `${window.location.origin}${window.location.pathname}?cf_order=${cfOrderId}&back=true`;
+
+      const cfRes = await createCashfreeOrderForPartner(
+        hotelData.id,
+        cfOrderId,
+        Math.round(grandTotal * 100) / 100,
+        {
+          id: user.id,
+          name: (user as any)?.full_name || customerName || "Customer",
+          phone: ((user as any)?.phone || "9999999999").replace(/\D/g, "").slice(-10),
+          email: (user as any)?.email,
+        },
+        returnUrl,
+      );
+
+      if (!cfRes.success) {
+        toast.error(cfRes.error || "Failed to create payment");
+        setOrderStatus("idle");
+        return;
+      }
+
+      // Launch Cashfree embedded checkout. Hide the place-order modal and
+      // dismiss the loading overlay so the full-screen embed is the only
+      // thing visible while the user pays.
+      setOrderStatus("idle");
+      setOpenPlaceOrderModal(false);
+      setShowCashfreeEmbed(true);
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      if (!cashfreeContainerRef.current) throw new Error("Checkout container not ready");
+
+      const cashfreeMode = process.env.NEXT_PUBLIC_CASHFREE_ENV === "PRODUCTION" ? "production" : "sandbox";
+      const cashfree = await loadCashfree({ mode: cashfreeMode as "sandbox" | "production" });
+      const result: any = await cashfree.checkout({
+        paymentSessionId: cfRes.paymentSessionId!,
+        redirectTarget: cashfreeContainerRef.current,
+        appearance: {
+          width: `${window.innerWidth}px`,
+          height: `${Math.max(window.innerHeight - 56, 500)}px`,
+        },
+      } as any);
+
+      setShowCashfreeEmbed(false);
+      // Re-open the place-order modal so the verifying / loading overlay is
+      // visible while we settle the payment server-side.
+      setOpenPlaceOrderModal(true);
+      // Embed flow doesn't redirect — clear the sessionStorage entry so the
+      // mount-time useEffect doesn't double-process this same payment if the
+      // user later navigates here.
+      sessionStorage.removeItem("cashfree_pending_order");
+
+      if (result?.error) {
+        console.error("Cashfree error:", result.error);
+        toast.error(result.error.message || "Payment failed. Please try again.");
+        setOrderStatus("idle");
+        return;
+      }
+
+      // Verify payment + place order inline. Auth & cart are already in
+      // memory (no redirect happened), so skipAuthWait avoids the 500ms
+      // polling delay.
+      await verifyAndPlaceCfOrder({
+        cfOrderId,
+        partnerId: hotelData.id,
+        orderType: orderType || null,
+        orderNote: orderNote || null,
+        customerName: customerName || null,
+        skipAuthWait: true,
+      });
+    } catch (error) {
+      console.error("Cashfree payment error:", error);
+      toast.error("Payment failed. Please try again.");
+      setShowCashfreeEmbed(false);
+      setOpenPlaceOrderModal(true);
+      setOrderStatus("idle");
+    }
+  };
+
+  // Reusable verify-and-place flow. Called from both the redirect-return path
+  // (sessionStorage handoff) and the embedded-checkout success path (in-memory).
+  const verifyAndPlaceCfOrder = async (pending: {
+    cfOrderId: string;
+    partnerId: string;
+    orderType?: string | null;
+    orderNote?: string | null;
+    customerName?: string | null;
+    skipAuthWait?: boolean;
+  }) => {
+    // Skip if this exact cfOrderId is already being verified — prevents the
+    // mount-time redirect-return useEffect from racing the embed-flow inline
+    // call, which previously caused a brief "Payment Failed" flash.
+    if (verifyingCfOrderRef.current === pending.cfOrderId) return;
+    verifyingCfOrderRef.current = pending.cfOrderId;
+
+    setOpenPlaceOrderModal(true);
+    setOrderStatus("verifying");
+    setCashfreePaid(true);
+
+    const waitForAuth = () => new Promise<void>((resolve) => {
+      const check = () => {
+        const authUser = useAuthStore.getState().userData;
+        if (authUser?.id) { resolve(); return; }
+        setTimeout(check, 300);
+      };
+      setTimeout(check, 500);
+      setTimeout(resolve, 15000);
+    });
+
+    try {
+      const verifyRes = await verifyCashfreePayment(pending.partnerId, pending.cfOrderId);
+
+      if (!verifyRes.success || !verifyRes.paid) {
+        const reason = !verifyRes.success
+          ? verifyRes.error
+          : verifyRes.orderStatus === "ACTIVE"
+            ? "Payment was not completed. You may have cancelled or dropped off during checkout."
+            : `Payment status: ${verifyRes.orderStatus || "unknown"}. Please try again.`;
+        setPaymentFailReason(reason || "Payment could not be completed.");
+        setOrderStatus("failed");
+        setCashfreePaid(false);
+        return;
+      }
+
+      setOrderStatus("loading");
+      if (!pending.skipAuthWait) await waitForAuth();
+
+      const storeState = useOrderStore.getState();
+      const authUser = useAuthStore.getState().userData;
+
+      if (!authUser?.id) {
+        toast.error("Session expired. Please login and try again.");
+        setOrderStatus("idle");
+        return;
+      }
+
+      if (!storeState.items || storeState.items.length === 0) {
+        toast.error("Cart is empty. Your order could not be restored.");
+        setOrderStatus("idle");
+        return;
+      }
+
+      const cfItems = storeState.items;
+      const cfExtraCharges: { name: string; amount: number; charge_type: string }[] = [];
+
+      if (isQrScan && qrGroup && qrGroup.name) {
+        const amt = getExtraCharge(cfItems, qrGroup.extra_charge, qrGroup.charge_type || "FLAT_FEE");
+        if (amt > 0) cfExtraCharges.push({ name: qrGroup.name, amount: amt, charge_type: qrGroup.charge_type || "FLAT_FEE" });
+      }
+      if (!isQrScan && tableNumber === 0 && qrGroup && qrGroup.name) {
+        const amt = getExtraCharge(cfItems, qrGroup.extra_charge, qrGroup.charge_type || "FLAT_FEE");
+        if (amt > 0) cfExtraCharges.push({ name: qrGroup.name, amount: amt, charge_type: qrGroup.charge_type || "FLAT_FEE" });
+      }
+
+      const cfDeliveryInfo = storeState.deliveryInfo;
+      if (!isQrScan && cfDeliveryInfo?.cost && !cfDeliveryInfo?.isOutOfRange && pending.orderType === "delivery" && !(hotelData?.delivery_rules?.hide_delivery_charge)) {
+        cfExtraCharges.push({ name: "Delivery Charge", amount: cfDeliveryInfo.cost, charge_type: "FLAT_FEE" });
+      }
+      if (tableNumber === 0 && hotelData?.delivery_rules?.parcel_charge && hotelData.delivery_rules.parcel_charge > 0) {
+        const chargeType = hotelData.delivery_rules.parcel_charge_type || "fixed";
+        const itemCount = cfItems.reduce((acc, item) => acc + item.quantity, 0);
+        let parcelAmount: number;
+        if (chargeType === "itemwise") {
+          const defC = hotelData.delivery_rules.parcel_charge || 0;
+          const custC = hotelData.delivery_rules.parcel_charge_items || {};
+          parcelAmount = cfItems.reduce((acc, item) => acc + (custC[item.id.split("|")[0]] ?? defC) * item.quantity, 0);
+        } else {
+          parcelAmount = chargeType === "variable" ? itemCount * hotelData.delivery_rules.parcel_charge : hotelData.delivery_rules.parcel_charge;
+        }
+        cfExtraCharges.push({ name: "Parcel Charge", amount: parcelAmount, charge_type: "FLAT_FEE" });
+      }
+
+      const { additionalGst: cfGst } = calculateGstForItems(
+        cfItems.map((item) => {
+          const baseId = item.id.split("|")[0];
+          const mi = hotelData?.menus?.find((m) => m.id === baseId);
+          return { price: item.price, quantity: item.quantity, tax_inclusive: mi?.tax_inclusive ?? (item as any).tax_inclusive };
+        }),
+        hotelData?.gst_percentage as number,
+      );
+      const result = await storeState.placeOrder(
+        hotelData,
+        tableNumber,
+        qrId as string,
+        cfGst,
+        cfExtraCharges.length > 0 ? cfExtraCharges : null,
+        undefined,
+        pending.orderNote || "",
+        tableName,
+        null,
+        pending.customerName || undefined,
+        (useAuthStore.getState().userData as any)?.phone || undefined,
+      );
+
+      if (result) {
+        if (result.id) {
+          localStorage?.setItem("last-order-id", result.id);
+          markOrderAsPaid(result.id, verifyRes.cfPaymentId || undefined).catch(() => {});
+        }
+        setOrderStatus("success");
+      } else {
+        toast.error("Failed to place order.");
+        setOrderStatus("idle");
+      }
+    } catch (error) {
+      console.error("Payment verification error:", error);
+      setPaymentFailReason("Could not verify payment. Please contact support.");
+      setOrderStatus("failed");
+    }
+  };
+
+  // Handle return from Cashfree checkout redirect — runs on mount.
+  // Only triggers when the user actually came back via redirect (sessionStorage
+  // has the entry). Embedded checkout calls verifyAndPlaceCfOrder directly.
+  useEffect(() => {
+    const pendingStr = sessionStorage.getItem("cashfree_pending_order");
+    if (!pendingStr) return;
+
+    const pending = JSON.parse(pendingStr);
+    if (!pending?.cfOrderId || !pending?.partnerId) return;
+
+    sessionStorage.removeItem("cashfree_pending_order");
+
+    if (pending.orderType) setOrderType(pending.orderType);
+    if (pending.address) setAddress(pending.address);
+    if (pending.customerName) setCustomerName(pending.customerName);
+    if (pending.orderNote) setOrderNote(pending.orderNote);
+    if (pending.selectedLocation) setSelectedLocation(pending.selectedLocation);
+
+    verifyAndPlaceCfOrder({
+      cfOrderId: pending.cfOrderId,
+      partnerId: pending.partnerId,
+      orderType: pending.orderType,
+      orderNote: pending.orderNote,
+      customerName: pending.customerName,
+    });
+  }, []);
+
   const handleLoginSuccess = () => {
     const savedArea = localStorage?.getItem(
-      `hotel-${hotelData.id}-selected-area`
+      `hotel-${hotelData.id}-selected-area`,
     );
     if (savedArea && !selectedLocation) {
       setSelectedLocation(savedArea);
@@ -1930,247 +2991,645 @@ const PlaceOrderModal = ({
     setOrderStatus("idle");
   };
 
+  const handleCloseUpiScreen = () => {
+    setShowUpiScreen(false);
+    setAddress("");
+    setOrderNote("");
+    clearOrder();
+    setOpenPlaceOrderModal(false);
+    setOrderStatus("idle");
+  };
+
   const minimumOrderAmount = deliveryInfo?.minimumOrderAmount || 0;
 
+  const _noOrderingAvailable = tableNumber === 0 &&
+    !isWithinTimeWindow(hotelData?.delivery_rules?.delivery_time_allowed) &&
+    !isWithinTimeWindow(hotelData?.delivery_rules?.takeaway_time_allowed);
   const isPlaceOrderDisabled =
-    orderStatus === "loading" || // Condition 1
-    (tableNumber === 0 && !orderType) || // Condition 2
-    (isDelivery && hasDelivery && !isQrScan && (!address || !selectedCoords)) || // Condition 3
-    (isDelivery && deliveryInfo?.isOutOfRange) || // Condition 4
-    (hasMultiWhatsapp && !selectedLocation); // Condition 5
+    _noOrderingAvailable ||
+    orderStatus === "loading" || orderStatus === "verifying" || orderStatus === "failed" ||
+    (tableNumber === 0 && !orderType) ||
+    (isDelivery &&
+      hasDelivery &&
+      !isQrScan &&
+      (!address ||
+        ((hotelData?.delivery_rules?.needDeliveryLocation ?? true) &&
+          !selectedCoords))) ||
+    (isDelivery && !useAgentForCharge && deliveryInfo?.isOutOfRange) ||
+    agentBlocksOrder ||
+    (hasMultiWhatsapp && !selectedLocation);
 
   const { qrData } = useQrDataStore();
 
+  // Compute grand total for sticky bar
+  const _barSubtotal = items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
+  const _barQrCharge = qrGroup?.extra_charge ? getExtraCharge(items || [], qrGroup.extra_charge, qrGroup.charge_type || "FLAT_FEE") : 0;
+  const _barHideDelivery = hotelData?.delivery_rules?.hide_delivery_charge ?? false;
+  const _barDeliveryCharge = (() => {
+    if (isQrScan || orderType !== "delivery" || _barHideDelivery) return 0;
+    if (useAgentForCharge) {
+      return agentQuote?.available && typeof agentQuote.estimatedPrice === "number" ? agentQuote.estimatedPrice : 0;
+    }
+    return deliveryInfo?.cost && !deliveryInfo?.isOutOfRange ? deliveryInfo.cost : 0;
+  })();
+  const _barTotalItemCount = items?.reduce((acc, item) => acc + item.quantity, 0) || 0;
+  const _barParcelCharge = (() => {
+    if (!(tableNumber === 0 && (hotelData?.delivery_rules?.parcel_charge || 0) > 0)) return 0;
+    const ct = hotelData?.delivery_rules?.parcel_charge_type || "fixed";
+    if (ct === "itemwise") {
+      const defC = hotelData?.delivery_rules?.parcel_charge || 0;
+      const custC = hotelData?.delivery_rules?.parcel_charge_items || {};
+      return (items || []).reduce((acc, item) => acc + (custC[item.id.split("|")[0]] ?? defC) * item.quantity, 0);
+    }
+    return ct === "variable" ? _barTotalItemCount * (hotelData?.delivery_rules?.parcel_charge || 0) : (hotelData?.delivery_rules?.parcel_charge || 0);
+  })();
+  const { additionalGst: _barGst } = calculateGstForItems(
+    (items || []).map((item) => {
+      const baseId = item.id.split("|")[0];
+      const mi = hotelData?.menus?.find((m) => m.id === baseId);
+      return { price: item.price, quantity: item.quantity, tax_inclusive: mi?.tax_inclusive ?? (item as any).tax_inclusive };
+    }),
+    hotelData?.gst_percentage || 0,
+  );
+  const _barDiscountSavings = appliedDiscount ? computeDiscountSavings(appliedDiscount) : 0;
+  const _barGrandTotal = Math.max(0, _barSubtotal + _barQrCharge + _barDeliveryCharge + _barParcelCharge + _barGst - _barDiscountSavings);
+
   return (
     <>
+      {open_place_order_modal && (
+        <div className="fixed inset-0 z-[999] hidden md:block bg-black/40" />
+      )}
+      <div className={`fixed inset-0 z-[1000] md:justify-center ${open_place_order_modal ? "flex md:flex" : "hidden"}`}>
       <div
-        className={`fixed inset-0 z-[600] bg-gray-50 text-black ${
-          open_place_order_modal ? "block" : "hidden"
-        }`}
+        className="flex flex-col w-full h-full md:max-w-2xl"
+        style={(() => {
+          return {
+            backgroundColor: "white",
+            color: "#000000",
+            "--pom-card-bg": "rgba(0,0,0,0.04)",
+            "--pom-card-border": "rgba(0,0,0,0.08)",
+            "--pom-accent": themeStyles?.accent || "#ea580c",
+            "--pom-card-shadow": "0 1px 4px rgba(0,0,0,0.06)",
+            "--pom-text-muted": "rgba(0,0,0,0.75)",
+            "--pom-modal-bg": "white",
+          } as React.CSSProperties;
+        })()}
       >
-        <div className="sticky top-0 bg-white border-b">
-          <div className="flex items-center gap-4 p-4">
+        {/* Header */}
+        <div
+          className="shrink-0 z-10"
+          style={{
+            backgroundColor: "white",
+            boxShadow: "0 2px 8px rgba(0,0,0,0.08)",
+          }}
+        >
+          <div className="flex items-center gap-3 px-4 py-4 max-w-2xl mx-auto">
             <button
               onClick={() => {
                 setOpenPlaceOrderModal(false);
                 setOpenDrawerBottom(true);
               }}
-              className="p-2 rounded-full hover:bg-gray-200"
+              className="p-1 active:opacity-70 transition-opacity"
             >
-              <ArrowLeft size={20} />
+              <ArrowLeft className="h-6 w-6" />
             </button>
-            <h1 className="text-xl font-bold">Review Your Order</h1>
+            <h1 className="text-lg font-bold">Checkout</h1>
           </div>
         </div>
 
-        <div className="p-4 pb-32 overflow-y-auto max-h-[calc(100vh-80px)]">
+        {/* Scrollable content */}
+        <div className="flex-1 overflow-y-auto">
           {(items?.length ?? 0) > 0 && (
-            <div className="space-y-4 max-w-2xl mx-auto">
-              <ItemsCard
-                items={items || []}
-                increaseQuantity={increaseQuantity}
-                decreaseQuantity={decreaseQuantity}
-                removeItem={removeItem}
-                currency={hotelData?.currency || "₹"}
-              />
+            <div className="max-w-2xl mx-auto px-4 py-4 space-y-3">
+              {/* Restaurant / Hotel Name + Order Type */}
+              <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                <h2 className="font-bold text-base">{hotelData?.store_name || hotelData?.name}</h2>
+                {(hotelData?.location_details || hotelData?.district || hotelData?.country) && (
+                  <p className="text-xs mt-0.5" style={{ color: "var(--pom-text-muted)" }}>
+                    {hotelData.location_details || [hotelData.district, hotelData.country].filter(Boolean).join(", ")}
+                  </p>
+                )}
+                {tableNumber === 0 && (
+                  <div className="mt-3">
+                    <OrderTypeCard
+                      orderType={orderType}
+                      setOrderType={setOrderType}
+                      deliveryTimeAllowed={hotelData?.delivery_rules?.delivery_time_allowed}
+                      takeawayTimeAllowed={hotelData?.delivery_rules?.takeaway_time_allowed}
+                      isDeliveryActive={hotelData?.delivery_rules?.isDeliveryActive ?? true}
+                    />
+                  </div>
+                )}
+              </div>
 
-              {tableNumber === 0 && (
-                <OrderTypeCard
-                  orderType={orderType}
-                  setOrderType={setOrderType}
+              {/* Items Card */}
+              <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                <h3 className="font-bold text-[15px] mb-1">Your Order</h3>
+                {hasIncompatibleItems && (
+                  <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200">
+                    <p className="text-xs font-semibold text-red-700 mb-1">
+                      Some items are not available for {orderType}
+                    </p>
+                    {incompatibleItems.map((item) => (
+                      <div key={item.id} className="flex items-center justify-between py-1">
+                        <span className="text-xs text-red-600">{item.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeItem(item.id)}
+                          className="text-[10px] font-bold text-red-700 bg-red-100 px-2 py-0.5 rounded"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <ItemsCard
+                  items={items || []}
+                  increaseQuantity={increaseQuantity}
+                  decreaseQuantity={decreaseQuantity}
+                  removeItem={removeItem}
+                  currency={hotelData?.currency || "₹"}
+                  onAddMore={() => {
+                    setOpenPlaceOrderModal(false);
+                    setOpenDrawerBottom(true);
+                  }}
                 />
+                {appliedDiscount?.type === "freebie" && appliedDiscount.freebie_item_ids && (
+                  <div className="mt-2 space-y-2">
+                    {appliedDiscount.freebie_item_ids.split(",").map((id) => {
+                      const item = hotelData?.menus?.find((m) => m.id === id.trim());
+                      if (!item) return null;
+                      return (
+                        <div key={id} className="flex items-center justify-between py-2 px-1 rounded-lg opacity-80" style={{ backgroundColor: "var(--pom-card-bg, #fff)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                          <div>
+                            <p className="text-sm font-semibold">{item.name}</p>
+                            <p className="text-xs opacity-60">{hotelData?.currency || "₹"}{item.price.toFixed(2)} <span className="font-bold">FREE</span></p>
+                          </div>
+                          <span className="text-xs font-bold px-2 py-1 rounded-md opacity-70">x{appliedDiscount.freebie_item_count || 1}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Note for restaurant — pill style */}
+                <div className="mt-3 pt-3 border-t" style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}>
+                  <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg border" style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}>
+                    <MessageCircle className="w-4 h-4 shrink-0" style={{ color: "var(--pom-text-muted)" }} />
+                    <Textarea
+                      placeholder="Add a note for the restaurant..."
+                      value={orderNote ?? ""}
+                      onChange={(e) => setOrderNote(e.target.value)}
+                      className="resize-none border-0 p-0 text-[13px] text-inherit placeholder:text-inherit placeholder:opacity-70 focus-visible:ring-0 shadow-none min-h-0 bg-transparent"
+                      rows={1}
+                      maxLength={500}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Table / QR Info */}
+              {isQrScan && (
+                <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                  <TableNumberCard
+                    hotelData={hotelData}
+                    tableNumber={tableNumber}
+                    tableName={qrData?.table_name || undefined}
+                  />
+                </div>
               )}
 
-              {tableNumber === 0 && hasMultiWhatsapp && (
-                <div className="h-2"></div>
-              )}
-
+              {/* Multi WhatsApp Location */}
               <MultiWhatsappCard
                 hotelData={hotelData}
                 selectedLocation={selectedLocation}
                 setSelectedLocation={handleSelectHotelLocation}
               />
 
-              {isQrScan ? (
-                <>
-                  <TableNumberCard
+              {/* Delivery Address */}
+              {!isQrScan && isDelivery && orderType === "delivery" && (
+                <div className="rounded-xl p-4 space-y-3" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                  <UnifiedAddressSection
+                    address={address || ""}
+                    setAddress={setAddress}
+                    deliveryInfo={deliveryInfo}
                     hotelData={hotelData}
-                    tableNumber={tableNumber}
-                    tableName={qrData?.table_name || undefined}
+                    theme={themeStyles ? {
+                      accent: themeStyles.accent,
+                      bg: themeStyles.backgroundColor,
+                      text: themeStyles.color,
+                      showGrid: themeStyles.showGrid,
+                    } : undefined}
                   />
-                </>
-              ) : isDelivery &&
-                orderType === "delivery" &&
-                (hotelData?.delivery_rules?.needDeliveryLocation ?? true) ? (
-                <UnifiedAddressSection
-                  address={address || ""}
-                  setAddress={setAddress}
-                  deliveryInfo={deliveryInfo}
-                  hotelData={hotelData} // <-- MODIFICATION: Pass hotelData down
-                />
-              ) : null}
-              <BillCard
-                items={items || []}
-                currency={hotelData?.currency || "₹"}
-                gstPercentage={hotelData?.gst_percentage}
-                deliveryInfo={deliveryInfo}
-                isDelivery={isDelivery && !isQrScan && orderType === "delivery"}
-                qrGroup={qrGroup}
-                hotelData={hotelData}
-              />
-
-              <div className="border rounded-lg p-4 bg-white">
-                <h3 className="font-medium mb-3">Order Note</h3>
-                <textarea
-                  placeholder="Add any special instructions or notes for this order..."
-                  value={orderNote ?? ""}
-                  onChange={(e) => setOrderNote(e.target.value)}
-                  className="w-full p-3 border rounded-md resize-none bg-white text-black"
-                  rows={3}
-                  maxLength={500}
-                />
-                <div className="text-xs text-black bg-white mt-1">
-                  {(orderNote ?? "").length}/500 characters
-                </div>
-              </div>
-
-              {!user && <LoginCard setShowLoginDrawer={setShowLoginDrawer} />}
-
-              {isDelivery &&
-                !isQrScan &&
-                orderType === "delivery" &&
-                deliveryInfo?.isOutOfRange && (
-                  <div className="text-sm text-red-600 p-2 bg-red-50 rounded text-center">
-                    Delivery is not available to your selected location
-                  </div>
-                )}
-
-              {(items?.length === 0 ||
-                (isDelivery &&
-                  orderType === "delivery" &&
-                  (totalPrice ?? 0) < minimumOrderAmount)) && (
-                <div className="text-sm text-red-600 p-2 bg-red-50 rounded text-center">
-                  Minimum order amount for delivery is
-                  {hotelData?.currency || "₹"}
-                  {deliveryInfo?.minimumOrderAmount.toFixed(2)}
+                  {hotelData?.delivery_rules?.hide_delivery_charge && (
+                    <div
+                      className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold"
+                      style={{
+                        backgroundColor: "color-mix(in srgb, var(--pom-accent, #ea580c) 12%, transparent)",
+                        color: "var(--pom-accent, #ea580c)",
+                        border: "1px solid color-mix(in srgb, var(--pom-accent, #ea580c) 30%, transparent)",
+                      }}
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                      <span>Extra delivery charges apply</span>
+                    </div>
+                  )}
                 </div>
               )}
 
-              <div className="flex flex-col gap-3 mt-6">
-                {user?.role !== "partner" && user?.role !== "superadmin" ? (
-                  <>
-                    {isAndroid ? (
-                      <Button
-                        onClick={() =>
-                          handlePlaceOrder(() => {
-                            const whatsappLink = getWhatsappLink(
-                              orderId as string
-                            );
-                            window.open(whatsappLink, "_blank");
-                          })
-                        }
-                        disabled={
-                          isPlaceOrderDisabled ||
-                          !user ||
-                          items?.length === 0 ||
-                          (isDelivery &&
-                            orderType === "delivery" &&
-                            (totalPrice ?? 0) < minimumOrderAmount)
-                        }
-                        className="w-full"
-                      >
-                        {orderStatus === "loading" ? (
-                          <>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            Placing Order...
-                          </>
-                        ) : (
-                          "Place Order"
-                        )}
-                      </Button>
-                    ) : (
-                      <Link
-                        href={getWhatsappLink(orderId as string)}
-                        target="_blank"
-                        onClick={(e) => {
-                          const isDisabled =
-                            isPlaceOrderDisabled ||
-                            !user ||
-                            items?.length === 0 ||
-                            (isDelivery &&
-                              orderType === "delivery" &&
-                              (totalPrice ?? 0) < minimumOrderAmount);
+              {/* Customer Name */}
+              {needUserName && user && (
+                <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                  <label className="text-sm font-semibold block mb-1" style={{ color: "var(--pom-text-muted)" }}>Your Name *</label>
+                  <Input
+                    type="text"
+                    value={customerName}
+                    onChange={(e) => { setCustomerName(e.target.value); setCustomerNameSaved(false); }}
+                    onBlur={async () => {
+                      if (customerName.trim() && user?.id && !customerNameSaved) {
+                        try {
+                          await fetchFromHasura(updateUserFullNameMutation, { id: user.id, full_name: customerName.trim() });
+                          useAuthStore.setState({ userData: { ...user, full_name: customerName.trim() } as any });
+                          setCustomerNameSaved(true);
+                        } catch { }
+                      }
+                    }}
+                    placeholder="Enter your name"
+                    className="rounded-lg text-sm text-inherit placeholder:text-inherit placeholder:opacity-40 focus-visible:ring-0 shadow-none"
+                    style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}
+                  />
+                </div>
+              )}
 
-                          if (isDisabled) {
-                            e.preventDefault();
-                          }
-                        }}
-                      >
-                        <Button
-                          onClick={() => handlePlaceOrder()}
-                          disabled={
-                            isPlaceOrderDisabled ||
-                            !user ||
-                            items?.length === 0 ||
-                            (isDelivery &&
-                              orderType === "delivery" &&
-                              (totalPrice ?? 0) < minimumOrderAmount)
-                          }
-                          className="w-full"
+              {/* Phone Number */}
+              {user && (user as any)?.phone && (
+                <PhoneNumberCard user={user} hotelData={hotelData} />
+              )}
+
+              {/* Discount Code */}
+              {showDiscountSection && hasActiveCodes && (
+                <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                  {!appliedDiscount && availableDiscounts.length > 0 && (
+                    <div className="space-y-2 mb-3">
+                      {availableDiscounts.map((disc) => (
+                        <button
+                          key={disc.id}
+                          onClick={() => { setDiscountInput(disc.code); setDiscountError(""); }}
+                          className="w-full flex items-center gap-3 px-3 py-2 rounded-lg border border-dashed text-left transition-colors active:scale-[0.99]"
+                          style={{ borderColor: "var(--pom-accent, #ea580c)" }}
                         >
-                          {orderStatus === "loading" ? (
-                            <>
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Placing Order...
-                            </>
-                          ) : (
-                            "Place Order"
-                          )}
-                        </Button>
-                      </Link>
-                    )}
-                  </>
-                ) : (
-                  <div className="text-red-500 text-center text-sm bg-red-50 py-2 rounded-sm">
-                    {" "}
-                    Login as user to place orders{" "}
-                  </div>
-                )}
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setOpenPlaceOrderModal(false);
-                    setOpenDrawerBottom(true);
-                  }}
-                  className="w-full"
-                >
-                  Back
-                </Button>
+                          <Tag className="h-3.5 w-3.5 text-[var(--pom-accent,#ea580c)] shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <span className="text-xs font-bold font-mono text-[var(--pom-accent,#ea580c)] tracking-wider">{disc.code}</span>
+                            <span className="text-[10px] block leading-tight" style={{ color: "var(--pom-text-muted)" }}>
+                              {disc.discount_type === "freebie"
+                                ? "Free item"
+                                : disc.discount_type === "percentage"
+                                ? `${disc.discount_value}% off`
+                                : `${hotelData?.currency || "₹"}${disc.discount_value} off`}
+                              {disc.min_order_value ? ` above ${hotelData?.currency || "₹"}${disc.min_order_value}` : ""}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-semibold text-[var(--pom-accent,#ea580c)] shrink-0">APPLY</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {appliedDiscount ? (
+                    <div className="flex items-center justify-between rounded-lg px-3 py-2.5" style={{ backgroundColor: "var(--pom-card-bg, #fff)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                      <div>
+                        <p className="text-sm font-semibold font-mono">{appliedDiscount.code}</p>
+                        <p className="text-xs mt-0.5 opacity-60">
+                          {appliedDiscount.type === "freebie"
+                            ? (() => {
+                                const names = appliedDiscount.freebie_item_ids?.split(",").map((id) => {
+                                  const item = hotelData?.menus?.find((m) => m.id === id.trim());
+                                  return item?.name;
+                                }).filter(Boolean);
+                                return names?.length ? `Free: ${names.join(", ")}` : "Free item included!";
+                              })()
+                            : `You save ${hotelData?.currency || "₹"}${computeDiscountSavings(appliedDiscount).toFixed(2)}`}
+                        </p>
+                      </div>
+                      <button onClick={handleRemoveDiscount} className="p-1 rounded-full opacity-60">
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        <Input
+                          value={discountInput}
+                          onChange={(e) => { setDiscountInput(e.target.value.toUpperCase()); setDiscountError(""); }}
+                          onKeyDown={(e) => e.key === "Enter" && handleApplyDiscount()}
+                          placeholder="Enter discount code"
+                          className="uppercase font-mono rounded-lg text-sm text-inherit placeholder:text-inherit placeholder:opacity-50"
+                          style={{ borderColor: "var(--pom-card-border, #e7e5e4)" }}
+                        />
+                        <button
+                          onClick={handleApplyDiscount}
+                          disabled={validatingCode || !discountInput.trim()}
+                          className="shrink-0 px-4 py-2 text-white rounded-lg text-sm font-semibold disabled:opacity-50"
+                          style={{ backgroundColor: "var(--pom-accent, #ea580c)" }}
+                        >
+                          {validatingCode ? <Loader2 className="h-4 w-4 animate-spin" /> : "Apply"}
+                        </button>
+                      </div>
+                      {discountError && <p className="text-xs text-red-500">{discountError}</p>}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Payment Method selector removed — now in bottom bar */}
+
+              {/* Bill Details */}
+              <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                <BillCard
+                  items={items || []}
+                  currency={hotelData?.currency || "₹"}
+                  gstPercentage={hotelData?.gst_percentage}
+                  deliveryInfo={deliveryInfo}
+                  isDelivery={isDelivery && !isQrScan && orderType === "delivery"}
+                  qrGroup={qrGroup}
+                  hotelData={hotelData}
+                  tableNumber={tableNumber}
+                  discount={appliedDiscount ? { code: appliedDiscount.code, type: appliedDiscount.type, value: appliedDiscount.value, max_discount_amount: appliedDiscount.max_discount_amount, freebie_item_count: appliedDiscount.freebie_item_count, freebie_item_ids: appliedDiscount.freebie_item_ids, freebie_item_names: appliedDiscount.freebie_item_ids?.split(",").map((id) => hotelData?.menus?.find((m) => m.id === id.trim())?.name).filter(Boolean).join(", ") } : null}
+                  agentQuote={agentQuote}
+                  useAgentForCharge={useAgentForCharge}
+                />
               </div>
+
+              {/* Login prompt */}
+              {!user && (
+                <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
+                  <LoginCard setShowLoginDrawer={setShowLoginDrawer} />
+                </div>
+              )}
+
+              {/* Warnings */}
+              {isDelivery && !isQrScan && orderType === "delivery" && !useAgentForCharge && deliveryInfo?.isOutOfRange && (
+                <div className="text-sm p-3 rounded-xl text-center" style={{ backgroundColor: "rgba(239,68,68,0.15)", color: "#fca5a5" }}>
+                  Delivery is not available to your selected location
+                </div>
+              )}
+
+              {/* 3PL agent serviceability panel */}
+              {isDelivery && !isQrScan && orderType === "delivery" && useAgentForCharge && selectedCoords && (
+                <div className="text-sm p-3 rounded-xl" style={{ backgroundColor: "var(--pom-card-bg, white)", border: "1px solid var(--pom-card-border, #e7e5e4)", boxShadow: "var(--pom-card-shadow)" }}>
+                  {agentQuoteLoading ? (
+                    <div className="flex items-center gap-2 text-inherit opacity-80">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Checking 3PL serviceability…</span>
+                    </div>
+                  ) : agentQuote && !agentQuote.available ? (
+                    <div className="text-center" style={{ color: "#fca5a5" }}>
+                      {agentQuote.reason === "DISTANCE_TOO_LONG"
+                        ? "Selected address is too far for our delivery partner."
+                        : "Delivery partner can't serve this address right now."}
+                    </div>
+                  ) : agentQuote && agentQuote.available ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="font-semibold text-inherit">Delivery partner available</div>
+                        <div className="text-xs mt-0.5" style={{ color: "var(--pom-text-muted)" }}>
+                          {[
+                            agentQuote.distanceKm !== undefined ? `${agentQuote.distanceKm.toFixed(1)} km` : null,
+                            agentQuote.etaToPickupMin !== undefined ? `~${agentQuote.etaToPickupMin} min pickup ETA` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      </div>
+                      {agentQuote.estimatedPrice !== undefined && !hotelData?.delivery_rules?.hide_delivery_charge && (
+                        <div className="text-sm font-semibold text-inherit whitespace-nowrap">
+                          {hotelData?.currency || "₹"}{agentQuote.estimatedPrice.toFixed(0)}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {(items?.length === 0 || (isDelivery && orderType === "delivery" && (totalPrice ?? 0) < minimumOrderAmount)) && (
+                <div className="text-sm p-3 rounded-xl text-center" style={{ backgroundColor: "rgba(245,158,11,0.15)", color: "#fcd34d" }}>
+                  Minimum order amount: {hotelData?.currency || "₹"}{deliveryInfo?.minimumOrderAmount.toFixed(2)}
+                </div>
+              )}
+
+              {/* Bottom spacer for sticky bar */}
+              <div className="h-20" />
             </div>
           )}
         </div>
 
-        <div
-          className="fixed bottom-0 left-0 right-0 bg-white border-t h-4 "
-          style={{
-            bottom: keyboardOpen
-              ? `${window.visualViewport?.offsetTop || 0}px`
-              : "0",
-          }}
-        />
+        {/* Payment Method Bottom Sheet */}
+        {showPaymentSheet && (
+          <div
+            className="fixed inset-0 z-[60] flex items-end justify-center"
+            onClick={() => closePaymentSheet()}
+            style={{ transition: "opacity 0.25s ease", opacity: paymentSheetClosing ? 0 : 1 }}
+          >
+            <div className="absolute inset-0 bg-black/50" />
+            <div
+              className="relative w-full lg:max-w-2xl rounded-t-2xl p-5 pb-8"
+              style={{
+                backgroundColor: "#ffffff",
+                transition: "transform 0.25s ease",
+                transform: paymentSheetClosing ? "translateY(100%)" : "translateY(0)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-10 h-1 rounded-full mx-auto mb-5 bg-gray-300" />
+              <h3 className="font-bold text-[16px] mb-4 text-gray-900">Select payment method</h3>
+              <div className="flex flex-col gap-2">
+                {hasCod && (
+                  <button
+                    onClick={() => closePaymentSheet("cod")}
+                    className="flex items-center gap-3 p-4 rounded-xl border-2 transition-all"
+                    style={{
+                      borderColor: selectedPaymentMethod === "cod" ? "#ea580c" : "#e5e5e5",
+                      backgroundColor: "#fafafa",
+                    }}
+                  >
+                    <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-orange-50">
+                      <Banknote size={20} className="text-orange-500" />
+                    </div>
+                    <div className="text-left">
+                      <p className="font-semibold text-[14px] text-gray-900">Pay on delivery</p>
+                      <p className="text-[12px] text-gray-500">UPI/Cash</p>
+                    </div>
+                    {selectedPaymentMethod === "cod" && (
+                      <CheckCircle2 size={20} className="ml-auto shrink-0" style={{ color: "var(--pom-accent, #ea580c)" }} />
+                    )}
+                  </button>
+                )}
+                {hasCashfree && (
+                  <button
+                    onClick={() => closePaymentSheet("cashfree")}
+                    className="flex items-center gap-3 p-4 rounded-xl border-2 transition-all"
+                    style={{
+                      borderColor: selectedPaymentMethod === "cashfree" ? "#ea580c" : "#e5e5e5",
+                      backgroundColor: "#fafafa",
+                    }}
+                  >
+                    <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-orange-50">
+                      <CreditCard size={20} className="text-orange-500" />
+                    </div>
+                    <div className="text-left">
+                      <p className="font-semibold text-[14px] text-gray-900">Pay Online</p>
+                      <p className="text-[12px] text-gray-500">Cards/UPI/Net Banking</p>
+                    </div>
+                    {selectedPaymentMethod === "cashfree" && (
+                      <CheckCircle2 size={20} className="ml-auto shrink-0" style={{ color: "var(--pom-accent, #ea580c)" }} />
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Sticky Bottom Bar — Place Order */}
+        {(items?.length ?? 0) > 0 && (
+          <div
+            className="shrink-0 px-3 py-2.5 z-10"
+            style={{
+              backgroundColor: "var(--pom-card-bg, white)",
+              boxShadow: "0 -4px 20px rgba(0,0,0,0.12)",
+              borderTop: "1px solid var(--pom-card-border, #e7e5e4)",
+              bottom: keyboardOpen ? `${window.visualViewport?.offsetTop || 0}px` : "0",
+            }}
+          >
+            <div className="max-w-2xl mx-auto">
+              {user?.role !== "partner" && user?.role !== "superadmin" ? (
+                <div className="flex items-center gap-2">
+                  {/* Left: Pay Using selector */}
+                  <div
+                    className="shrink-0 min-w-0"
+                    onClick={() => {
+                      if (hasCashfree && hasCod) setShowPaymentSheet(true);
+                    }}
+                    style={{ cursor: hasCashfree && hasCod ? "pointer" : "default" }}
+                  >
+                    <div className="flex items-center gap-1.5 mb-0.5">
+                      <CreditCard size={14} style={{ color: "var(--pom-text-muted, #78716c)", flexShrink: 0 }} />
+                      <span className="text-[11px] font-semibold tracking-wide whitespace-nowrap" style={{ color: "var(--pom-text-muted, #78716c)" }}>
+                        PAY USING {hasCashfree && hasCod && "▲"}
+                      </span>
+                    </div>
+                    <p className="font-bold text-[13px] leading-tight whitespace-nowrap" style={{ color: "var(--pom-accent, #ea580c)" }}>
+                      {selectedPaymentMethod === "cashfree" ? "Pay Online" : "Pay on delivery"}
+                    </p>
+                    <p className="text-[11px] whitespace-nowrap" style={{ color: "var(--pom-accent, #ea580c)", opacity: 0.7 }}>
+                      {selectedPaymentMethod === "cashfree" ? "Cards/UPI/Net Banking" : "UPI/Cash"}
+                    </p>
+                  </div>
+
+                  {/* Right: Place Order button */}
+                  <button
+                    onClick={() => {
+                      const useCashfree = hasCashfree && (!hasCod || selectedPaymentMethod === "cashfree");
+                      if (useCashfree) {
+                        handleCashfreePayAndPlaceOrder();
+                      } else {
+                        handlePlaceOrder(() => {
+                          if (hasUpiQr) setShowUpiScreen(true);
+                        });
+                      }
+                    }}
+                    disabled={
+                      isPlaceOrderDisabled ||
+                      hasIncompatibleItems ||
+                      !user ||
+                      items?.length === 0 ||
+                      (isDelivery && orderType === "delivery" && (totalPrice ?? 0) < minimumOrderAmount)
+                    }
+                    className="flex-1 min-w-0 py-3 rounded-xl text-white font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-between px-4 active:scale-[0.98]"
+                    style={{ backgroundColor: "var(--pom-accent, #ea580c)" }}
+                  >
+                    {(orderStatus === "loading" || orderStatus === "verifying") ? (
+                      <span className="flex items-center gap-2 mx-auto text-[14px]">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        {orderStatus === "verifying" ? "Verifying..." : selectedPaymentMethod === "cashfree" ? "Processing..." : "Placing..."}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-left shrink-0">
+                          <span className="block text-[14px] font-bold leading-tight">{hotelData?.currency || "₹"}{_barGrandTotal.toFixed(2)}</span>
+                          <span className="block text-[10px] font-semibold opacity-80 leading-tight">TOTAL</span>
+                        </span>
+                        <span className="flex items-center gap-1 text-[14px] font-bold whitespace-nowrap">
+                          Place Order
+                          <ArrowLeft size={14} className="rotate-180" />
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setShowLoginDrawer(true)}
+                  className="w-full py-3.5 rounded-xl text-white font-bold text-[15px] transition-all active:scale-[0.98]"
+                  style={{ backgroundColor: "var(--pom-accent, #ea580c)" }}
+                >
+                  Login to Place Order
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         <LoginDrawer
           showLoginDrawer={showLoginDrawer}
           setShowLoginDrawer={setShowLoginDrawer}
           hotelId={hotelData?.id || ""}
+          hotelData={hotelData}
           onLoginSuccess={handleLoginSuccess}
+          requireOtp={!isQrScan && hotelFeatures.whatsappnotifications.access && hotelFeatures.whatsappnotifications.enabled}
         />
+      </div>
       </div>
 
       <OrderStatusDialog
-        status={orderStatus}
+        status={showUpiScreen ? "idle" : orderStatus}
         onClose={handleCloseSuccessDialog}
+        partnerId={hotelData?.id}
+        whatsappLink={generatedWhatsappLink}
+        isPetpooja={!!hotelData.petpooja_restaurant_id}
+        hasUpiQr={hasUpiQr}
+        cashfreePaid={cashfreePaid}
+        orderId={orderId || (typeof localStorage !== "undefined" ? localStorage.getItem("last-order-id") : undefined) || undefined}
+        failReason={paymentFailReason}
+      />
+
+      {showUpiScreen && !cashfreePaid && (
+        <UpiPaymentScreen
+          upiId={hotelData.upi_id}
+          storeName={hotelData.store_name}
+          amount={finalOrderAmount}
+          currency={hotelData.currency || "₹"}
+          orderId={orderId as string}
+          postPaymentMessage={postPaymentMessage}
+          whatsappLink={generatedWhatsappLink}
+          onBack={() => setShowUpiScreen(false)}
+          onClose={handleCloseUpiScreen}
+        />
+      )}
+      <CashfreeEmbedModal
+        ref={cashfreeContainerRef}
+        open={showCashfreeEmbed}
+        onClose={() => {
+          setShowCashfreeEmbed(false);
+          setOpenPlaceOrderModal(true);
+          setOrderStatus("idle");
+          sessionStorage.removeItem("cashfree_pending_order");
+        }}
+        accent={(hotelData as any)?.theme?.colors?.accent}
+        banner={(hotelData as any)?.store_banner}
+        partnerName={hotelData?.store_name || "Restaurant"}
       />
     </>
   );

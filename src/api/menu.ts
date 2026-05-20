@@ -5,10 +5,12 @@ export const getMenu = `
         menu(where: {partner_id: {_eq: $partner_id} , deletion_status: {_eq: 0}} ) {
             id
             name
-            category { 
+            category {
                 id
                 name
                 priority
+                is_active
+                visibility_config
             }
             image_url
             image_source
@@ -23,20 +25,53 @@ export const getMenu = `
             description
             is_top
             is_available
+            is_veg
+            tags
+            pp_id
+            delivery_price
+            show_on_delivery
+            show_on_takeaway
+            tax_inclusive
+            visibility_config
         }
     }
 `;
 
 export const update_category = `
-  mutation UpdateCategory($id: uuid!, $name: String, $priority: Int, $is_active: Boolean) {
+  mutation UpdateCategory($id: uuid!, $name: String, $priority: Int, $is_active: Boolean, $visibility_config: jsonb) {
     update_category_by_pk(
       pk_columns: { id: $id }
-      _set: { name: $name, priority: $priority, is_active: $is_active }
+      _set: { name: $name, priority: $priority, is_active: $is_active, visibility_config: $visibility_config }
     ) {
       id
       name
       priority
       is_active
+      visibility_config
+    }
+  }
+`;
+
+export const update_menu_visibility = `
+  mutation UpdateMenuVisibility($id: uuid!, $visibility_config: jsonb!) {
+    update_menu_by_pk(
+      pk_columns: { id: $id }
+      _set: { visibility_config: $visibility_config }
+    ) {
+      id
+      visibility_config
+    }
+  }
+`;
+
+export const update_category_visibility = `
+  mutation UpdateCategoryVisibility($id: uuid!, $visibility_config: jsonb!) {
+    update_category_by_pk(
+      pk_columns: { id: $id }
+      _set: { visibility_config: $visibility_config }
+    ) {
+      id
+      visibility_config
     }
   }
 `;
@@ -80,7 +115,10 @@ export const addMenu = `
             is_price_as_per_size
             is_top
             is_available
+            is_veg
             variants
+            tags
+            tax_inclusive
         }
     }
 }`;
@@ -100,9 +138,16 @@ export const updateMenu = `
             image_source
             partner_id
             price
+            delivery_price
+            show_on_delivery
+            show_on_takeaway
+            tax_inclusive
             description
             is_top
             is_available
+            is_veg
+            tags
+            variants
             }
         }
     }
@@ -139,6 +184,17 @@ export const delCategoryAndItems = `
     ) {
       id
       deletion_status
+    }
+  }
+`;
+
+export const hardDeleteCategoryAndItems = `
+  mutation HardDeleteCategoryAndItems($categoryId: uuid!, $partnerId: uuid!) {
+    delete_menu(where: {category_id: {_eq: $categoryId}, partner_id: {_eq: $partnerId}}) {
+      affected_rows
+    }
+    delete_category_by_pk(id: $categoryId) {
+      id
     }
   }
 `;

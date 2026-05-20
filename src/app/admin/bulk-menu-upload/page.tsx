@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,7 +15,7 @@ import {
 import { useRouter } from "next/navigation";
 import { MenuItemCard } from "@/components/bulkMenuUpload/MenuItemCard";
 import { EditItemModal } from "@/components/bulkMenuUpload/EditItemModal";
-import { useBulkUpload } from "@/hooks/useBulkUpload";
+import { useBulkUpload, sanitizeForImageGen } from "@/hooks/useBulkUpload";
 import { useAuthStore } from "@/store/authStore";
 import { KimiAiLink } from "@/components/ui/KimiAiLink";
 import { useMenuStore } from "@/store/menuStore_hasura";
@@ -51,7 +51,13 @@ const BulkUploadPage = () => {
   const [isUploadingImagesForExisting, setIsUploadingImagesForExisting] = useState(false);
   const [isEditingExistingItem, setIsEditingExistingItem] = useState(false);
   const [editingExistingItem, setEditingExistingItem] = useState<any>(null);
+  const editingBulkItemIndexRef = useRef<number | null>(null);
+  const editingExistingItemIdRef = useRef<string | null>(null);
   const [isDeletingExistingItem, setIsDeletingExistingItem] = useState<string | null>(null);
+  const [processingProgress, setProcessingProgress] = useState({ current: 0, total: 0 });
+  const [isPolling, setIsPolling] = useState(false);
+  const [allowZeroPrice, setAllowZeroPrice] = useState(false);
+  const [extraPrompt, setExtraPrompt] = useState("");
 
   const {
     loading,
@@ -84,20 +90,169 @@ const BulkUploadPage = () => {
     isExtractingMenu,
     setIsExtractingMenu,
     menuImageFiles,
+    setMenuImageFiles, // Destructure this
     extractedMenuItems,
     handleExtractMenuItemsFromImage,
-  } = useBulkUpload();
+  } = useBulkUpload({
+    onProgress: (current, total) => {
+      setProcessingProgress({ current, total });
+      setIsPolling(true);
+    },
+    allowZeroPrice,
+  });
 
-  const processBatch = async (endpoint: string, items: any[]) => {
-    const response = await axios.post(
-      `${process.env.NEXT_PUBLIC_SERVER_URL}/api/image-gen/${endpoint}`,
-      items,
-      { headers: { "Content-Type": "application/json" } }
-    );
-    if (response.data && Array.isArray(response.data)) {
-      return response.data;
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      if (inputMode !== 'image') return;
+      
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      const newFiles: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1 || items[i].type === 'application/pdf') {
+          const file = items[i].getAsFile();
+          if (file) newFiles.push(file);
+        }
+      }
+
+      if (newFiles.length > 0) {
+        setMenuImageFiles([...menuImageFiles, ...newFiles]);
+        toast.success(`Pasted ${newFiles.length} file(s)`);
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [inputMode, menuImageFiles, setMenuImageFiles]);
+
+  const pollForResults = async (itemsToProcess: any[]) => {
+    const pollInterval = 2000; // 2 seconds
+    const maxPolls = 300; // Max 10 minutes
+    let pollCount = 0;
+
+    while (pollCount < maxPolls) {
+      await new Promise(resolve => setTimeout(resolve, pollInterval));
+
+      try {
+        const pingResponse = await axios.get(
+          `${process.env.NEXT_PUBLIC_SERVER_URL}/api/swiggy/images-v2/ping`,
+          {
+            params: { partner: userData?.email || "default@partner.com" }
+          }
+        );
+
+        const { status, processedNumber } = pingResponse.data;
+
+        // Update progress
+        setProcessingProgress({ current: processedNumber || 0, total: itemsToProcess.length });
+
+        if (status === "completed") {
+          // Get the results
+          const resultsResponse = await axios.get(
+            `${process.env.NEXT_PUBLIC_SERVER_URL}/api/swiggy/images-v2/get`,
+            {
+              params: { partner: userData?.email || "default@partner.com" }
+            }
+          );
+
+
+
+          // Process and upload images
+          let processedCount = 0;
+          const updatedItems = [];
+
+          for (const item of itemsToProcess) {
+            const sanitizedName = sanitizeForImageGen(item.name);
+            const imageUrls = resultsResponse.data[sanitizedName] || [];
+
+            // Store the updated item with images
+            const updatedItem = {
+              ...item,
+              image: imageUrls[0] || item.image || "",
+              extra_images: imageUrls
+            };
+            updatedItems.push(updatedItem);
+
+            if (imageUrls.length > 0 && imageUrls[0]) {
+              // Only update database if item has an ID (from Add Images tab)
+              if (item.id) {
+                try {
+                  const processedImage = await processImage(imageUrls[0], "generated");
+                  const formattedName = item.name.replace(/[^a-zA-Z0-9]/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_");
+                  const formattedCategory = item.category.name.replace(/[^a-zA-Z0-9]/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_");
+                  const s3Url = await uploadFileToS3(
+                    processedImage,
+                    `${userData?.id}/menu/${formattedName}_${formattedCategory}_${Date.now()}.webp`
+                  );
+
+                  await fetchFromHasura(
+                    `mutation UpdateMenuItemImage($id: uuid!, $image_url: String!) {
+                      update_menu_by_pk(
+                        pk_columns: { id: $id }
+                        _set: { image_url: $image_url }
+                      ) {
+                        id
+                        image_url
+                      }
+                    }`,
+                    { id: item.id, image_url: s3Url }
+                  );
+                  processedCount++;
+                } catch (err) {
+                  console.error(`Failed to process image for ${item.name}:`, err);
+                }
+              }
+            }
+          }
+
+          // Clear localStorage and update state
+          localStorage.removeItem('imageProcessingState');
+          setIsPolling(false);
+          setIsUploadingImagesForExisting(false);
+          setProcessingProgress({ current: 0, total: 0 });
+
+          // Check if we need to reload existing items (for Add Images tab)
+          const hasIds = itemsToProcess.some(item => item.id);
+          if (hasIds && processedCount > 0) {
+            toast.success(`Images generated successfully! Processed ${processedCount} items.`);
+            await loadExistingMenuItems();
+            setSelectedExistingItems([]);
+          } else {
+            toast.success(`Images generated successfully!`);
+          }
+
+          // Return updated items for Bulk Upload tab to update state
+          return updatedItems;
+        } else if (status === "failed") {
+          localStorage.removeItem('imageProcessingState');
+          setIsPolling(false);
+          setIsUploadingImagesForExisting(false);
+          setProcessingProgress({ current: 0, total: 0 });
+          throw new Error("Image generation failed");
+        } else if (status === "not_found") {
+          // Processing state lost, retry
+          localStorage.removeItem('imageProcessingState');
+          setIsPolling(false);
+          setIsUploadingImagesForExisting(false);
+          setProcessingProgress({ current: 0, total: 0 });
+          toast.error("Processing state lost. Please try again.");
+          return;
+        }
+
+        pollCount++;
+      } catch (error) {
+        console.error("Polling error:", error);
+        pollCount++;
+      }
     }
-    throw new Error(`Invalid response from ${endpoint} server`);
+
+    // Timeout
+    localStorage.removeItem('imageProcessingState');
+    setIsPolling(false);
+    setIsUploadingImagesForExisting(false);
+    setProcessingProgress({ current: 0, total: 0 });
+    throw new Error("Timeout waiting for image generation");
   };
 
   // Load all existing menu items (with and without images)
@@ -135,14 +290,12 @@ const BulkUploadPage = () => {
 
   // Handle selection of existing items
   const handleExistingItemSelect = (itemId: string) => {
-    setSelectedExistingItems(prev => 
-      prev.includes(itemId) 
+    setSelectedExistingItems(prev =>
+      prev.includes(itemId)
         ? prev.filter(id => id !== itemId)
         : [...prev, itemId]
     );
   };
-
-  const BATCH_SIZE = 2;
 
   const handleBulkImageGenerationForExisting = async (mode: 'full' | 'partial' | 'ai') => {
     const itemsToProcess = existingMenuItems.filter(item =>
@@ -153,87 +306,50 @@ const BulkUploadPage = () => {
       return;
     }
 
+    // Save state to localStorage immediately
+    localStorage.setItem('imageProcessingState', JSON.stringify({
+      status: 'processing',
+      itemsToProcess,
+      itemsProcessed: 0,
+      timestamp: Date.now()
+    }));
+
     setIsUploadingImagesForExisting(true);
+    setIsPolling(true);
+    setProcessingProgress({ current: 0, total: itemsToProcess.length });
+
     try {
-      let endpoint = "";
-      let successMessage = "";
-      if (mode === "full") {
-        endpoint = "fullImages";
-        successMessage = "Full images generated successfully!";
-      }
-      if (mode === "partial") {
-        endpoint = "partialImages";
-        successMessage = "Partial images generated successfully!";
-      }
-      if (mode === "ai") {
-        endpoint = "generateAIImages";
-        successMessage = "AI images generated successfully!";
-      }
+      // Get user's geolocation or use default coordinates
+      const lat = "28.6139"; // Default to Delhi, India
+      const lng = "77.2090";
 
-      let processedCount = 0;
-      for (let i = 0; i < itemsToProcess.length; i += BATCH_SIZE) {
-        const batch = itemsToProcess.slice(i, i + BATCH_SIZE);
+      // Extract all item names (backend will sanitize them)
+      const itemNames = itemsToProcess.map(item => sanitizeForImageGen(item.name));
 
-        toast.info(
-          `Processing items ${i + 1}-${Math.min(i + BATCH_SIZE, itemsToProcess.length)} of ${itemsToProcess.length}...`
-        );
+      // Send all items to backend at once
+      await axios.post(
+        `${process.env.NEXT_PUBLIC_SERVER_URL}/api/swiggy/images-v2`,
+        {
+          lat,
+          lng,
+          itemNames,
+          partnerEmail: userData?.email || "default@partner.com"
+        },
+        { headers: { "Content-Type": "application/json" } }
+      );
 
-        // Prepare items for the API
-        const itemsForApi = batch.map(item => ({
-          name: item.name,
-          category: item.category.name,
-          description: item.description,
-          price: item.price,
-          variants: item.variants,
-        }));
+      toast.info(`Processing ${itemsToProcess.length} items. This may take a few minutes...`);
 
-        // 1. Generate images in batch
-        const batchResults = await processBatch(endpoint, itemsForApi);
+      // Start polling for results
+      await pollForResults(itemsToProcess);
 
-        // 2. For each result, upload to S3 and update the menu item
-        for (let j = 0; j < batch.length; j++) {
-          const item = batch[j];
-          const result = batchResults[j];
-          if (result && result.image) {
-            try {
-              const processedImage = await processImage(result.image, "generated");
-              const formattedName = item.name.replace(/[^a-zA-Z0-9]/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_");
-              const formattedCategory = item.category.name.replace(/[^a-zA-Z0-9]/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_");
-              const s3Url = await uploadFileToS3(
-                processedImage,
-                `${item.partner_id}/menu/${formattedName}_${formattedCategory}_${Date.now()}.webp`
-              );
-              // Update the menu item in the database
-              await fetchFromHasura(
-                `mutation UpdateMenuItemImage($id: uuid!, $image_url: String!) {
-                  update_menu_by_pk(
-                    pk_columns: { id: $id }
-                    _set: { image_url: $image_url }
-                  ) {
-                    id
-                    image_url
-                  }
-                }`,
-                { id: item.id, image_url: s3Url }
-              );
-              processedCount++;
-            } catch (err) {
-              console.error(`Failed to process image for ${item.name}:`, err);
-              toast.error(`Failed to generate image for ${item.name}`);
-              continue;
-            }
-          }
-        }
-      }
-
-      toast.success(`${successMessage} Processed ${processedCount} items.`);
-      await loadExistingMenuItems();
-      setSelectedExistingItems([]);
     } catch (error) {
-      toast.error("Failed to generate images for some items");
-      console.error(error);
-    } finally {
+      localStorage.removeItem('imageProcessingState');
+      setIsPolling(false);
       setIsUploadingImagesForExisting(false);
+      setProcessingProgress({ current: 0, total: 0 });
+      toast.error("Failed to start image generation");
+      console.error(error);
     }
   };
 
@@ -242,12 +358,12 @@ const BulkUploadPage = () => {
     // This is a placeholder implementation
     // In a real implementation, you would integrate with your image generation service
     // For now, we'll return a placeholder image URL
-    
+
     const prompt = `A professional food photograph of ${item.name}, ${item.description || ''}, high quality, appetizing, restaurant menu style`;
-    
+
     // Simulate image generation delay
     await new Promise(resolve => setTimeout(resolve, 1000));
-    
+
     // Return a placeholder image URL (in real implementation, this would be the generated image)
     return `https://via.placeholder.com/400x300/FF6B35/FFFFFF?text=${encodeURIComponent(item.name)}`;
   };
@@ -258,10 +374,10 @@ const BulkUploadPage = () => {
       // Convert image URL to blob and upload to S3
       const response = await fetch(imageUrl);
       const blob = await response.blob();
-      
+
       // Upload to S3 (you'll need to implement this based on your existing S3 upload logic)
       const s3Url = await uploadImageToS3(blob, itemId);
-      
+
       // Update the menu item in the database
       await fetchFromHasura(
         `mutation UpdateMenuItemImage($id: uuid!, $image_url: String!) {
@@ -275,7 +391,7 @@ const BulkUploadPage = () => {
         }`,
         { id: itemId, image_url: s3Url }
       );
-      
+
     } catch (error) {
       console.error("Error updating menu item image:", error);
       throw error;
@@ -298,12 +414,60 @@ const BulkUploadPage = () => {
     // console.log("Menu Items:", bulkMenuItems);
   }, [bulkMenuItems]);
 
+  // Check for ongoing processing on mount
+  useEffect(() => {
+    const checkOngoingProcessing = async () => {
+      const processingState = localStorage.getItem('imageProcessingState');
+      console.log('Checking processing state:', processingState);
+      if (processingState) {
+        const state = JSON.parse(processingState);
+        console.log('Parsed state:', state);
+        if (state.status === 'processing' && userData?.email) {
+          console.log('Resuming processing for', state.itemsToProcess.length, 'items');
+          setIsUploadingImagesForExisting(true);
+          setIsPolling(true);
+          setProcessingProgress({ current: 0, total: state.itemsToProcess.length });
+          toast.info('Resuming image processing...');
+
+          const updatedItems = await pollForResults(state.itemsToProcess);
+
+          // If items don't have IDs, they're from Bulk Upload tab - update localStorage
+          if (updatedItems && updatedItems.length > 0 && !updatedItems[0].id) {
+            localStorage.setItem('bulkMenuItems', JSON.stringify(updatedItems));
+            // Dispatch custom event to notify the hook to reload from localStorage
+            window.dispatchEvent(new Event('bulkMenuItemsUpdated'));
+          }
+        }
+      }
+    };
+
+    if (userData?.email) {
+      console.log('Running check for ongoing processing...');
+      checkOngoingProcessing();
+    }
+  }, [userData?.email]);
+
   // Load existing items when switching to add-images tab
   useEffect(() => {
     if (activeTab === 'add-images' && userData?.id) {
       loadExistingMenuItems();
     }
   }, [activeTab, userData?.id]);
+
+  // Warn before closing tab/window if there are unsaved items or processing is in progress
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (bulkMenuItems.length > 0 || isPolling || isUploadingImagesForExisting || isExtractingMenu) {
+        e.preventDefault();
+        // Modern browsers require returnValue to be set
+        e.returnValue = '';
+        return '';
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [bulkMenuItems.length, isPolling, isUploadingImagesForExisting, isExtractingMenu]);
 
   const handleDeleteAllMenu = async () => {
     if (!userData?.id) {
@@ -350,6 +514,7 @@ const BulkUploadPage = () => {
 
   // Handle edit existing item
   const handleEditExistingItem = (item: any) => {
+    editingExistingItemIdRef.current = item.id;
     setEditingExistingItem({
       id: item.id,
       name: item.name,
@@ -365,10 +530,10 @@ const BulkUploadPage = () => {
   // Handle save edit for existing item
   const handleSaveExistingItemEdit = async () => {
     if (!editingExistingItem) return;
-    
+
     try {
       toast.loading("Updating menu item...");
-      
+
       await fetchFromHasura(
         `mutation UpdateMenuItem($id: uuid!, $updates: menu_set_input!) {
           update_menu_by_pk(
@@ -419,12 +584,23 @@ const BulkUploadPage = () => {
 
       toast.dismiss();
       toast.success("Menu item updated successfully!");
-      
+
       // Refresh the existing items list
       await loadExistingMenuItems();
       setIsEditingExistingItem(false);
       setEditingExistingItem(null);
-      
+
+      // Scroll back to the edited item
+      if (editingExistingItemIdRef.current) {
+        setTimeout(() => {
+          const element = document.querySelector(`[data-item-id="${editingExistingItemIdRef.current}"]`);
+          if (element) {
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+          editingExistingItemIdRef.current = null;
+        }, 100);
+      }
+
     } catch (error) {
       toast.dismiss();
       console.error("Error updating menu item:", error);
@@ -437,7 +613,7 @@ const BulkUploadPage = () => {
     setIsDeletingExistingItem(itemId);
     try {
       toast.loading("Deleting menu item...");
-      
+
       await fetchFromHasura(
         `mutation DeleteMenuItem($id: uuid!) {
           update_menu_by_pk(
@@ -452,10 +628,10 @@ const BulkUploadPage = () => {
 
       toast.dismiss();
       toast.success("Menu item deleted successfully!");
-      
+
       // Refresh the existing items list
       await loadExistingMenuItems();
-      
+
     } catch (error) {
       toast.dismiss();
       console.error("Error deleting menu item:", error);
@@ -477,7 +653,12 @@ const BulkUploadPage = () => {
             >
               <ChevronLeft className="h-5 w-5" />
             </Button>
-            <h1 className="text-2xl font-bold text-gray-900">Bulk Menu Upload</h1>
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900">Bulk Menu Upload</h1>
+              {(userData as any)?.store_name && (
+                <p className="text-lg text-gray-600 mt-1">for <span className="font-bold text-orange-700 text-xl">{(userData as any).store_name}</span></p>
+              )}
+            </div>
           </div>
         </div>
 
@@ -488,6 +669,28 @@ const BulkUploadPage = () => {
           </TabsList>
 
           <TabsContent value="bulk-upload" className="space-y-6">
+            {/* Progress Bar */}
+            {isPolling && processingProgress.total > 0 && (
+              <div className="mb-6 p-4 bg-blue-50 rounded-lg border border-blue-200">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm font-medium text-blue-900">
+                    Processing Images... {processingProgress.current} / {processingProgress.total}
+                  </span>
+                  <span className="text-sm font-medium text-blue-900">
+                    {Math.round((processingProgress.current / processingProgress.total) * 100)}%
+                  </span>
+                </div>
+                <div className="w-full bg-blue-200 rounded-full h-3 overflow-hidden">
+                  <div
+                    className="bg-blue-600 h-full transition-all duration-300 ease-out"
+                    style={{ width: `${(processingProgress.current / processingProgress.total) * 100}%` }}
+                  />
+                </div>
+                <p className="text-xs text-blue-700 mt-2">
+                  Please keep this page open. You can close and reopen - processing will continue.
+                </p>
+              </div>
+            )}
             {/* Existing bulk upload content */}
             <div className="grid grid-cols-1 mb-4">
               {/* Toggle between image and text input */}
@@ -496,11 +699,10 @@ const BulkUploadPage = () => {
                   <button
                     type="button"
                     onClick={() => setInputMode('image')}
-                    className={`px-4 py-2 text-sm font-medium rounded-l-lg ${
-                      inputMode === 'image'
-                        ? 'bg-orange-600 text-white'
-                        : 'bg-white text-gray-700 hover:bg-gray-50'
-                    }`}
+                    className={`px-4 py-2 text-sm font-medium rounded-l-lg ${inputMode === 'image'
+                      ? 'bg-orange-600 text-white'
+                      : 'bg-white text-gray-700 hover:bg-gray-50'
+                      }`}
                   >
                     <div className="flex items-center gap-2">
                       <ImageIcon className="h-4 w-4" />
@@ -510,11 +712,10 @@ const BulkUploadPage = () => {
                   <button
                     type="button"
                     onClick={() => setInputMode('text')}
-                    className={`px-4 py-2 text-sm font-medium rounded-r-lg ${
-                      inputMode === 'text'
-                        ? 'bg-orange-600 text-white'
-                        : 'bg-white text-gray-700 hover:bg-gray-50'
-                    }`}
+                    className={`px-4 py-2 text-sm font-medium rounded-r-lg ${inputMode === 'text'
+                      ? 'bg-orange-600 text-white'
+                      : 'bg-white text-gray-700 hover:bg-gray-50'
+                      }`}
                   >
                     <div className="flex items-center gap-2">
                       <span>{`{ }`}</span>
@@ -535,7 +736,7 @@ const BulkUploadPage = () => {
                       <div className="flex items-center gap-3 p-2 text-green-700">
                         <ImageIcon className="h-10 w-10" />
                         <span className="font-semibold">
-                          {menuImagePreviews.length} image
+                          {menuImagePreviews.length} file
                           {menuImagePreviews.length > 1 ? "s" : ""} selected
                         </span>
                       </div>
@@ -545,20 +746,32 @@ const BulkUploadPage = () => {
                         <span className="font-semibold mt-2 block">
                           Click to upload menu pages
                         </span>
-                        <span className="text-xs">PNG, JPG, or WEBP</span>
+                        <span className="text-xs">PNG, JPG, WEBP, or PDF</span>
                       </div>
                     )}
                     <input
                       type="file"
                       id="menuImagesInput"
-                      accept="image/*"
+                      accept="image/*,application/pdf"
                       multiple
                       onChange={handleMenuImagesChange}
                       className="hidden"
                     />
                   </label>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="extraPrompt" className="text-sm font-medium text-gray-700">Extra AI Prompt (Optional)</Label>
+                    <Textarea
+                      id="extraPrompt"
+                      placeholder="E.g., Treat 'Loaded Fries' as a category, not an item. Ignore drinks."
+                      value={extraPrompt}
+                      onChange={(e) => setExtraPrompt(e.target.value)}
+                      className="min-h-[80px] text-sm bg-white"
+                    />
+                  </div>
+
                   <Button
-                    onClick={() => handleExtractMenuItemsFromImage(0)}
+                    onClick={() => handleExtractMenuItemsFromImage(0, extraPrompt)}
                     disabled={isExtractingMenu || menuImageFiles.length === 0}
                     className="w-full h-12 bg-orange-600 hover:bg-orange-700 text-base"
                   >
@@ -589,6 +802,19 @@ const BulkUploadPage = () => {
             </div>
 
             <div className="space-y-4">
+              {inputMode === 'text' && (
+                <div className="flex items-center space-x-2 px-1">
+                  <Checkbox
+                    id="allowZeroPrice"
+                    checked={allowZeroPrice}
+                    onCheckedChange={(checked) => setAllowZeroPrice(checked as boolean)}
+                  />
+                  <Label htmlFor="allowZeroPrice" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+                    Accept items with price 0
+                  </Label>
+                </div>
+              )}
+
               {inputMode === 'text' && jsonInput && (
                 <Button
                   className="text-[13px] w-full h-12"
@@ -622,8 +848,7 @@ const BulkUploadPage = () => {
                         Uploading...
                       </>
                     ) : (
-                      `Upload ${
-                        bulkMenuItems.filter((item) => item.isSelected).length
+                      `Upload ${bulkMenuItems.filter((item) => item.isSelected).length
                       } Selected`
                     )}
                   </Button>
@@ -691,26 +916,30 @@ const BulkUploadPage = () => {
             {bulkMenuItems.length > 0 && !isEditModalOpen && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
                 {bulkMenuItems.map((item, index) => (
-                  <MenuItemCard
-                    key={index}
-                    item={item}
-                    index={index}
-                    isUploading={isUploading[index]}
-                    onSelect={() => handleSelectItem(index)}
-                    onAddToMenu={() =>
-                      handleAddToMenu(item, index, userData?.id as string)
-                    }
-                    onEdit={() => handleEdit(index, item)}
-                    onDelete={() => handleDelete(index)}
-                    onImageClick={(index, url) => handleImageClick(index, url)}
-                    onCategoryChange={(category) =>
-                      handleCategoryChange(index, {
-                        name: category,
-                        priority: 0,
-                        id: item.category.id,
-                      })
-                    }
-                  />
+                  <div key={index} data-item-index={index}>
+                    <MenuItemCard
+                      item={item}
+                      index={index}
+                      isUploading={isUploading[index]}
+                      onSelect={() => handleSelectItem(index)}
+                      onAddToMenu={() =>
+                        handleAddToMenu(item, index, userData?.id as string)
+                      }
+                      onEdit={() => {
+                        editingBulkItemIndexRef.current = index;
+                        handleEdit(index, item);
+                      }}
+                      onDelete={() => handleDelete(index)}
+                      onImageClick={(index, url) => handleImageClick(index, url)}
+                      onCategoryChange={(category) =>
+                        handleCategoryChange(index, {
+                          name: category,
+                          priority: 0,
+                          id: item.category.id,
+                        })
+                      }
+                    />
+                  </div>
                 ))}
               </div>
             )}
@@ -722,6 +951,29 @@ const BulkUploadPage = () => {
               <p className="text-gray-600 mb-6">
                 Select menu items that don't have images and add images to them without re-uploading the entire menu.
               </p>
+
+              {/* Progress Bar */}
+              {isPolling && processingProgress.total > 0 && (
+                <div className="mb-6 p-4 bg-blue-50 rounded-lg border border-blue-200">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm font-medium text-blue-900">
+                      Processing Images... {processingProgress.current} / {processingProgress.total}
+                    </span>
+                    <span className="text-sm font-medium text-blue-900">
+                      {Math.round((processingProgress.current / processingProgress.total) * 100)}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-blue-200 rounded-full h-3 overflow-hidden">
+                    <div
+                      className="bg-blue-600 h-full transition-all duration-300 ease-out"
+                      style={{ width: `${(processingProgress.current / processingProgress.total) * 100}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-blue-700 mt-2">
+                    Please keep this page open. You can close and reopen - processing will continue.
+                  </p>
+                </div>
+              )}
 
               {isLoadingExistingItems ? (
                 <div className="flex items-center justify-center py-8">
@@ -756,10 +1008,10 @@ const BulkUploadPage = () => {
                   </div>
 
                   {selectedExistingItems.length > 0 && (
-                    <div className="flex flex-wrap gap-2 py-4">
+                    <div className="py-4">
                       <Button
                         onClick={() => handleBulkImageGenerationForExisting('full')}
-                        className="bg-green-600 hover:bg-green-700 text-white h-12 text-sm sm:text-base flex-1"
+                        className="bg-green-600 hover:bg-green-700 text-white h-12 text-sm sm:text-base w-full"
                         disabled={isUploadingImagesForExisting}
                       >
                         {isUploadingImagesForExisting ? (
@@ -768,28 +1020,6 @@ const BulkUploadPage = () => {
                           "Generate Full Images"
                         )}
                       </Button>
-                      {/* <Button
-                        onClick={() => handleBulkImageGenerationForExisting('partial')}
-                        className="bg-yellow-600 hover:bg-yellow-700 text-white h-12 text-sm sm:text-base flex-1"
-                        disabled={isUploadingImagesForExisting}
-                      >
-                        {isUploadingImagesForExisting ? (
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        ) : (
-                          "Generate Partial Images"
-                        )}
-                      </Button> */}
-                      {/* <Button
-                        onClick={() => handleBulkImageGenerationForExisting('ai')}
-                        className="bg-purple-600 hover:bg-purple-700 text-white h-12 text-sm sm:text-base flex-1"
-                        disabled={isUploadingImagesForExisting}
-                      >
-                        {isUploadingImagesForExisting ? (
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        ) : (
-                          "Generate AI Images"
-                        )}
-                      </Button> */}
                     </div>
                   )}
 
@@ -797,11 +1027,11 @@ const BulkUploadPage = () => {
                     {existingMenuItems.map((item) => (
                       <div
                         key={item.id}
-                        className={`border rounded-lg overflow-hidden transition-colors flex flex-col h-full ${
-                          selectedExistingItems.includes(item.id)
-                            ? 'border-orange-500 bg-orange-50'
-                            : 'border-gray-200 hover:border-gray-300'
-                        }`}
+                        data-item-id={item.id}
+                        className={`border rounded-lg overflow-hidden transition-colors flex flex-col h-full ${selectedExistingItems.includes(item.id)
+                          ? 'border-orange-500 bg-orange-50'
+                          : 'border-gray-200 hover:border-gray-300'
+                          }`}
                       >
                         {/* Header with checkbox and basic info */}
                         <div className="flex items-start gap-3 p-4 pb-2">
@@ -843,7 +1073,7 @@ const BulkUploadPage = () => {
                           {item.description && (
                             <p className="text-xs text-gray-500 mb-2 line-clamp-2">{item.description}</p>
                           )}
-                          
+
                           {/* Display Variants if they exist */}
                           {item.variants && item.variants.length > 0 && (
                             <div className="mb-2">
@@ -862,7 +1092,7 @@ const BulkUploadPage = () => {
                             </div>
                           )}
                         </div>
-                        
+
                         {/* Action buttons - always at the bottom */}
                         <div className="flex justify-between items-center p-4 pt-2 border-t border-gray-100 mt-auto">
                           <div className="flex gap-2">
@@ -901,16 +1131,40 @@ const BulkUploadPage = () => {
         {isEditModalOpen && editingItem && (
           <EditItemModal
             isOpen={isEditModalOpen}
-            onOpenChange={setIsEditModalOpen}
+            onOpenChange={(open) => {
+              setIsEditModalOpen(open);
+              // Scroll back to the edited item when modal closes
+              if (!open && editingBulkItemIndexRef.current !== null) {
+                setTimeout(() => {
+                  const element = document.querySelector(`[data-item-index="${editingBulkItemIndexRef.current}"]`);
+                  if (element) {
+                    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }
+                  editingBulkItemIndexRef.current = null;
+                }, 100);
+              }
+            }}
             editingItem={editingItem}
-            onSave={handleSaveEdit}
+            onSave={() => {
+              handleSaveEdit();
+              // Scroll back to the edited item after save
+              if (editingBulkItemIndexRef.current !== null) {
+                setTimeout(() => {
+                  const element = document.querySelector(`[data-item-index="${editingBulkItemIndexRef.current}"]`);
+                  if (element) {
+                    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }
+                  editingBulkItemIndexRef.current = null;
+                }, 100);
+              }
+            }}
             onEdit={(field, value) =>
               setEditingItem(
                 editingItem
                   ? {
-                      ...editingItem,
-                      item: { ...editingItem.item, [field]: value },
-                    }
+                    ...editingItem,
+                    item: { ...editingItem.item, [field]: value },
+                  }
                   : null
               )
             }
@@ -921,7 +1175,19 @@ const BulkUploadPage = () => {
         {isEditingExistingItem && editingExistingItem && (
           <EditItemModal
             isOpen={isEditingExistingItem}
-            onOpenChange={setIsEditingExistingItem}
+            onOpenChange={(open) => {
+              setIsEditingExistingItem(open);
+              // Scroll back to the edited item when modal closes (cancel)
+              if (!open && editingExistingItemIdRef.current) {
+                setTimeout(() => {
+                  const element = document.querySelector(`[data-item-id="${editingExistingItemIdRef.current}"]`);
+                  if (element) {
+                    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }
+                  editingExistingItemIdRef.current = null;
+                }, 100);
+              }
+            }}
             editingItem={{
               item: editingExistingItem,
               index: 0,

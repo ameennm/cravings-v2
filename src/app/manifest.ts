@@ -1,10 +1,10 @@
 import type { MetadataRoute } from 'next'
- 
+
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Cravings',
-    short_name: 'Cravings',
-    description: 'Find the best food deals in your area',
+    name: 'Menuthere',
+    short_name: 'Menuthere',
+    description: 'Menuthere is the all-in-one platform for restaurants to manage digital menus, orders, and grow their business.',
     start_url: '/',
     display: 'fullscreen',
     background_color: '#ffffff',

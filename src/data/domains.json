@@ -1,0 +1,20 @@
+{
+    "menuthere.com": {
+        "name": "Menuthere",
+        "title": "Menuthere",
+        "description": "Menuthere is the all-in-one platform for restaurants to manage digital menus, orders, and grow their business. Create your QR menu in minutes.",
+        "logo": "/menuthere-logo-new.png",
+        "icon": "/menuthere-logo-new.png",
+        "logowhite": "/menuthere-white.png",
+        "ogImage": "/og_image.png"
+    },
+    "default": {
+        "name": "Menuthere",
+        "title": "Menuthere",
+        "description": "Menuthere is the all-in-one platform for restaurants to manage digital menus, orders, and grow their business. Create your QR menu in minutes.",
+        "logo": "/menuthere-logo-new.png",
+        "icon": "/menuthere-logo-new.png",
+        "logowhite": "/menuthere-white.png",
+        "ogImage": "/og_image.png"
+    }
+}

@@ -36,6 +36,9 @@ export const partnerIdQuery = `
       status
       social_links
       upi_id
+      show_payment_qr
+      post_payment_message
+      fssai_licence_no
       feature_flags
       description
       phone
@@ -53,6 +56,24 @@ export const partnerIdQuery = `
       delivery_rules
       country_code
       location_details
+      hide_unavailable
+      subscription_details
+      username
+      custom_domain
+      official_name
+      about_us
+      operating_address
+      official_email_id
+      official_phone_number
+      has_seen_tour
+      cashfree_merchant_id
+      accept_payments_via_cashfree
+      accept_cod
+      storefront_settings
+      website_config
+      qr_codes(limit: 1) {
+        id
+      }
     }
   }
 `;
@@ -75,6 +96,9 @@ export const partnerLoginQuery = `
       status
       social_links
       upi_id
+      show_payment_qr
+      post_payment_message
+      fssai_licence_no
       feature_flags
       description
       phone
@@ -84,11 +108,32 @@ export const partnerLoginQuery = `
       currency
       place_id
       gst_no
+      country
       gst_percentage
+      business_type
       geo_location
       delivery_rate
       delivery_rules
       country_code
+      location_details
+      hide_unavailable
+      subscription_details
+      username
+      custom_domain
+      official_name
+      about_us
+      operating_address
+      official_email_id
+      official_phone_number
+      has_seen_tour
+      cashfree_merchant_id
+      accept_payments_via_cashfree
+      accept_cod
+      storefront_settings
+      website_config
+      qr_codes(limit: 1) {
+        id
+      }
     }
   }
 `;
@@ -150,6 +195,24 @@ export const updateUserAddressesMutation = `
   }
 `;
 
+export const updateUserFullNameMutation = `
+  mutation UpdateUserFullName($id: uuid!, $full_name: String) {
+    update_users_by_pk(pk_columns: { id: $id }, _set: { full_name: $full_name }) {
+      id
+      full_name
+    }
+  }
+`;
+
+export const updateUserPhoneMutation = `
+  mutation UpdateUserPhone($id: uuid!, $phone: String) {
+    update_users_by_pk(pk_columns: { id: $id }, _set: { phone: $phone }) {
+      id
+      phone
+    }
+  }
+`;
+
 export const partnerMutation = `
   mutation InsertPartner($object: partners_insert_input!) {
   insert_partners_one(object: $object) {
@@ -165,15 +228,19 @@ export const partnerMutation = `
     phone
     district
     country
+    country
     state
+    feature_flags
+    subscription_details
+    username
   }
 }`;
 
 export const updatePartnerBannerMutation = `
-  mutation UpdatePartnerBanner($id: uuid!, $store_banner: String!) {
+  mutation UpdatePartnerBanner($id: uuid!, $store_banner: String!, $updated_at: timestamptz!) {
     update_partners_by_pk(
       pk_columns: { id: $id }
-      _set: { store_banner: $store_banner }
+      _set: { store_banner: $store_banner, updated_at: $updated_at }
     ) {
       id
       store_banner
@@ -187,6 +254,22 @@ export const deleteUserMutation = `
       id
       email
       full_name
+    }
+  }
+`;
+
+export const softDeleteUserMutation = `
+  mutation SoftDeleteUser($id: uuid!) {
+    update_users_by_pk(pk_columns: { id: $id }, _set: { deletion_status: 1 }) {
+      id
+    }
+  }
+`;
+
+export const resetDeletionStatusMutation = `
+  mutation ResetDeletionStatus($id: uuid!) {
+    update_users_by_pk(pk_columns: { id: $id }, _set: { deletion_status: 0 }) {
+      id
     }
   }
 `;

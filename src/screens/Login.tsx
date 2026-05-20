@@ -1,40 +1,87 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useAuthStore } from "@/store/authStore";
-import { Button } from "@/components/ui/button";
-import { UtensilsCrossed } from "lucide-react";
+import { ButtonV2 } from "@/components/ui/ButtonV2";
+
 import { useRouter } from "next/navigation";
-import Image from "next/image";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
 import { Notification } from "@/app/actions/notification";
+import {
+  getUserCountry,
+  validatePhoneNumber,
+  getPhoneValidationError,
+  UserCountryInfo,
+} from "@/lib/getUserCountry";
+import { FcGoogle } from "react-icons/fc";
+
 type LoginMode = "user" | "partner";
 export default function Login() {
+  const appName = "Menuthere";
   const { signInWithPhone, signInPartnerWithEmail } = useAuthStore();
   const navigate = useRouter();
-  const [mode, setMode] = useState<LoginMode>("user");
+  const [mode, setMode] = useState<LoginMode>("partner");
   const [isLoading, setIsLoading] = useState(false);
   const [userPhone, setUserPhone] = useState("");
+  const [userCountryInfo, setUserCountryInfo] =
+    useState<UserCountryInfo | null>(null);
   const [partnerData, setPartnerData] = useState({
     email: "",
     password: "",
   });
 
-  const handleUserSignIn = async (e: React.FormEvent) => {
+  // Fetch user country info on mount
+  useEffect(() => {
+    getUserCountry().then((info) => {
+      setUserCountryInfo(info);
+    });
+  }, []);
+
+  // Handle Google OAuth errors/success from URL params
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const googleError = searchParams.get("google_error");
+    const email = searchParams.get("email");
+
+    if (googleError) {
+      if (googleError === "no_account" && email) {
+        toast.error(`No partner account found for ${email}`);
+      } else {
+        toast.error("Google sign-in failed. Please try again.");
+      }
+      // Clean up URL
+      const url = new URL(window.location.href);
+      url.searchParams.delete("google_error");
+      url.searchParams.delete("email");
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, []);
+
+  const handleGoogleSignIn = () => {
+    window.location.href = "/api/auth/google?context=login";
+  };
+
+  const handleUserLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Remove +91 if present and validate 10 digits
-    const cleanedPhone = userPhone.replace(/^\+91/, "");
-    if (cleanedPhone.length !== 10) {
-      toast.error("Please enter a valid 10-digit phone number");
+
+    if (!userCountryInfo) {
+      toast.error("Unable to detect your country. Please try again.");
+      return;
+    }
+
+    const cleanedPhone = userPhone.replace(/^\+\d+/, "");
+
+    if (!validatePhoneNumber(cleanedPhone, userCountryInfo.countryCode)) {
+      toast.error(getPhoneValidationError(userCountryInfo.countryCode));
       return;
     }
 
     setIsLoading(true);
     try {
-      await signInWithPhone(cleanedPhone);
+      await signInWithPhone(cleanedPhone, undefined, userCountryInfo);
       await Notification.token.save();
       const redirectPath = localStorage?.getItem("redirectPath");
       if (redirectPath) {
@@ -45,7 +92,6 @@ export default function Login() {
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to sign in");
-      console.error("Sign in error:", error);
     } finally {
       setIsLoading(false);
     }
@@ -55,9 +101,18 @@ export default function Login() {
     e.preventDefault();
     setIsLoading(true);
     try {
-      await signInPartnerWithEmail(partnerData.email, partnerData.password);
+      await signInPartnerWithEmail(
+        partnerData.email,
+        partnerData.password,
+      );
       await Notification.token.save();
-      navigate.push("/admin");
+
+      // Force a full page reload so AuthInitializer re-runs fetchUser() and
+      // userData is hydrated via partnerIdQuery (the login query is missing
+      // fields like country/business_type/location_details). Client-side nav
+      // here leaves the store partially populated, which causes server-action
+      // saves on /admin-v2 to fail and bounce the user to /login until reload.
+      window.location.replace("/admin-v2");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to sign in");
       console.error("Sign in error:", error);
@@ -67,64 +122,107 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-[80vh] flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-lg p-6">
-        <div className="flex flex-col items-center mb-8">
-          <UtensilsCrossed className="h-12 w-12 text-orange-600 mb-4" />
-          <h1 className="text-3xl font-bold text-gray-900 text-center">
-            Welcome to Cravings
-          </h1>
+    <div className="min-h-[calc(100dvh-4rem)] flex items-center justify-center px-4 py-8 sm:px-6">
+      <div className="w-full max-w-sm sm:max-w-md bg-white rounded-xl p-5 sm:p-8">
+        <div className="flex flex-col items-center mb-6 sm:mb-8">
+          <img
+            src="/menuthere-logo-full-new.svg"
+            alt="Menuthere"
+            width={171}
+            height={46}
+            className="h-12 sm:h-10 w-auto object-contain mb-3"
+          />
         </div>
 
         <div className="flex gap-2 mb-6">
-          <Button
-            type="button"
-            onClick={() => setMode("user")}
-            className={`flex-1 ${
-              mode === "user" ? "bg-orange-600" : "bg-gray-200"
-            }`}
-          >
-            Sign in as User
-          </Button>
-          <Button
-            type="button"
+          <ButtonV2
+            variant={mode === "partner" ? "primary" : "secondary"}
             onClick={() => setMode("partner")}
-            className={`flex-1 ${
-              mode === "partner" ? "bg-orange-600" : "bg-gray-200"
-            }`}
+            showArrow={false}
+            className="flex-1 justify-center"
           >
-            Sign in as Partner
-          </Button>
+            Partner
+          </ButtonV2>
+          <ButtonV2
+            variant={mode === "user" ? "primary" : "secondary"}
+            onClick={() => setMode("user")}
+            showArrow={false}
+            className="flex-1 justify-center"
+          >
+            User
+          </ButtonV2>
         </div>
 
         {mode === "user" ? (
-          <form onSubmit={handleUserSignIn} className="space-y-4">
+          <form onSubmit={handleUserLogin} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="phone">Phone Number</Label>
-              <Input
-                id="phone"
-                type="tel"
-                placeholder="Enter your phone number"
-                value={userPhone}
-                onChange={(e) =>
-                  setUserPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
-                }
-                required
-              />
+              <Label htmlFor="phone" className="text-sm text-stone-700">
+                Phone Number
+              </Label>
+              <div className="flex gap-2">
+                {userCountryInfo && (
+                  <div className="flex items-center px-4 bg-stone-50 rounded-xl text-sm font-medium text-stone-600 shrink-0 border border-stone-200">
+                    {userCountryInfo.callingCode}
+                  </div>
+                )}
+                <Input
+                  id="phone"
+                  type="tel"
+                  placeholder={
+                    userCountryInfo
+                      ? `${userCountryInfo.phoneDigits}-digit number`
+                      : "Phone number"
+                  }
+                  value={userPhone}
+                  onChange={(e) => {
+                    const maxDigits = userCountryInfo?.phoneDigits || 10;
+                    setUserPhone(
+                      e.target.value.replace(/\D/g, "").slice(0, maxDigits),
+                    );
+                  }}
+                  required
+                  className="flex-1 min-w-0 h-11 rounded-xl border-stone-200 bg-stone-50 px-4 text-stone-900 placeholder:text-stone-400 focus-visible:ring-orange-600/30 focus-visible:border-orange-600/50"
+                />
+              </div>
             </div>
-            <Button
+            <ButtonV2
               type="submit"
-              className="w-full bg-orange-600 hover:bg-orange-700"
+              variant="primary"
               disabled={isLoading}
+              className="w-full justify-center"
             >
               {isLoading ? "Please wait..." : "Continue"}
-            </Button>
+            </ButtonV2>
           </form>
         ) : (
           <div className="space-y-4">
+            {false && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  className="w-full flex items-center justify-center gap-3 h-11 rounded-xl border border-stone-200 bg-white px-4 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors"
+                >
+                  <FcGoogle className="text-xl" />
+                  Sign in with Google
+                </button>
+
+                <div className="relative">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-stone-200" />
+                  </div>
+                  <div className="relative flex justify-center text-xs">
+                    <span className="bg-white px-3 text-stone-400">or</span>
+                  </div>
+                </div>
+              </>
+            )}
+
             <form onSubmit={handlePartnerSignIn} className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email" className="text-sm text-stone-700">
+                  Email
+                </Label>
                 <Input
                   id="email"
                   type="email"
@@ -134,44 +232,47 @@ export default function Login() {
                     setPartnerData({ ...partnerData, email: e.target.value })
                   }
                   required
+                  className="h-11 rounded-xl border-stone-200 bg-stone-50 px-4 text-stone-900 placeholder:text-stone-400 focus-visible:ring-orange-600/30 focus-visible:border-orange-600/50"
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password" className="text-sm text-stone-700">
+                  Password
+                </Label>
                 <Input
                   id="password"
                   type="password"
-                  
                   placeholder="Enter your password"
                   value={partnerData.password}
                   onChange={(e) =>
                     setPartnerData({ ...partnerData, password: e.target.value })
                   }
                   required
+                  className="h-11 rounded-xl border-stone-200 bg-stone-50 px-4 text-stone-900 placeholder:text-stone-400 focus-visible:ring-orange-600/30 focus-visible:border-orange-600/50"
                 />
-                {/* <Link
-                  href="/login/forgot-password"
-                  className="text-right flex flex-1 justify-end w-full  text-sm text-gray-500 hover:text-orange-600"
-                >
-                  Forgot Password?
-                </Link> */}
               </div>
-              <Button
+              <ButtonV2
                 type="submit"
-                className="w-full bg-orange-600 hover:bg-orange-700"
+                variant="primary"
                 disabled={isLoading}
+                className="w-full justify-center"
               >
                 {isLoading ? "Please wait..." : "Sign In"}
-              </Button>
+              </ButtonV2>
             </form>
           </div>
         )}
+
         {/* Owner login link */}
-        <div className="mt-4 text-center">
-          <Link href="/newlogin" className="text-sm text-orange-600 hover:underline">
+        <div className="mt-5 text-center">
+          <Link
+            href="/pricing"
+            className="text-sm text-stone-500 hover:text-stone-900 transition-colors"
+          >
             Are you an owner?
           </Link>
         </div>
+
       </div>
     </div>
   );

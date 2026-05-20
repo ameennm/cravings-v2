@@ -2,12 +2,16 @@
 
 import { getDateOnly } from "@/lib/formatDate";
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { sanitizePrintText } from "@/lib/sanitizePrintText";
 import { ExtraCharge } from "@/store/posStore";
 import { useParams, useSearchParams } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
 import "./print-css.css"; // Import the CSS for printing
 import { Order } from "@/store/orderStore";
+
+// Array of partner IDs to exclude "Powered By Cravings" text
+const DONT_SHOW_POWERED_BY_FOR_PARTNER_IDS: string[] = [];
 
 const GET_ORDER_QUERY = `
 query GetOrder($id: uuid!) {
@@ -19,6 +23,8 @@ query GetOrder($id: uuid!) {
     type
     notes
     table_name
+    partner_id
+    delivery_address
     extra_charges
     qr_code{
       table_name
@@ -48,14 +54,17 @@ const PrintKOTPage = () => {
   const printWidth = searchParams.get("w") || "72mm";
   const tz = typeof window !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
 
-    const getOrderTypeText = (order: Order) => {
-    if (order.tableNumber === 0 || order.type === "delivery") return "Delivery";
+  const getOrderTypeText = (order: Order) => {
+    if (order.type === "delivery") {
+      // @ts-ignore
+      return order.deliveryAddress ? "Delivery" : "Takeaway";
+    }
+    if (order.tableNumber === 0) return "Delivery";
     if (!order.tableNumber) return "Takeaway";
-    return ` ${
-      isParcel
-        ? `Parcel (Table ${order.tableName || order.tableNumber})`
-        : `Table ${order.tableName || order.tableNumber}`
-    }`;
+    return ` ${isParcel
+      ? `Parcel (Table ${order.tableName || order.tableNumber})`
+      : `Table ${order.tableName || order.tableNumber}`
+      }`;
   };
 
   useEffect(() => {
@@ -74,10 +83,12 @@ const PrintKOTPage = () => {
             quantity: item.quantity,
             name: item.item.name || item.menu.name || "N/A",
             notes: item.item.kot_notes,
+            is_freebie: item.item?.is_freebie || false,
           })),
           tableNumber: orders_by_pk.table_number,
           tableName:
             orders_by_pk.qr_code?.table_name || orders_by_pk.table_name || null,
+          deliveryAddress: sanitizePrintText(orders_by_pk.delivery_address),
           extra_charges: (orders_by_pk.extra_charges ?? []).map(
             (charge: any) => ({
               id: charge.id,
@@ -103,9 +114,9 @@ const PrintKOTPage = () => {
               display_id:
                 (Number(formattedOrder.display_id) ?? 0) > 0
                   ? `${formattedOrder.display_id}-${getDateOnly(
-                      formattedOrder.created_at,
-                      tz
-                    )}`
+                    formattedOrder.created_at,
+                    tz
+                  )}`
                   : formattedOrder.id.slice(0, 8),
               created_at: new Intl.DateTimeFormat("en-GB", { timeZone: tz }).format(
                 new Date(formattedOrder.created_at)
@@ -116,6 +127,7 @@ const PrintKOTPage = () => {
                 timeZone: tz,
               }).format(new Date(formattedOrder.created_at)),
               table_number: formattedOrder.tableNumber,
+              table_name: formattedOrder.tableName,
               type: getOrderTypeText(formattedOrder),
               notes: formattedOrder.notes,
               items: formattedOrder.items,
@@ -138,16 +150,11 @@ const PrintKOTPage = () => {
 
   const handlePrint = useReactToPrint({
     contentRef: printRef,
-    onAfterPrint: () => console.log("KOT printed successfully!"),
   });
 
   useEffect(() => {
-    if (!loading && order && printRef.current) {
-      if (!silentPrint) {
-        handlePrint();
-      } else {
-        console.log("Silent print mode enabled, waiting for user action...");
-      }
+    if (!loading && order && printRef.current && !silentPrint) {
+      handlePrint();
     }
   }, [loading, order, handlePrint]);
 
@@ -166,16 +173,16 @@ const PrintKOTPage = () => {
         style={
           silentPrint
             ? {
-                fontFamily: "monospace",
-                maxWidth: printWidth,
-              }
+              fontFamily: "monospace",
+              maxWidth: printWidth,
+            }
             : {
-                fontFamily: "monospace",
-                maxWidth: printWidth,
-                margin: "0 auto",
-                padding: "16px",
-                backgroundColor: "white",
-              }
+              fontFamily: "monospace",
+              maxWidth: printWidth,
+              margin: "0 auto",
+              padding: "16px",
+              backgroundColor: "white",
+            }
         }
       >
         {/* Header */}
@@ -183,6 +190,13 @@ const PrintKOTPage = () => {
           KITCHEN ORDER TICKET
         </h2>
         <div className="border-b border-black my-2"></div>
+
+        {/* Table Name / Number */}
+        <div className="text-center my-2">
+          <span className="text-lg font-bold">
+            {order.tableName || (order.tableNumber > 0 ? `Table ${order.tableNumber}` : "N/A")}
+          </span>
+        </div>
 
         {/* Order Info */}
         <div className="grid grid-cols-2 gap-2 text-sm mb-2">
@@ -237,6 +251,7 @@ const PrintKOTPage = () => {
               <div className="flex justify-between font-medium">
                 <span>
                   {item.quantity}x {item.name}
+                  {item.is_freebie && <span className="text-xs font-bold ml-1">(FREE)</span>}
                 </span>
               </div>
               {item.notes && (
@@ -253,6 +268,9 @@ const PrintKOTPage = () => {
             <h2 className="text-sm font-light text-center mt-1">
               ID: {order.id.slice(0, 8)}
             </h2>
+          )}
+          {!DONT_SHOW_POWERED_BY_FOR_PARTNER_IDS.includes(order?.partner_id) && (
+            <p className="mt-2 text-xs text-gray-500">Powered By Menuthere</p>
           )}
         </div>
       </div>

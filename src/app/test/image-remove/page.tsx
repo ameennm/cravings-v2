@@ -48,7 +48,7 @@ const Page = () => {
   const [searchType, setSearchType] = useState<SearchType>('name')
   const [selectedCategories, setSelectedCategories] = useState<string[]>([])
   const [isDeleting, setIsDeleting] = useState(false)
-  const partnerId = '61904ad5-404e-44b3-9624-e3003a949848'
+  const partnerId = '3d93c364-132a-49be-8085-f224b6544822'
 
   const fetchMenuItems = async () => {
     try {

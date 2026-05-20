@@ -1,16 +1,21 @@
 "use client";
 
 import { QrGroup } from "@/app/admin/qr-management/page";
-import { getGstAmount } from "@/components/hotelDetail/OrderDrawer";
+import { getGstAmount, calculateGstForItems } from "@/components/hotelDetail/OrderDrawer";
 import { getDateOnly } from "@/lib/formatDate";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { sanitizePrintText } from "@/lib/sanitizePrintText";
 import { OrderItem } from "@/store/orderStore";
 import { ExtraCharge } from "@/store/posStore";
 import { useParams, useSearchParams } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
+import QRCode from "qrcode";
 import "./print-css.css"; // Import the CSS for printing
+
+// Array of partner IDs to exclude "Powered By Cravings" text
+const DONT_SHOW_POWERED_BY_FOR_PARTNER_IDS: string[] = [];
 
 const UPDATE_PARTNER_ADDRESS_MUTATION = `
 mutation UpdatePartnerAddress($id: uuid!, $address: String!) {
@@ -44,6 +49,8 @@ query GetOrder($id: uuid!) {
     partner_id
     partner {
       gst_percentage
+      location_details
+      fssai_licence_no
       geo_location
       currency
       country
@@ -53,9 +60,12 @@ query GetOrder($id: uuid!) {
       gst_no
       name
       address
+      upi_id
+      show_payment_qr
     }
     gst_included
     extra_charges
+    discounts
     phone
     user_id
     user {
@@ -90,19 +100,21 @@ const PrintOrderPage = () => {
   const [error, setError] = useState<string | null>(null);
   const printRef = useRef<HTMLDivElement>(null);
   const [isParcel, setIsParcel] = useState(false);
+  const [paymentQrCode, setPaymentQrCode] = useState<string | null>(null);
   const searchParams = useSearchParams();
   const silentPrint = searchParams.get("print") === "false";
   const printWidth = searchParams.get("w") || "72mm";
 
   const getOrderTypeText = (order: any) => {
-    if (order?.tableNumber === 0 || order?.type === "delivery")
-      return "Delivery";
+    if (order?.type === "delivery") {
+      return order.deliveryAddress ? "Delivery" : "Takeaway";
+    }
+    if (order?.tableNumber === 0) return "Delivery";
     if (!order?.tableNumber) return "Takeaway";
-    return ` ${
-      isParcel
-        ? `Parcel (Table ${order?.tableName || order?.tableNumber})`
-        : `Table ${order?.tableName || order?.tableNumber}`
-    }`;
+    return ` ${isParcel
+      ? `Parcel (Table ${order?.tableName || order?.tableNumber})`
+      : `Table ${order?.tableName || order?.tableNumber}`
+      }`;
   };
 
   useEffect(() => {
@@ -130,19 +142,12 @@ const PrintOrderPage = () => {
           orders_by_pk.partner.geo_location
         ) {
           try {
-            // https://api.mapbox.com/search/geocode/v6/reverse?longitude=-77.050&latitude=38.889&access_token=pk.eyJ1IjoiYWJoaW4yazMiLCJhIjoiY20wbWh5ZHFwMDJwcjJqcHVjM3kyZjZlNyJ9.cagUWYMuMzLdJQhMbYB50A
             const response = await fetch(
-              `https://api.mapbox.com/search/geocode/v6/reverse?longitude=${orders_by_pk.partner?.geo_location?.coordinates[0]}&latitude=${orders_by_pk.partner?.geo_location?.coordinates[1]}&access_token=pk.eyJ1IjoiYWJoaW4yazMiLCJhIjoiY20wbWh5ZHFwMDJwcjJqcHVjM3kyZjZlNyJ9.cagUWYMuMzLdJQhMbYB50A`
+              `https://api.mapbox.com/search/geocode/v6/reverse?longitude=${orders_by_pk.partner?.geo_location?.coordinates[0]}&latitude=${orders_by_pk.partner?.geo_location?.coordinates[1]}&access_token=${process.env.NEXT_PUBLIC_MAPBOX_TOKEN}`
             );
             geoData = await response.json();
 
-            console.log(geoData?.features?.[0]?.properties?.place_formatted);
-
             if (geoData?.features?.[0]?.properties?.place_formatted) {
-              console.log(
-                "Updating partner address to: ",
-                geoData?.features?.[0]?.properties?.place_formatted
-              );
               // Update partner address in the database
               await fetchFromHasura(UPDATE_PARTNER_ADDRESS_MUTATION, {
                 id: orders_by_pk.partner_id,
@@ -168,19 +173,24 @@ const PrintOrderPage = () => {
             description: item.menu?.description || "",
             is_top: item.menu?.is_top || false,
             is_available: item.menu?.is_available || true,
+            is_freebie: item.item?.is_freebie || false,
           })),
           extra_charges: orders_by_pk.extra_charges || [],
           tableNumber: orders_by_pk.table_number, // Ensure this matches your usage
-          payment_method: orders_by_pk.payment_method,  
+          payment_method: orders_by_pk.payment_method,
           tableName:
             orders_by_pk.qr_code?.table_name || orders_by_pk.table_name || null, // Ensure this matches your usage
-          deliveryAddress: orders_by_pk.delivery_address, // Ensure this matches your usage
+          deliveryAddress: sanitizePrintText(orders_by_pk.delivery_address),
           qrCode: qrCodeUrl,
           notes: orders_by_pk.notes || "",
-          address:
-            orders_by_pk.partner?.address ||
-            geoData?.features[0].properties.place_formatted ||
-            null,
+          address: sanitizePrintText(
+            orders_by_pk.partner?.location_details ||
+              orders_by_pk.partner?.address ||
+              geoData?.features?.[0]?.properties?.place_formatted ||
+              ""
+          ),
+          fssai_licence_no:
+            orders_by_pk.partner?.fssai_licence_no || null,
         };
 
         setOrder(formattedOrder);
@@ -209,8 +219,40 @@ const PrintOrderPage = () => {
 
         const gstPercentage = formattedOrder.partner?.gst_percentage || 0;
         const subtotal = foodSubtotal + chargesSubtotal;
-        const gstAmount = (foodSubtotal * gstPercentage) / 100;
-        const grandTotal = subtotal + gstAmount;
+
+        const calcGstAmount = orders_by_pk.gst_included ?? (foodSubtotal * gstPercentage) / 100;
+        const calcDiscounts = formattedOrder.discounts || [];
+        const calcDiscountAmount = calcDiscounts.reduce((total: number, discount: any) => {
+          if (discount.type === "freebie") {
+            return total + (discount.savings || discount.value || 0); // Freebie discount = item price
+          } else if (discount.type === "flat") {
+            return total + (discount.value || 0);
+          } else if (discount.type === "percentage") {
+            return total + (subtotal * (discount.value || 0)) / 100;
+          }
+          return total;
+        }, 0);
+        const grandTotal = orders_by_pk.total_price;
+
+        // Generate UPI payment QR code if enabled
+        let upiString = null;
+        if (
+          orders_by_pk.partner?.show_payment_qr &&
+          orders_by_pk.partner?.upi_id
+        ) {
+          try {
+            upiString = `upi://pay?pa=${orders_by_pk.partner.upi_id}&pn=${encodeURIComponent(
+              orders_by_pk.partner.store_name || "Store"
+            )}&am=${grandTotal.toFixed(2)}&cu=INR`;
+            const qrDataUrl = await QRCode.toDataURL(upiString, {
+              width: 200,
+              margin: 1,
+            });
+            setPaymentQrCode(qrDataUrl);
+          } catch (err) {
+            console.error("Error generating payment QR code:", err);
+          }
+        }
 
         // Log the bill contents in JSON format
         // determine timezone to display for partner-facing documents
@@ -228,13 +270,13 @@ const PrintOrderPage = () => {
               display_id:
                 (Number(formattedOrder.display_id) ?? 0) > 0
                   ? `${formattedOrder.display_id}-${getDateOnly(
-                      formattedOrder.created_at,
-                      tz
-                    )}`
+                    formattedOrder.created_at,
+                    tz
+                  )}`
                   : formattedOrder.id.slice(0, 8),
-              created_at: new Intl.DateTimeFormat("en-GB", { timeZone: tz }).format(
-                new Date(formattedOrder.created_at)
-              ),
+              created_at: new Intl.DateTimeFormat("en-GB", {
+                timeZone: tz,
+              }).format(new Date(formattedOrder.created_at)),
               time: new Intl.DateTimeFormat("en-GB", {
                 hour: "2-digit",
                 minute: "2-digit",
@@ -250,36 +292,42 @@ const PrintOrderPage = () => {
               delivery_address: formattedOrder.deliveryAddress,
               delivery_location: formattedOrder.delivery_location
                 ? {
-                    coordinates: formattedOrder.delivery_location.coordinates,
-                    google_maps_link: `https://www.google.com/maps/place/${formattedOrder.delivery_location.coordinates[1]},${formattedOrder.delivery_location.coordinates[0]}`,
-                  }
+                  coordinates: formattedOrder.delivery_location.coordinates,
+                  google_maps_link: `https://www.google.com/maps/place/${formattedOrder.delivery_location.coordinates[1]},${formattedOrder.delivery_location.coordinates[0]}`,
+                }
                 : null,
               order_items: formattedOrder.items,
               extra_charges:
                 formattedOrder.extra_charges?.length > 0
                   ? formattedOrder.extra_charges.map((charge: any) => ({
-                      name: charge.name,
-                      price: getExtraCharge(
-                        formattedOrder?.items || [],
-                        charge.amount || 0,
-                        charge.charge_type as QrGroup["charge_type"]
-                      ),
-                    }))
+                    name: charge.name,
+                    price: getExtraCharge(
+                      formattedOrder?.items || [],
+                      charge.amount || 0,
+                      charge.charge_type as QrGroup["charge_type"]
+                    ),
+                  }))
                   : [],
+              discounts: formattedOrder.discounts || [],
               customer_phone:
                 formattedOrder.phone || formattedOrder.user?.phone,
               customer_name: formattedOrder.user?.full_name,
               calculations: {
                 food_subtotal: foodSubtotal,
                 charges_subtotal: chargesSubtotal,
+                discount_amount: calcDiscountAmount,
                 subtotal: subtotal,
                 gst_percentage: gstPercentage,
-                gst_amount: gstAmount,
+                gst_amount: calcGstAmount,
                 grand_total: grandTotal,
               },
               currency: formattedOrder.partner?.currency || "$",
               gst_no: formattedOrder.partner?.gst_no,
-              address: formattedOrder.partner?.address,
+              address: formattedOrder?.address,
+              fssai_licence_no: formattedOrder.fssai_licence_no,
+              country: formattedOrder.partner?.country,
+              payment_upi_string: upiString,
+              show_powered_by_cravings: !DONT_SHOW_POWERED_BY_FOR_PARTNER_IDS.includes(formattedOrder.partner_id),
             },
             null,
             2
@@ -298,16 +346,11 @@ const PrintOrderPage = () => {
 
   const handlePrint = useReactToPrint({
     contentRef: printRef,
-    onAfterPrint: () => console.log("Printed successfully!"),
   });
 
   useEffect(() => {
-    if (!loading && order && printRef.current) {
-      if (!silentPrint) {
-        handlePrint();
-      } else {
-        console.log("Silent print mode enabled, waiting for user action...");
-      }
+    if (!loading && order && printRef.current && !silentPrint) {
+      handlePrint();
     }
   }, [loading, order, handlePrint]);
 
@@ -327,7 +370,7 @@ const PrintOrderPage = () => {
 
   // Calculate amounts
   const foodSubtotal = (order?.items ?? []).reduce(
-    (sum: number, item: OrderItem) => sum + item.price * item.quantity,
+    (sum: number, item: any) => sum + (item.is_freebie ? 0 : item.price * item.quantity),
     0
   );
 
@@ -351,8 +394,22 @@ const PrintOrderPage = () => {
   );
 
   const subtotal = foodSubtotal + chargesSubtotal;
-  const gstAmount = (foodSubtotal * gstPercentage) / 100;
-  const grandTotal = subtotal + gstAmount;
+
+  const gstAmount = order.gst_included ?? (foodSubtotal * gstPercentage) / 100;
+
+  const discounts = order.discounts || [];
+  const discountAmount = discounts.reduce((total: number, discount: any) => {
+    if (discount.type === "freebie") {
+      return total; // Freebie discounts don't reduce monetary total
+    } else if (discount.type === "flat") {
+      return total + (discount.value || 0);
+    } else if (discount.type === "percentage") {
+      return total + (subtotal * (discount.value || 0)) / 100;
+    }
+    return total;
+  }, 0);
+
+  const grandTotal = order.total_price;
 
   return (
     <div className="">
@@ -363,16 +420,16 @@ const PrintOrderPage = () => {
         style={
           silentPrint
             ? {
-                fontFamily: "monospace",
-                maxWidth: printWidth,
-              }
+              fontFamily: "monospace",
+              maxWidth: printWidth,
+            }
             : {
-                fontFamily: "monospace",
-                maxWidth: printWidth,
-                margin: "0 auto",
-                padding: "16px",
-                backgroundColor: "transparent",
-              }
+              fontFamily: "monospace",
+              maxWidth: printWidth,
+              margin: "0 auto",
+              padding: "16px",
+              backgroundColor: "transparent",
+            }
         }
       >
         {/* Header */}
@@ -393,19 +450,19 @@ const PrintOrderPage = () => {
             <br />
             <span>
               {" "}
-                {(Number(order.display_id) ?? 0) > 0
+              {(Number(order.display_id) ?? 0) > 0
                 ? `${order.display_id}-${getDateOnly(order.created_at, tz)}`
                 : order.id.slice(0, 8)}
             </span>
           </div>
           <div className="text-right">
             <span className="font-medium">Date:</span>
-              <span>
-                {" "}
-                {new Intl.DateTimeFormat("en-GB", { timeZone: tz }).format(
-                  new Date(order.created_at)
-                )}
-              </span>
+            <span>
+              {" "}
+              {new Intl.DateTimeFormat("en-GB", { timeZone: tz }).format(
+                new Date(order.created_at)
+              )}
+            </span>
           </div>
           <div>
             <span className="font-medium">Type:</span>
@@ -428,86 +485,87 @@ const PrintOrderPage = () => {
         {(order?.tableNumber === 0 ||
           order.deliveryAddress !== "" ||
           order.type == "delivery") && (
-          <>
-            <div className="border-t border-black my-2"></div>
-            <div className="text-sm">
-              <div className="font-bold text-sm uppercase mb-1">
-                Order Details:
-              </div>
-              {/* Takeaway Phone */}
-              {(order.user?.phone || order.phone) && (
-                <>
-                  <div className="text-sm flex gap-2 mb-1">
-                    <div className="font-medium">Customer Phone:</div>
-                    <div className="text-sm">
-                      {order.user?.phone || order.phone}
-                    </div>
-                  </div>
-                </>
-              )}
-              {order.deliveryAddress && (
-                <div className="mb-1 flex gap-2">
-                  <div className="font-medium h-fit">Address:</div>
-                  <div className="text-[12px]">{order.deliveryAddress}</div>
+            <>
+              <div className="border-t border-black my-2"></div>
+              <div className="text-sm">
+                <div className="font-bold text-sm uppercase mb-1">
+                  Order Details:
                 </div>
-              )}
-              {!order.tableNumber &&
-                order.delivery_location &&
-                order.delivery_location?.coordinates[1] > 0 &&
-                order.delivery_location?.coordinates[0] > 0 && (
+                {/* Takeaway Phone */}
+                {(order.user?.phone || order.phone) && (
                   <>
-                    <div className="text-sm flex gap-2">
-                      <div className="font-medium">Delivery Location:</div>
-                      <br />
+                    <div className="text-sm flex gap-2 mb-1">
+                      <div className="font-medium">Customer Phone:</div>
                       <div className="text-sm">
-                        <img
-                          alt="QR Code for Delivery Location"
-                          className="w-16 h-16"
-                          src={order.qrCode}
-                        />
+                        {order.user?.phone || order.phone}
                       </div>
                     </div>
                   </>
                 )}
+                {order.deliveryAddress && (
+                  <div className="mb-1 flex gap-2">
+                    <div className="font-medium h-fit">Address:</div>
+                    <div className="text-[12px]">{order.deliveryAddress}</div>
+                  </div>
+                )}
+                {!order.tableNumber &&
+                  order.delivery_location &&
+                  order.delivery_location?.coordinates[1] > 0 &&
+                  order.delivery_location?.coordinates[0] > 0 && (
+                    <>
+                      <div className="text-sm flex gap-2">
+                        <div className="font-medium">Delivery Location:</div>
+                        <br />
+                        <div className="text-sm">
+                          <img
+                            alt="QR Code for Delivery Location"
+                            className="w-16 h-16"
+                            src={order.qrCode}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
 
-              {order.notes && (
-                <>
-                  <div className="font-bold text-sm uppercase mb-1">
-                    Order Notes:
-                  </div>
-                  <div className="text-sm mb-1 whitespace-pre-wrap">
-                    {order.notes || "N/A"}
-                  </div>
-                </>
-              )}
+                {order.notes && (
+                  <>
+                    <div className="font-bold text-sm uppercase mb-1">
+                      Order Notes:
+                    </div>
+                    <div className="text-sm mb-1 whitespace-pre-wrap">
+                      {order.notes || "N/A"}
+                    </div>
+                  </>
+                )}
 
-              {order.payment_method && (
-                <div className="flex gap-2">
-                  <div className="font-bold text-sm uppercase mb-1">
-                    Pay Via:
+                {order.payment_method && (
+                  <div className="flex gap-2">
+                    <div className="font-bold text-sm uppercase mb-1">
+                      Pay Via:
+                    </div>
+                    <div className="text-sm mb-1 whitespace-pre-wrap uppercase">
+                      {order.payment_method || "N/A"}
+                    </div>
                   </div>
-                  <div className="text-sm mb-1 whitespace-pre-wrap uppercase">
-                    {order.payment_method || "N/A"}
-                  </div>
-                </div>
-              )}
-            </div>
-          </>
-        )}
+                )}
+              </div>
+            </>
+          )}
 
         <div className="border-b border-black my-2"></div>
 
         {/* Order Items */}
         <h3 className="font-bold text-sm uppercase mb-1">Items Ordered</h3>
         <ul className="space-y-1 text-sm">
-          {(order?.items ?? []).map((item: OrderItem) => (
+          {(order?.items ?? []).map((item: any) => (
             <li key={item.id} className="flex justify-between">
               <span>
                 {item.quantity}x {item.name}
+                {item.is_freebie && <span className="text-xs font-bold ml-1">(FREE)</span>}
               </span>
               <span>
                 {currency}
-                {(item.price * item.quantity).toFixed(2)}
+                {item.is_freebie ? "0.00" : (item.price * item.quantity).toFixed(2)}
               </span>
             </li>
           ))}
@@ -539,6 +597,36 @@ const PrintOrderPage = () => {
                   </li>
                 )
               )}
+            </ul>
+          </>
+        )}
+
+        {/* Discounts */}
+        {discounts.length > 0 && (
+          <>
+            <div className="border-t border-dashed border-gray-400 my-2"></div>
+            <h3 className="font-bold text-sm uppercase mb-1">Discounts</h3>
+            <ul className="space-y-1 text-sm">
+              {discounts.map((discount: any, index: number) => {
+                const discountValue = discount.type === "freebie"
+                  ? (discount.savings || discount.value || 0)
+                  : discount.type === "flat"
+                  ? discount.value
+                  : (subtotal * discount.value) / 100;
+                return (
+                  <li key={index}>
+                    <div className="flex justify-between">
+                      <span>
+                        {discount.type === "freebie"
+                          ? `Freebie${discount.freebie_item_names ? ` - ${discount.freebie_item_names}` : ""}${discount.freebie_item_count > 1 ? ` x${discount.freebie_item_count}` : ""}`
+                          : discount.type === "percentage" ? `${discount.value}% Off` : "Flat Discount"}
+                        {discount.reason && ` (${discount.reason})`}
+                      </span>
+                      <span>- {currency}{discountValue.toFixed(2)}</span>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </>
         )}
@@ -581,17 +669,45 @@ const PrintOrderPage = () => {
           <p>Thank you for your visit!</p>
           <p className="mt-1">
             {order?.partner?.gst_no
-              ? `${
-                  order?.partner?.country === "United Arab Emirates"
-                    ? "VAT"
-                    : "GST"
-                }: ${order?.partner.gst_no}`
+              ? `${order?.partner?.country === "United Arab Emirates"
+                ? "VAT"
+                : "GST"
+              }: ${order?.partner.gst_no}`
               : ""}
           </p>
+          {order?.fssai_licence_no && (
+            <p className="mt-1 inline-flex">
+              {order?.fssai_licence_no
+                ? `FSSAI : ${order?.fssai_licence_no}`
+                : ""}
+            </p>
+          )}
           {(Number(order.display_id) ?? 0) > 0 && (
             <h2 className="text-sm font-light text-center mt-1">
               ID: {order.id.slice(0, 8)}
             </h2>
+          )}
+
+          {/* UPI Payment QR Code */}
+          {paymentQrCode && (
+            <div className="mt-3 pt-3 border-t border-dashed border-gray-400">
+              <p className="text-xs font-medium mb-2">Scan to Pay</p>
+              <div className="flex justify-center">
+                <img
+                  src={paymentQrCode}
+                  alt="UPI Payment QR Code"
+                  className="w-32 h-32"
+                />
+              </div>
+              <p className="text-xs text-gray-600 mt-1">
+                {currency}
+                {grandTotal.toFixed(2)}
+              </p>
+            </div>
+          )}
+
+          {!DONT_SHOW_POWERED_BY_FOR_PARTNER_IDS.includes(order?.partner_id) && (
+            <p className="mt-2 text-xs text-gray-500">Powered By Menuthere</p>
           )}
         </div>
       </div>

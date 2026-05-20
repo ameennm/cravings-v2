@@ -3,16 +3,18 @@
 import { cookies } from "next/headers";
 import { encryptText, decryptText } from "@/lib/encrtption";
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { INCREMENT_QR_CODE_SCAN_COUNT, INSERT_QR_SCAN } from "@/api/qrcodes";
 
 export const getAuthCookie = async () => {
   const cookie = (await cookies()).get("new_auth_token")?.value;
   return cookie
     ? (decryptText(cookie) as {
-        id: string;
-        role: string;
-        feature_flags: string;
-        status: string;
-      })
+      id: string;
+      role: string;
+      feature_flags: string;
+      status: string;
+      hasSubscription?: boolean;
+    })
     : null;
 };
 
@@ -21,11 +23,12 @@ export const setAuthCookie = async (data: {
   role: string;
   feature_flags: string;
   status: string;
+  hasSubscription?: boolean;
 }) => {
   const encrypted = encryptText(data);
   (await cookies()).set("new_auth_token", encrypted, {
     httpOnly: true,
-    secure: true,
+    secure: process.env.NODE_ENV === "production",
     maxAge: 60 * 60 * 24 * 30,
     path: "/",
     sameSite: "lax",
@@ -46,6 +49,7 @@ export const updateAuthCookie = async (
     role: string;
     feature_flags: string;
     status: string;
+    hasSubscription?: boolean;
   }>
 ) => {
   const currentCookie = await getAuthCookie();
@@ -193,11 +197,176 @@ export const removeTempUserIdCookie = async () => {
   (await cookies()).delete("temp_user_id");
 };
 
+export const setPartnerCountryCookie = async (country: string) => {
+  (await cookies()).set("partner_country", country, {
+    httpOnly: false,
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 60 * 60 * 24 * 30,
+    path: "/",
+    sameSite: "lax",
+  });
+};
+
+export const getPartnerCountryCookie = async () => {
+  return (await cookies()).get("partner_country")?.value || null;
+};
+
+export const removePartnerCountryCookie = async () => {
+  (await cookies()).delete("partner_country");
+};
+
 export const clearAllCookies = async () => {
   const cookieStore = await cookies();
   const allCookies = cookieStore.getAll();
 
   for (const cookie of allCookies) {
     cookieStore.delete(cookie.name);
+  }
+};
+
+export const setScanRateLimitCookie = async (qrId: string) => {
+  (await cookies()).set(`rate_limit_scan_${qrId}`, "true", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 3600, // 1 hour
+  });
+};
+
+export const getScanRateLimitCookie = async (qrId: string) => {
+  const cookie = (await cookies()).get(`rate_limit_scan_${qrId}`)?.value;
+  return !!cookie;
+};
+
+export const trackQrScanAction = async (qrId: string, partnerId: string) => {
+  const auth = await getAuthCookie();
+
+  // Don't count owner's scans
+  if (auth?.id === partnerId) return;
+
+  const isRateLimited = await getScanRateLimitCookie(qrId);
+
+  if (!isRateLimited) {
+    try {
+      await fetchFromHasura(INCREMENT_QR_CODE_SCAN_COUNT, { id: qrId });
+      await fetchFromHasura(INSERT_QR_SCAN, { qr_id: qrId });
+      await setScanRateLimitCookie(qrId);
+    } catch (err) {
+      console.error("Failed to update scan counts or log scan", err);
+    }
+  }
+};
+
+export const setOrderSessionCookie = async (partnerId: string, orderType: string) => {
+  const cookieStore = await cookies();
+  const existing = cookieStore.get("order_session")?.value;
+  let data: Record<string, any> = {};
+  try { if (existing) data = JSON.parse(existing); } catch {}
+  data[partnerId] = { orderType, ts: Date.now() };
+  cookieStore.set("order_session", JSON.stringify(data), {
+    httpOnly: false,
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 60 * 60 * 24, // 24 hours — cleared explicitly after order is placed
+    path: "/",
+    sameSite: "lax",
+  });
+};
+
+export const getOrderSessionCookie = async (partnerId: string) => {
+  const cookie = (await cookies()).get("order_session")?.value;
+  if (!cookie) return null;
+  try {
+    const data = JSON.parse(cookie);
+    return data[partnerId] || null;
+  } catch {
+    return null;
+  }
+};
+
+export const clearOrderSessionCookie = async (partnerId: string) => {
+  const cookieStore = await cookies();
+  const existing = cookieStore.get("order_session")?.value;
+  if (!existing) return;
+  let data: Record<string, any> = {};
+  try { data = JSON.parse(existing); } catch {}
+  delete data[partnerId];
+  if (Object.keys(data).length === 0) {
+    cookieStore.delete("order_session");
+  } else {
+    cookieStore.set("order_session", JSON.stringify(data), {
+      httpOnly: false,
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 60 * 60 * 24,
+      path: "/",
+      sameSite: "lax",
+    });
+  }
+};
+
+export const clearAllOrderSessionCookies = async () => {
+  (await cookies()).delete("order_session");
+};
+
+export const setOnboardingCookie = async (partnerId: string) => {
+  const cookieStore = await cookies();
+  const existing = cookieStore.get("onboarding_done")?.value;
+  let data: Record<string, boolean> = {};
+  try { if (existing) data = JSON.parse(existing); } catch {}
+  data[partnerId] = true;
+  cookieStore.set("onboarding_done", JSON.stringify(data), {
+    httpOnly: false,
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 60 * 60 * 24 * 365,
+    path: "/",
+    sameSite: "lax",
+  });
+};
+
+export const getOnboardingCookie = async (partnerId: string) => {
+  const cookie = (await cookies()).get("onboarding_done")?.value;
+  if (!cookie) return false;
+  try {
+    const data = JSON.parse(cookie);
+    return data[partnerId] === true;
+  } catch {
+    return false;
+  }
+};
+
+export const getStoreThemeCookie = async () => {
+  const cookie = (await cookies()).get("store_theme")?.value;
+  if (!cookie) return null;
+  try {
+    return JSON.parse(decodeURIComponent(cookie)) as { banner?: string; bg?: string; name?: string };
+  } catch {
+    return null;
+  }
+};
+
+export const setOnboardingDataCookie = async (
+  partnerId: string,
+  data: { address?: string; coords?: { lat: number; lng: number } | null; orderType?: string }
+) => {
+  const cookieStore = await cookies();
+  const existing = cookieStore.get("onboarding_data")?.value;
+  let all: Record<string, any> = {};
+  try { if (existing) all = JSON.parse(existing); } catch {}
+  all[partnerId] = { ...(all[partnerId] || {}), ...data };
+  cookieStore.set("onboarding_data", JSON.stringify(all), {
+    httpOnly: false,
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 60 * 60 * 24 * 365,
+    path: "/",
+    sameSite: "lax",
+  });
+};
+
+export const getOnboardingDataCookie = async (partnerId: string) => {
+  const cookie = (await cookies()).get("onboarding_data")?.value;
+  if (!cookie) return null;
+  try {
+    const all = JSON.parse(cookie);
+    return all[partnerId] || null;
+  } catch {
+    return null;
   }
 };

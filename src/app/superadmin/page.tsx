@@ -16,6 +16,8 @@ import QrManagement_v2 from "@/components/superAdmin/QrManagement_v2";
 import WhatsappGrpQrCodes from "@/components/superAdmin/WhatsappGrpQrCodes";
 import ReelAnalytics from "@/components/reelAnalytics/ReelAnalytics";
 import ParnterPayments from "@/components/superAdmin/ParnterPayments";
+import SubscriptionManagementV2 from "@/components/superAdmin/SubscriptionManagementV2";
+import WhatsAppAnalytics from "@/components/superAdmin/WhatsAppAnalytics";
 
 type SearchParams = Promise<{ [key: string]: string | undefined }>;
 
@@ -29,10 +31,22 @@ const page = async (props: { searchParams: SearchParams }) => {
       href: "/superadmin/analytics",
     },
     {
+      name: "Analytics V2",
+      component: null,
+      id: "analytics-v2",
+      href: "/analytics",
+    },
+    {
       name: "Create Partner",
       component: null,
       id: "create-partner",
       href: "/superadmin/create-partner",
+    },
+    {
+      name: "Create PetPooja Partner",
+      component: null,
+      id: "create-pp-partner",
+      href: "/superadmin/create-pp-partner",
     },
     {
       name: "Create Demo Partner",
@@ -101,8 +115,8 @@ const page = async (props: { searchParams: SearchParams }) => {
       id: "whatsapp-qr-codes",
     },
     {
-      name : "Reel Analytics",
-      href : "/reel-analytics",
+      name: "Reel Analytics",
+      href: "/reel-analytics",
       id: "reel-analytics",
       component: null
     },
@@ -110,13 +124,41 @@ const page = async (props: { searchParams: SearchParams }) => {
       name: "Partner Payment Sheet",
       component: <ParnterPayments />,
       id: "partner-payments",
+    },
+    {
+      name: "Subscription Management V2",
+      component: <SubscriptionManagementV2 />,
+      id: "subscription-management-v2",
+    },
+    {
+      name: "WhatsApp Analytics",
+      component: <WhatsAppAnalytics />,
+      id: "whatsapp-analytics",
+    },
+    {
+      name: "Google Business Integration",
+      component: null,
+      id: "google-business",
+      href: "/superadmin/google-business",
+    },
+    {
+      name: "OneSignal Apps",
+      component: null,
+      id: "onesignal-apps",
+      href: "/superadmin/onesignal-apps",
+    },
+    {
+      name: "Remove Partner Full Data",
+      component: null,
+      id: "remove-partner-fulldata",
+      href: "/test/remove-partner-fulldata",
     }
   ];
 
   if (page) {
     const selectedPage = pages.find((p) => p.id === page);
     return (
-      <main className="px-3 py-5 sm:px-[7.5%] bg-[#FFF7EC] min-h-screen">
+      <main className="px-3 py-5 pt-24 sm:px-[7.5%] bg-[#FFF7EC] min-h-screen">
         <h1 className="text-2xl lg:text-4xl font-bold mb-5">
           {selectedPage?.name}
         </h1>
@@ -125,7 +167,7 @@ const page = async (props: { searchParams: SearchParams }) => {
     );
   } else {
     return (
-      <main className="px-3 py-5 sm:px-[7.5%] bg-[#FFF7EC] min-h-screen">
+      <main className="px-3 py-5 pt-24 sm:px-[7.5%] bg-[#FFF7EC] min-h-screen">
         <h1 className="text-2xl lg:text-4xl font-bold">Dashboard</h1>
 
         <div className="mt-5">

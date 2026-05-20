@@ -1,101 +1,174 @@
-import { getAllCommonOffers } from "@/api/common_offers";
-import { fetchFromHasura } from "@/lib/hasuraClient";
-import Explore from "@/screens/Explore";
-import React from "react";
-import { getLocationCookie } from "../auth/actions";
+import React, { Suspense } from "react";
+import type { Metadata } from "next";
+import dynamic from "next/dynamic";
+import Hero from "@/components/home/Hero";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { getTrustBarPartners } from "@/lib/getTrustBarPartners";
 
-interface CommonOffer {
-  id: string;
-  partner_name: string;
-  item_name: string;
-  price: number;
-  image_url: string;
-  district: string;
-  created_at: string;
-  coordinates: any;
-  distance_meters: number;
-  partner_id?: string | null;
-}
-
-interface CommonOffersResponse {
-  get_offers_near_location: CommonOffer[];
-  get_offers_near_location_aggregate: {
-    aggregate: {
-      count: number;
-    };
-  };
-}
-
-const page = async ({
-  searchParams,
-}: {
-  searchParams: Promise<{ location?: string | null; query?: string }>;
-}) => {
-  const limit = 8;
-  const district = (await searchParams)?.location?.toLowerCase() || "";
-  const searchQuery = (await searchParams)?.query || "";
-  const location = await getLocationCookie();
-
-  const getCommonOffers = async () => {
-    const variables: Record<string, any> = {
-      limit_count: limit,
-      offset_count: 0
-    };
-
-    if (district) variables.district_filter = district;
-    if (searchQuery) variables.search_query = `%${searchQuery}%`;
-
-
-      variables.user_lat = location?.lat || 0;
-      variables.user_lng = location?.lng || 0; 
-
-      const loc = {
-        lat: location?.lat || 0,
-        lng: location?.lng || 0,
-      }
-    
-
-    const response = await fetchFromHasura(
-      getAllCommonOffers( location || undefined ),
-      variables
-    );
-
-    return (
-      response || {
-        get_offers_near_location: [],
-        get_offers_near_location_aggregate: { aggregate: { count: 0 } },
-      }
-    );
-  };
-
-  const { get_offers_near_location, get_offers_near_location_aggregate } =
-    await getCommonOffers();
-
-
-  const filteredOffers = get_offers_near_location.filter(
-  (offer: CommonOffer, index: number, self: CommonOffer[]) => {
-    // Condition 1: If the offer has no partner_id, always keep it.
-    if (!offer.partner_id) {
-      return true;
-    }
-    
-    // Condition 2: If it has a partner_id, only keep it if it's the first
-    // occurrence of that partner_id in the entire array.
-    return index === self.findIndex((o) => o.partner_id === offer.partner_id);
-  }
+const SocialProof = dynamic(
+  () => import("@/components/home/SocialProof")
 );
+const MonitorSection = dynamic(
+  () => import("@/components/home/MonitorSection")
+);
+const StartFreeTrailSection = dynamic(
+  () => import("@/components/home/StartFreeTrailSection")
+);
+const FAQ = dynamic(() => import("@/components/home/FAQ"));
+const Footer = dynamic(() => import("@/components/Footer"));
+const WhatsAppButton = dynamic(() => import("@/components/WhatsAppButton"));
 
-
-  return (
-    <Explore
-      hasUserLocation={!!location}
-      commonOffers={filteredOffers}
-      limit={limit}
-      totalOffers={get_offers_near_location_aggregate.aggregate.count}
-      initialDistrict={district}
-      initialSearchQuery={searchQuery}
-    />
-  );
+export const metadata: Metadata = {
+  title:
+    "Menuthere | Online Ordering & Delivery Platform for Restaurants",
+  description:
+    "Launch your restaurant's own delivery app with Petpooja POS integration, real-time orders & analytics. Trusted by 600+ restaurants across India.",
+  openGraph: {
+    title:
+      "Menuthere | Online Ordering & Delivery Platform for Restaurants",
+    description:
+      "Launch your restaurant's own delivery app with Petpooja POS integration, real-time orders & analytics. Trusted by 600+ restaurants across India.",
+    images: ["/og_image.png"],
+    type: "website",
+    url: "https://menuthere.com",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title:
+      "Menuthere | Online Ordering & Delivery Platform for Restaurants",
+    description:
+      "Launch your restaurant's own delivery app with Petpooja POS integration, real-time orders & analytics. Trusted by 600+ restaurants across India.",
+    images: ["/og_image.png"],
+  },
+  alternates: {
+    canonical: "https://menuthere.com",
+  },
 };
 
-export default page;
+export default async function Home() {
+  const trustBarPartners = await getTrustBarPartners(6);
+  const softwareAppSchema = {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "Menuthere",
+    applicationCategory: "BusinessApplication",
+    operatingSystem: ["Web", "iOS", "Android"],
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+      description: "Free plan to launch your own restaurant delivery website with online ordering",
+    },
+    description:
+      "Menuthere is the all-in-one online ordering and delivery platform for restaurants. Launch your own delivery website with Petpooja POS integration, real-time order management, and powerful analytics.",
+    url: "https://menuthere.com",
+    screenshot: "https://menuthere.com/og_image.png",
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue: "4.8",
+      ratingCount: 600,
+      bestRating: "5",
+      worstRating: "1",
+    },
+    featureList: [
+      "Own Delivery Website",
+      "Petpooja POS Integration",
+      "Online Ordering System",
+      "Real-Time Order Management",
+      "Digital Menu Creator",
+      "Google Business Profile Sync",
+      "Dynamic Offers & Promotions",
+      "Analytics & Insights",
+    ],
+  };
+
+  const organizationSchema = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "Menuthere",
+    url: "https://menuthere.com",
+    logo: {
+      "@type": "ImageObject",
+      url: "https://menuthere.com/menuthere-logo-new.png",
+      width: 512,
+      height: 512,
+    },
+    description:
+      "The all-in-one online ordering and delivery platform for restaurants. Launch your own website, take orders directly, and grow your business.",
+    sameAs: [
+      "https://www.instagram.com/menu.there/",
+      "https://www.linkedin.com/company/Menuthere",
+      "https://www.facebook.com/Menuthere",
+    ],
+    contactPoint: {
+      "@type": "ContactPoint",
+      email: "help@mail.menuthere.com",
+      contactType: "customer support",
+      availableLanguage: [
+        { "@type": "Language", "name": "English" },
+        { "@type": "Language", "name": "Hindi" },
+        { "@type": "Language", "name": "Malayalam" },
+      ],
+    },
+  };
+
+  const websiteSchema = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "Menuthere",
+    url: "https://menuthere.com",
+    description: "Online ordering and delivery platform for restaurants. Launch your own website, skip aggregator commissions.",
+    potentialAction: {
+      "@type": "SearchAction",
+      target: {
+        "@type": "EntryPoint",
+        urlTemplate: "https://menuthere.com/help-center?q={search_term_string}",
+      },
+      "query-input": "required name=search_term_string",
+    },
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-white geist-font relative">
+      <JsonLd data={softwareAppSchema} />
+      <JsonLd data={organizationSchema} />
+      <JsonLd data={websiteSchema} />
+
+      {/* HERO — headline + Google business search + menu upload + CTA */}
+      <Hero partners={trustBarPartners} />
+
+      {/* STATS — animated revenue/order counters */}
+      <Suspense>
+        <SocialProof />
+      </Suspense>
+
+      {/* DIVIDER */}
+      <div className="w-full h-px bg-stone-200" />
+
+      {/* FEATURES — tabbed feature showcase */}
+      <Suspense>
+        <MonitorSection />
+      </Suspense>
+
+{/* CTA — start for free with stats */}
+      <Suspense>
+        <StartFreeTrailSection />
+      </Suspense>
+
+      {/* FAQ — SEO-rich questions with structured data */}
+      <Suspense>
+        <FAQ />
+      </Suspense>
+
+      {/* FOOTER */}
+      <Suspense>
+        <Footer appName="Menuthere" />
+      </Suspense>
+
+      {/* CHAT */}
+      <Suspense>
+        <WhatsAppButton />
+      </Suspense>
+    </div>
+  );
+}

@@ -37,12 +37,25 @@ import {
   Legend,
   ResponsiveContainer,
 } from "recharts";
-import { Download } from "lucide-react";
+import { Download, ChevronDown, ChevronUp } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { Partner, useAuthStore } from "@/store/authStore";
 import * as XLSX from "xlsx-js-style";
 import { create } from "domain";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 
 const formatDate = (date: Date) => format(date, "yyyy-MM-dd");
 
@@ -62,6 +75,10 @@ const OrderReport = () => {
   const [topItemsCurrentPage, setTopItemsCurrentPage] = useState(1);
   const [categoryCurrentPage, setCategoryCurrentPage] = useState(1);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [paymentMethodOrders, setPaymentMethodOrders] = useState<any[]>([]);
+  const [expandedPaymentMethod, setExpandedPaymentMethod] = useState<string | null>(null);
+  const [selectedOrderForPayment, setSelectedOrderForPayment] = useState<any>(null);
+  const [updatingPayment, setUpdatingPayment] = useState(false);
 
   const TODAY_ORDERS_QUERY = (today: string) => `
     query TodayOrders {
@@ -76,6 +93,56 @@ const OrderReport = () => {
       delivery_orders: orders_aggregate(where: {created_at: {_gte: "${today}T00:00:00Z"}, status: {_eq: "completed"}, type: {_eq: "delivery"}, partner_id: {_eq: "${userData?.id}"}}) {
         aggregate {
           count
+        }
+      }
+      cash_orders: orders_aggregate(where: {created_at: {_gte: "${today}T00:00:00Z"}, status: {_eq: "completed"}, payment_method: {_eq: "cash"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      upi_orders: orders_aggregate(where: {created_at: {_gte: "${today}T00:00:00Z"}, status: {_eq: "completed"}, payment_method: {_eq: "upi"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      card_orders: orders_aggregate(where: {created_at: {_gte: "${today}T00:00:00Z"}, status: {_eq: "completed"}, payment_method: {_eq: "card"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      null_payment_orders: orders_aggregate(where: {created_at: {_gte: "${today}T00:00:00Z"}, status: {_eq: "completed"}, payment_method: {_is_null: true}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      orders_by_payment: orders(where: {created_at: {_gte: "${today}T00:00:00Z"}, status: {_eq: "completed"}, partner_id: {_eq: "${userData?.id}"}}, order_by: {created_at: desc}) {
+        id
+        display_id
+        created_at
+        total_price
+        payment_method
+        table_number
+        table_name
+        type
+        delivery_address
+        order_items {
+          quantity
+          menu {
+            name
+            price
+          }
         }
       }
       top_items: order_items(where: {order: {created_at: {_gte: "${today}T00:00:00Z"}, status: {_eq: "completed"}, partner_id: {_eq: "${userData?.id}"}}}) {
@@ -126,6 +193,56 @@ const OrderReport = () => {
           count
         }
       }
+      cash_orders: orders_aggregate(where: {created_at: {_gte: "${startOfMonthDate}T00:00:00Z", _lte: "${today}T23:59:59Z"}, status: {_eq: "completed"}, payment_method: {_eq: "cash"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      upi_orders: orders_aggregate(where: {created_at: {_gte: "${startOfMonthDate}T00:00:00Z", _lte: "${today}T23:59:59Z"}, status: {_eq: "completed"}, payment_method: {_eq: "upi"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      card_orders: orders_aggregate(where: {created_at: {_gte: "${startOfMonthDate}T00:00:00Z", _lte: "${today}T23:59:59Z"}, status: {_eq: "completed"}, payment_method: {_eq: "card"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      null_payment_orders: orders_aggregate(where: {created_at: {_gte: "${startOfMonthDate}T00:00:00Z", _lte: "${today}T23:59:59Z"}, status: {_eq: "completed"}, payment_method: {_is_null: true}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      orders_by_payment: orders(where: {created_at: {_gte: "${startOfMonthDate}T00:00:00Z", _lte: "${today}T23:59:59Z"}, status: {_eq: "completed"}, partner_id: {_eq: "${userData?.id}"}}, order_by: {created_at: desc}) {
+        id
+        display_id
+        created_at
+        total_price
+        payment_method
+        table_number
+        table_name
+        type
+        delivery_address
+        order_items {
+          quantity
+          menu {
+            name
+            price
+          }
+        }
+      }
       top_items: order_items(where: {order: {created_at: {_gte: "${startOfMonthDate}T00:00:00Z", _lte: "${today}T23:59:59Z"}, status: {_eq: "completed"}, partner_id: {_eq: "${userData?.id}"}}}) {
         menu {
           name
@@ -174,6 +291,56 @@ const OrderReport = () => {
           count
         }
       }
+      cash_orders: orders_aggregate(where: {created_at: {_gte: $startDate, _lte: $endDate}, status: {_eq: "completed"}, payment_method: {_eq: "cash"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      upi_orders: orders_aggregate(where: {created_at: {_gte: $startDate, _lte: $endDate}, status: {_eq: "completed"}, payment_method: {_eq: "upi"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      card_orders: orders_aggregate(where: {created_at: {_gte: $startDate, _lte: $endDate}, status: {_eq: "completed"}, payment_method: {_eq: "card"}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      null_payment_orders: orders_aggregate(where: {created_at: {_gte: $startDate, _lte: $endDate}, status: {_eq: "completed"}, payment_method: {_is_null: true}, partner_id: {_eq: "${userData?.id}"}}) {
+        aggregate {
+          count
+          sum {
+            total_price
+          }
+        }
+      }
+      orders_by_payment: orders(where: {created_at: {_gte: $startDate, _lte: $endDate}, status: {_eq: "completed"}, partner_id: {_eq: "${userData?.id}"}}, order_by: {created_at: desc}) {
+        id
+        display_id
+        created_at
+        total_price
+        payment_method
+        table_number
+        table_name
+        type
+        delivery_address
+        order_items {
+          quantity
+          menu {
+            name
+            price
+          }
+        }
+      }
       top_items: order_items(where: {order: {created_at: {_gte: $startDate, _lte: $endDate}, status: {_eq: "completed"}, partner_id: {_eq: "${userData?.id}"}}}) {
         menu {
           name
@@ -220,6 +387,7 @@ const OrderReport = () => {
         status
         table_name
         type
+        payment_method
         order_items {
           id
           quantity
@@ -271,6 +439,60 @@ const OrderReport = () => {
     }
   }, [fetchData, userData]);
 
+  useEffect(() => {
+    if (reportData?.orders_by_payment) {
+      setPaymentMethodOrders(reportData.orders_by_payment);
+    }
+  }, [reportData]);
+
+  const handleUpdatePaymentMethod = async (orderId: string, paymentMethod: string) => {
+    setUpdatingPayment(true);
+    try {
+      const mutation = `
+        mutation UpdateOrderPayment($orderId: uuid!, $paymentMethod: String!) {
+          update_orders_by_pk(
+            pk_columns: { id: $orderId }
+            _set: { payment_method: $paymentMethod }
+          ) {
+            id
+            payment_method
+          }
+        }
+      `;
+
+      await fetchFromHasura(mutation, {
+        orderId,
+        paymentMethod,
+      });
+
+      // Refresh data
+      await fetchData();
+      setSelectedOrderForPayment(null);
+    } catch (error) {
+      console.error("Error updating payment method:", error);
+    } finally {
+      setUpdatingPayment(false);
+    }
+  };
+
+  const groupOrdersByPaymentMethod = () => {
+    const grouped: Record<string, any[]> = {
+      cash: [],
+      upi: [],
+      card: [],
+      null: [],
+    };
+
+    paymentMethodOrders.forEach((order: any) => {
+      const method = order.payment_method || "null";
+      if (grouped[method]) {
+        grouped[method].push(order);
+      }
+    });
+
+    return grouped;
+  };
+
   const handleDateRangeChange = useCallback(
     (range: { startDate: Date; endDate: Date }) => {
       if (
@@ -293,7 +515,7 @@ const OrderReport = () => {
 
   const prepareTopItemsData = useCallback(() => {
     if (!reportData?.top_items) return [];
-    const itemMap = new Map<string, { quantity: number; category: string , revenue: number }>();
+    const itemMap = new Map<string, { quantity: number; category: string, revenue: number }>();
     reportData.top_items.forEach((item: any) => {
       const itemName = item.menu.name;
       const categoryName = item.menu.category.name;
@@ -372,7 +594,7 @@ const OrderReport = () => {
     }
   };
 
-const handleDownloadXLSX = async () => {
+  const handleDownloadXLSX = async () => {
     if (!reportData) return;
     setIsDownloading(true);
 
@@ -430,8 +652,8 @@ const handleDownloadXLSX = async () => {
             activeTab === "today"
               ? startOfDay(new Date())
               : activeTab === "month"
-              ? startOfMonth(new Date())
-              : dateRange.startDate,
+                ? startOfMonth(new Date())
+                : dateRange.startDate,
             "MMM dd, yyyy"
           )} - ${format(
             activeTab === "today" ? endOfDay(new Date()) : dateRange.endDate,
@@ -476,8 +698,66 @@ const handleDownloadXLSX = async () => {
         createCell(
           reportData.orders_aggregate?.aggregate?.count
             ? reportData.orders_aggregate.aggregate.sum.total_price /
-                reportData.orders_aggregate.aggregate.count
+            reportData.orders_aggregate.aggregate.count
             : 0,
+          tableCellStyle,
+          "n",
+          currencyFormat
+        ),
+      ],
+      [],
+      [createCell("Payment Method Breakdown", sectionHeaderStyle)],
+      [
+        createCell("Cash Orders", { ...summaryKeyStyle, ...tableCellStyle }),
+        createCell(
+          reportData?.cash_orders?.aggregate?.count || 0,
+          tableCellStyle,
+          "n"
+        ),
+        createCell(
+          reportData?.cash_orders?.aggregate?.sum?.total_price || 0,
+          tableCellStyle,
+          "n",
+          currencyFormat
+        ),
+      ],
+      [
+        createCell("UPI Orders", { ...summaryKeyStyle, ...tableCellStyle }),
+        createCell(
+          reportData?.upi_orders?.aggregate?.count || 0,
+          tableCellStyle,
+          "n"
+        ),
+        createCell(
+          reportData?.upi_orders?.aggregate?.sum?.total_price || 0,
+          tableCellStyle,
+          "n",
+          currencyFormat
+        ),
+      ],
+      [
+        createCell("Card Orders", { ...summaryKeyStyle, ...tableCellStyle }),
+        createCell(
+          reportData?.card_orders?.aggregate?.count || 0,
+          tableCellStyle,
+          "n"
+        ),
+        createCell(
+          reportData?.card_orders?.aggregate?.sum?.total_price || 0,
+          tableCellStyle,
+          "n",
+          currencyFormat
+        ),
+      ],
+      [
+        createCell("Not Selected Orders", { ...summaryKeyStyle, ...tableCellStyle }),
+        createCell(
+          reportData?.null_payment_orders?.aggregate?.count || 0,
+          tableCellStyle,
+          "n"
+        ),
+        createCell(
+          reportData?.null_payment_orders?.aggregate?.sum?.total_price || 0,
           tableCellStyle,
           "n",
           currencyFormat
@@ -507,6 +787,7 @@ const handleDownloadXLSX = async () => {
         createCell("Table/Address", tableHeaderStyle),
         createCell("Items", tableHeaderStyle),
         createCell("Extra Charges", tableHeaderStyle),
+        createCell("Payment Method", tableHeaderStyle),
         createCell("Status", tableHeaderStyle),
         createCell("Total Price", tableHeaderStyle)
       ],
@@ -539,6 +820,10 @@ const handleDownloadXLSX = async () => {
           return `${charge.name} (${charge.amount})`;
         }).join(", ");
 
+        const paymentMethod = order?.payment_method
+          ? order.payment_method.charAt(0).toUpperCase() + order.payment_method.slice(1)
+          : "N/A";
+
         return [
           createCell(order.id, tableCellStyle),
           createCell(displayId, tableCellStyle),
@@ -547,6 +832,7 @@ const handleDownloadXLSX = async () => {
           createCell(location, tableCellStyle),
           createCell(itemsStr, tableCellStyle),
           createCell(extraChargeStr || "N/A", tableCellStyle),
+          createCell(paymentMethod, tableCellStyle),
           createCell(order.status, tableCellStyle),
           order.status === "completed" ? createCell(order.total_price, tableCellStyle, "n", currencyFormat) : createCell("N/A", tableCellStyle)
         ];
@@ -559,8 +845,9 @@ const handleDownloadXLSX = async () => {
       XLSX.utils.decode_range("A1:D1"),
       XLSX.utils.decode_range(`A3:D3`),
       XLSX.utils.decode_range(`A10:D10`),
+      XLSX.utils.decode_range(`A15:D15`),
       XLSX.utils.decode_range(
-        `A${12 + topItemsData.length}:D${12 + topItemsData.length}`
+        `A${17 + topItemsData.length}:D${17 + topItemsData.length}`
       ),
     ];
 
@@ -571,7 +858,9 @@ const handleDownloadXLSX = async () => {
       { wch: 15 }, // Order Type
       { wch: 30 }, // Table/Address
       { wch: 50 }, // Items
-      { wch: 15 }, // Extra Charges
+      { wch: 20 }, // Extra Charges
+      { wch: 15 }, // Payment Method
+      { wch: 12 }, // Status
       { wch: 15 }, // Total Price
     ];
 
@@ -623,7 +912,7 @@ const handleDownloadXLSX = async () => {
   };
 
   return (
-    <div className="container mx-auto px-4 py-8">
+    <div className="container mx-auto px-4 pb-8 pt-16">
       <h1 className="text-3xl font-bold mb-6">Order Analytics Dashboard</h1>
 
       <Tabs
@@ -723,15 +1012,233 @@ const handleDownloadXLSX = async () => {
                 <div className="text-2xl font-bold">
                   {reportData?.orders_aggregate?.aggregate?.count
                     ? `${(userData as Partner)?.currency || "₹"}${Math.round(
-                        reportData.orders_aggregate.aggregate.sum.total_price /
-                          reportData.orders_aggregate.aggregate.count
-                      ).toFixed(2)}`
+                      reportData.orders_aggregate.aggregate.sum.total_price /
+                      reportData.orders_aggregate.aggregate.count
+                    ).toFixed(2)}`
                     : `${(userData as Partner)?.currency || "₹"}0.00`}
                 </div>
               )}
             </CardContent>
           </Card>
         </div>
+
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle>Payment Method Breakdown</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <div className="grid gap-4 md:grid-cols-3">
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-20 w-full" />
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-4">
+                <div className="flex flex-col items-center justify-center p-4 border rounded-lg">
+                  <div className="text-sm text-muted-foreground mb-1">Cash</div>
+                  <div className="text-3xl font-bold">
+                    {reportData?.cash_orders?.aggregate?.count || 0}
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1">orders</div>
+                  <div className="text-sm font-semibold text-green-600 mt-2">
+                    {(userData as Partner)?.currency || "₹"}
+                    {(reportData?.cash_orders?.aggregate?.sum?.total_price || 0).toFixed(2)}
+                  </div>
+                </div>
+                <div className="flex flex-col items-center justify-center p-4 border rounded-lg">
+                  <div className="text-sm text-muted-foreground mb-1">UPI</div>
+                  <div className="text-3xl font-bold">
+                    {reportData?.upi_orders?.aggregate?.count || 0}
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1">orders</div>
+                  <div className="text-sm font-semibold text-green-600 mt-2">
+                    {(userData as Partner)?.currency || "₹"}
+                    {(reportData?.upi_orders?.aggregate?.sum?.total_price || 0).toFixed(2)}
+                  </div>
+                </div>
+                <div className="flex flex-col items-center justify-center p-4 border rounded-lg">
+                  <div className="text-sm text-muted-foreground mb-1">Card</div>
+                  <div className="text-3xl font-bold">
+                    {reportData?.card_orders?.aggregate?.count || 0}
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1">orders</div>
+                  <div className="text-sm font-semibold text-green-600 mt-2">
+                    {(userData as Partner)?.currency || "₹"}
+                    {(reportData?.card_orders?.aggregate?.sum?.total_price || 0).toFixed(2)}
+                  </div>
+                </div>
+                <div className="flex flex-col items-center justify-center p-4 border rounded-lg bg-orange-50">
+                  <div className="text-sm text-muted-foreground mb-1">Not Selected</div>
+                  <div className="text-3xl font-bold text-orange-600">
+                    {reportData?.null_payment_orders?.aggregate?.count || 0}
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1">orders</div>
+                  <div className="text-sm font-semibold text-orange-600 mt-2">
+                    {(userData as Partner)?.currency || "₹"}
+                    {(reportData?.null_payment_orders?.aggregate?.sum?.total_price || 0).toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle>Orders by Payment Method</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <div className="space-y-4">
+                {[...Array(4)].map((_, i) => (
+                  <Skeleton key={i} className="h-16 w-full" />
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {Object.entries(groupOrdersByPaymentMethod()).map(
+                  ([method, orders]) => {
+                    const displayMethod =
+                      method === "null"
+                        ? "Not Selected"
+                        : method.charAt(0).toUpperCase() + method.slice(1);
+                    const isExpanded = expandedPaymentMethod === method;
+
+                    return (
+                      <Collapsible
+                        key={method}
+                        open={isExpanded}
+                        onOpenChange={() =>
+                          setExpandedPaymentMethod(
+                            isExpanded ? null : method
+                          )
+                        }
+                      >
+                        <div
+                          className={`border rounded-lg ${method === "null" ? "border-orange-300" : ""
+                            }`}
+                        >
+                          <CollapsibleTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              className="w-full flex justify-between items-center p-4 hover:bg-gray-50"
+                            >
+                              <div className="flex items-center gap-4">
+                                <span
+                                  className={`font-semibold ${method === "null"
+                                      ? "text-orange-600"
+                                      : ""
+                                    }`}
+                                >
+                                  {displayMethod}
+                                </span>
+                                <span className="text-sm text-muted-foreground">
+                                  ({orders.length} orders)
+                                </span>
+                              </div>
+                              {isExpanded ? (
+                                <ChevronUp className="h-5 w-5" />
+                              ) : (
+                                <ChevronDown className="h-5 w-5" />
+                              )}
+                            </Button>
+                          </CollapsibleTrigger>
+                          <CollapsibleContent>
+                            <div className="px-4 pb-4">
+                              {orders.length === 0 ? (
+                                <p className="text-sm text-muted-foreground text-center py-4">
+                                  No orders found
+                                </p>
+                              ) : (
+                                <div className="space-y-3">
+                                  {orders.map((order: any) => {
+                                    const orderType =
+                                      order.type === "delivery"
+                                        ? "Delivery"
+                                        : order.table_name || order.table_number
+                                          ? "Dine-in"
+                                          : "Takeaway";
+                                    const location =
+                                      order.type === "delivery"
+                                        ? order.delivery_address
+                                        : order.table_name ||
+                                          order.table_number
+                                          ? `Table: ${order.table_name ||
+                                          order.table_number
+                                          }`
+                                          : "N/A";
+
+                                    return (
+                                      <div
+                                        key={order.id}
+                                        className="border rounded-md p-3 bg-gray-50"
+                                      >
+                                        <div className="flex justify-between items-start mb-2">
+                                          <div>
+                                            <div className="font-semibold">
+                                              #{order.display_id}
+                                            </div>
+                                            <div className="text-xs text-muted-foreground">
+                                              {format(
+                                                new Date(order.created_at),
+                                                "MMM dd, yyyy - hh:mm a"
+                                              )}
+                                            </div>
+                                          </div>
+                                          <div className="text-right">
+                                            <div className="font-bold">
+                                              {(userData as Partner)?.currency ||
+                                                "₹"}
+                                              {order.total_price.toFixed(2)}
+                                            </div>
+                                            <div className="text-xs text-muted-foreground">
+                                              {orderType}
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <div className="text-xs text-muted-foreground mb-2">
+                                          {location}
+                                        </div>
+                                        <div className="text-sm mb-2">
+                                          <span className="font-medium">
+                                            Items:{" "}
+                                          </span>
+                                          {order.order_items
+                                            .map(
+                                              (item: any) =>
+                                                `${item.menu.name} (${item.quantity})`
+                                            )
+                                            .join(", ")}
+                                        </div>
+                                        {method === "null" && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            className="mt-2 w-full"
+                                            onClick={() =>
+                                              setSelectedOrderForPayment(order)
+                                            }
+                                          >
+                                            Select Payment Method
+                                          </Button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          </CollapsibleContent>
+                        </div>
+                      </Collapsible>
+                    );
+                  }
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         <TabsContent value={activeTab} className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
@@ -752,9 +1259,8 @@ const handleDownloadXLSX = async () => {
                       <Legend />
                       <Bar
                         dataKey="sales"
-                        name={`Sales (${
-                          (userData as Partner)?.currency || "₹"
-                        })`}
+                        name={`Sales (${(userData as Partner)?.currency || "₹"
+                          })`}
                         fill="#8884d8"
                       />
                     </BarChart>
@@ -883,9 +1389,8 @@ const handleDownloadXLSX = async () => {
                       <Legend />
                       <Bar
                         dataKey="revenue"
-                        name={`Revenue (${
-                          (userData as Partner)?.currency || "₹"
-                        })`}
+                        name={`Revenue (${(userData as Partner)?.currency || "₹"
+                          })`}
                         fill="#82ca9d"
                       />
                       <Bar
@@ -1017,6 +1522,64 @@ const handleDownloadXLSX = async () => {
           {isDownloading ? "Downloading..." : "Download Report"}
         </Button>
       </div>
+
+      <Dialog
+        open={!!selectedOrderForPayment}
+        onOpenChange={(open) => !open && setSelectedOrderForPayment(null)}
+      >
+        <DialogContent className="z-[9999]">
+          <DialogHeader>
+            <DialogTitle>Select Payment Method</DialogTitle>
+            <DialogDescription>
+              Choose the payment method for Order #{selectedOrderForPayment?.display_id}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-3 gap-4 py-4">
+            <Button
+              variant="outline"
+              className="h-20 flex flex-col gap-2"
+              onClick={() =>
+                handleUpdatePaymentMethod(selectedOrderForPayment.id, "cash")
+              }
+              disabled={updatingPayment}
+            >
+              <span className="text-2xl">💵</span>
+              <span>Cash</span>
+            </Button>
+            <Button
+              variant="outline"
+              className="h-20 flex flex-col gap-2"
+              onClick={() =>
+                handleUpdatePaymentMethod(selectedOrderForPayment.id, "upi")
+              }
+              disabled={updatingPayment}
+            >
+              <span className="text-2xl">📱</span>
+              <span>UPI</span>
+            </Button>
+            <Button
+              variant="outline"
+              className="h-20 flex flex-col gap-2"
+              onClick={() =>
+                handleUpdatePaymentMethod(selectedOrderForPayment.id, "card")
+              }
+              disabled={updatingPayment}
+            >
+              <span className="text-2xl">💳</span>
+              <span>Card</span>
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => setSelectedOrderForPayment(null)}
+              disabled={updatingPayment}
+            >
+              Cancel
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

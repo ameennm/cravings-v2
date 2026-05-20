@@ -1,5 +1,8 @@
 import { HotelData, HotelDataMenus } from "@/app/hotels/[...id]/page";
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { sanitizePrintText } from "@/lib/sanitizePrintText";
+import { getFeatures } from "@/lib/getFeatures";
+import { getSafeStorage } from "@/lib/safeStorage";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { useAuthStore, Captain } from "./authStore";
@@ -27,6 +30,7 @@ import {
   toStatusDisplayFormat,
 } from "@/lib/statusHistory";
 import { Notification } from "@/app/actions/notification";
+import { dispatchDeliveryAgent, cancelDeliveryAgent } from "@/app/actions/deliveryAgent";
 // import { sendOrderNotification } from "@/app/actions/notification";
 
 export interface OrderItem extends HotelDataMenus {
@@ -60,8 +64,27 @@ export interface DeliveryRules {
     from: string;
     to: string;
   } | null;
+  takeaway_time_allowed: {
+    from: string;
+    to: string;
+  } | null;
   isDeliveryActive: boolean;
   needDeliveryLocation: boolean;
+  need_user_name?: boolean;
+  parcel_charge?: number;
+  parcel_charge_type?: "fixed" | "variable" | "itemwise"; // fixed = flat amount, variable = per item, itemwise = per-item custom charges
+  parcel_charge_items?: Record<string, number>;
+  hide_delivery_charge?: boolean;
+  /**
+   * When true (and `feature_flags.delivery_agent.enabled`), the delivery
+   * charge comes from delivery-agents-server's availability endpoint
+   * instead of any of the internal range/rate/fixed-rate config. All those
+   * internal fields are ignored on the checkout side.
+   */
+  use_delivery_agent_charge?: boolean;
+  announcement?: string;
+  banner_mode?: "single" | "carousel";
+  carousel_banners?: string[];
 }
 
 export interface Order {
@@ -73,7 +96,7 @@ export interface Order {
   notes?: string | null;
   tableNumber?: number | null;
   qrId?: string | null;
-  status: "pending" | "completed" | "cancelled";
+  status: "pending" | "completed" | "cancelled" | "preparing" | "accepted" | "food_ready" | "dispatched" | "in_transit";
   partnerId: string;
   display_id?: string;
   status_history?: OrderStatusStorage;
@@ -81,14 +104,36 @@ export interface Order {
     gst_percentage?: number;
     currency?: string;
     store_name?: string;
+    store_banner?: string | null;
+    theme?: any;
     country?: string;
+    whatsapp_number?: string;
+    upi_id?: string;
+    show_payment_qr?: boolean;
+    feature_flags?: string | null;
+    petpooja_restaurant_id?: string | null;
+    geo_location?: {
+      type?: string;
+      coordinates?: [number, number];
+    } | string | null;
   };
+  delivery_agent?: {
+    provider?: string;
+    name?: string;
+    phone?: string;
+    location?: {
+      latitude?: number;
+      longitude?: number;
+      lastUpdated?: string;
+    };
+  } | null;
   phone?: string | null;
   userId?: string;
   user?: {
     phone?: string;
     name?: string;
     email?: string;
+    full_name?: string | null;
   };
   type?: "table_order" | "delivery" | "pos";
   deliveryAddress?: string | null;
@@ -107,15 +152,76 @@ export interface Order {
     phone?: string;
     email: string;
   };
+  delivery_boy_id?: string;
+  assigned_at?: string;
+  delivered_at?: string;
+  growjet_order_number?: string | null;
+  /** Hub-managed provider id. 'adloggs' is the first/only plugin currently. */
+  delivery_provider?: string | null;
+  /** External id returned by the provider plugin (e.g. Adloggs `order_uuid`). */
+  delivery_provider_order_id?: string | null;
+  /** Normalized state owned by delivery-agents-server. */
+  delivery_provider_state?:
+    | "pending"
+    | "assigned"
+    | "arrived_pickup"
+    | "picked_up"
+    | "out_for_delivery"
+    | "arrived_drop"
+    | "delivered"
+    | "cancelled"
+    | "rto_initiated"
+    | "rto_delivered"
+    | "booking"
+    | null;
+  delivery_provider_meta?: {
+    trackUrl?: string;
+    fee?: number;
+    distance?: number;
+    otps?: {
+      delivery_otp?: string | null;
+      pickup_otp?: string | null;
+      return_otp?: string | null;
+    };
+    rider_platform?: { name?: string; lsp_uniq_id?: string };
+    [k: string]: any;
+  } | null;
+  delivery_provider_last_event_at?: string | null;
+  delivery_boy?: {
+    id: string;
+    name: string;
+    phone: string;
+    current_lat?: number;
+    current_lng?: number;
+    location_updated_at?: string;
+  };
   tableName?: string | null;
   extraCharges?:
-    | {
-        name: string;
-        amount: number;
-        charge_type?: string;
-        id?: string;
-      }[]
-    | null;
+  | {
+    name: string;
+    amount: number;
+    charge_type?: string;
+    id?: string;
+  }[]
+  | null;
+  discounts?:
+  | {
+    id: string;
+    type: "percentage" | "flat";
+    value: number;
+    reason?: string;
+  }[]
+  | null;
+  is_paid?: boolean;
+  cashfree_payment_id?: string;
+  cancel_reason?: string | null;
+  cancelled_by?: "user" | "partner" | null;
+  review?: {
+    id: string;
+    rating: number;
+    comment: string | null;
+    created_at: string;
+  } | null;
 }
 
 export interface DeliveryInfo {
@@ -157,6 +263,8 @@ interface OrderState {
   deliveryCost: number | null;
   open_place_order_modal: boolean;
   setOpenPlaceOrderModal: (open: boolean) => void;
+  lastOrderPlacedAt: number;
+  notifyOrderPlaced: () => void;
   orderType: "takeaway" | "delivery" | null;
   setOrderType: (type: "takeaway" | "delivery") => void;
   setOpenDrawerBottom: (open: boolean) => void;
@@ -176,13 +284,17 @@ interface OrderState {
     gstIncluded?: number,
     extraCharges?:
       | {
-          name: string;
-          amount: number;
-          charge_type?: string;
-        }[]
+        name: string;
+        amount: number;
+        charge_type?: string;
+      }[]
       | null,
     deliveryCharge?: number,
-    notes?: string
+    notes?: string,
+    tableName?: string,
+    discounts?: { code: string; type: string; value: number; savings: number; pp_discount_id?: string; description?: string; terms_conditions?: string; max_discount_amount?: number; min_order_value?: number; discount_on_total?: boolean; discount_order_types?: string; valid_days?: string; applicable_on?: string; rank?: number; freebie_item_count?: number; freebie_item_ids?: string; freebie_item_names?: string; freebie_items?: { id: string; name: string; price: number; pp_id?: string; category?: any }[] } | null,
+    customerName?: string,
+    customerPhone?: string,
   ) => Promise<Order | null>;
   getCurrentOrder: () => HotelOrderState;
   fetchOrderOfPartner: (partnerId: string) => Promise<Order[] | null>;
@@ -213,6 +325,13 @@ interface OrderState {
     status: OrderStatusHistoryTypes,
     orders: Order[]
   ) => Promise<void>;
+  updateOrderPaymentMethod: (
+    orderId: string,
+    paymentMethod: string,
+    orders: Order[],
+    setOrders: (orders: Order[]) => void
+  ) => Promise<void>;
+  setPartnerOrders: (orders: Order[]) => void;
 }
 
 const useOrderStore = create(
@@ -236,6 +355,8 @@ const useOrderStore = create(
       open_drawer_bottom: false,
       open_place_order_modal: false,
       orderType: null,
+      lastOrderPlacedAt: 0,
+      notifyOrderPlaced: () => set({ lastOrderPlacedAt: Date.now() }),
 
       setOrderType: (type: "takeaway" | "delivery") => {
         set({ orderType: type });
@@ -248,6 +369,7 @@ const useOrderStore = create(
       },
       setDeliveryCost: (cost: number | null) => set({ deliveryCost: cost }),
       setOpenDrawerBottom: (open: boolean) => set({ open_drawer_bottom: open }),
+      setPartnerOrders: (orders: Order[]) => set({ partnerOrders: orders }),
 
       updateOrderStatusHistory: async (
         orderId: string,
@@ -300,7 +422,9 @@ const useOrderStore = create(
             }
           );
 
-          await Notification.user.sendOrderStatusNotification(order, status);
+          const { userData: authData } = useAuthStore.getState();
+          const storeName = authData && 'store_name' in authData ? authData.store_name : undefined;
+          await Notification.user.sendOrderStatusNotification(order, status, storeName);
 
           if (response.errors) {
             throw new Error(
@@ -311,9 +435,9 @@ const useOrderStore = create(
           const updatedOrders = orders.map((o) =>
             o.id === orderId
               ? {
-                  ...o,
-                  status_history: updatedStatusHistory,
-                }
+                ...o,
+                status_history: updatedStatusHistory,
+              }
               : o
           );
 
@@ -331,7 +455,7 @@ const useOrderStore = create(
       updateOrderStatus: async (
         orders: Order[],
         orderId: string,
-        newStatus: "completed" | "cancelled" | "pending",
+        newStatus: "completed" | "cancelled" | "pending" | "accepted" | "food_ready" | "dispatched" | "in_transit",
         setOrders: (orders: Order[]) => void
       ) => {
         const userData = useAuthStore.getState().userData;
@@ -375,14 +499,51 @@ const useOrderStore = create(
             }
           }
 
-          if (newStatus === "cancelled") {
+          // Send order status notification to user (fire-and-forget, never block order)
+          try {
             const order = orders.find((o) => o.id === orderId);
             if (order) {
+              const { userData: authData2 } = useAuthStore.getState();
+              const storeName2 = authData2 && 'store_name' in authData2 ? authData2.store_name : undefined;
               await Notification.user.sendOrderStatusNotification(
                 order,
-                newStatus
+                newStatus,
+                storeName2
               );
             }
+          } catch (notifError) {
+            console.error("Notification failed (order still updated):", notifError);
+          }
+
+          // Delivery-agents-server hooks. Gated by partner.feature_flags.delivery_agent.
+          // Only fires for true delivery orders (type === "delivery" with a non-empty
+          // delivery_address). Takeaway orders are stored as type="delivery" with a null
+          // address from the POS, and dine-in/pos orders use type="pos" — both skipped.
+          // Fire-and-forget — must NEVER block the local Hasura mutation.
+          // Growjet partners (feature_flags.growjet_delivery) are untouched here:
+          // Growjet still fires from pp_menu_insert.markFoodReady, not from this path.
+          try {
+            const features = getFeatures((userData as any)?.feature_flags || null);
+            const order = orders.find((o) => o.id === orderId);
+            const isRealDelivery =
+              order?.type === "delivery" &&
+              typeof order?.deliveryAddress === "string" &&
+              order.deliveryAddress.trim().length > 0;
+
+            if (features.delivery_agent.access && features.delivery_agent.enabled && isRealDelivery) {
+              if (newStatus === "accepted") {
+                dispatchDeliveryAgent(orderId).then((r) => {
+                  if (!r.ok) console.warn(`[delivery-agent] dispatch failed: ${r.message}`);
+                }).catch((e) => console.warn("[delivery-agent] dispatch threw:", e));
+              } else if (newStatus === "cancelled") {
+                cancelDeliveryAgent(orderId, "Cancelled from admin dashboard").then((r) => {
+                  // 404 here means the order was never dispatched via this server — fine.
+                  if (!r.ok && r.status !== 404) console.warn(`[delivery-agent] cancel failed: ${r.message}`);
+                }).catch((e) => console.warn("[delivery-agent] cancel threw:", e));
+              }
+            }
+          } catch (e) {
+            console.warn("[delivery-agent] hook setup failed:", e);
           }
 
           const updatedOrders = orders.map((order) =>
@@ -394,6 +555,37 @@ const useOrderStore = create(
         } catch (error) {
           console.error(error);
           toast.error(`Failed to update order status`);
+        }
+      },
+
+      updateOrderPaymentMethod: async (
+        orderId: string,
+        paymentMethod: string,
+        orders: Order[],
+        setOrders: (orders: Order[]) => void
+      ) => {
+        try {
+          const response = await fetchFromHasura(
+            `mutation UpdateOrderPaymentMethod($orderId: uuid!, $paymentMethod: String!) {
+                update_orders_by_pk(pk_columns: {id: $orderId}, _set: {payment_method: $paymentMethod}) {
+                  id
+                  payment_method
+                }
+              }`,
+            { orderId, paymentMethod }
+          );
+
+          if (response.errors) throw new Error(response.errors[0].message);
+
+          const updatedOrders = orders.map((order) =>
+            order.id === orderId ? { ...order, payment_method: paymentMethod as any } : order
+          );
+
+          setOrders(updatedOrders);
+          toast.success("Payment method updated");
+        } catch (error) {
+          console.error(error);
+          toast.error("Failed to update payment method");
         }
       },
 
@@ -426,12 +618,19 @@ const useOrderStore = create(
               delivery_location: order.delivery_location,
               partnerId: order.partner_id,
               partner: order.partner,
+              display_id: order.display_id,
               notes: order.notes || null,
               userId: order.user_id,
               gstIncluded: order.gst_included,
               tableName: order.qr_code?.table_name || order.table_name || null,
               extraCharges: order.extra_charges || [], // Handle null case
+              discounts: order.discounts || [], // Handle null case
               delivery_charge: order.delivery_charge, // Include delivery_charge
+              is_paid: order.is_paid || false,
+              cashfree_payment_id: order.cashfree_payment_id || null,
+              delivery_provider: order.delivery_provider ?? null,
+              delivery_provider_state: order.delivery_provider_state ?? null,
+              delivery_provider_meta: order.delivery_provider_meta ?? null,
               user: order.user,
               items: order.order_items.map((i: any) => ({
                 id: i.item.id,
@@ -439,7 +638,16 @@ const useOrderStore = create(
                 name: i.item?.name || "Unknown",
                 price: i.item?.offers?.[0]?.offer_price || i.item?.price || 0,
                 category: i.item?.category,
+                is_freebie: i.item?.is_freebie || false,
               })),
+              review: order.reviews?.[0]
+                ? {
+                    id: order.reviews[0].id,
+                    rating: order.reviews[0].rating,
+                    comment: order.reviews[0].comment,
+                    created_at: order.reviews[0].created_at,
+                  }
+                : null,
             }));
 
             if (allOrders) {
@@ -464,7 +672,7 @@ const useOrderStore = create(
         }
 
         if (!partnerId) {
-          return () => {};
+          return () => { };
         }
 
         return subscribeToHasura({
@@ -491,20 +699,11 @@ const useOrderStore = create(
         const { userData } = useAuthStore.getState();
 
         if (!userData?.id) {
-          return () => {};
+          return () => { };
         }
 
         const now = new Date();
-        const todayStart = new Date(
-          now.getFullYear(),
-          now.getMonth(),
-          now.getDate()
-        );
-        const todayEnd = new Date(
-          now.getFullYear(),
-          now.getMonth(),
-          now.getDate() + 1
-        );
+        const todayStart = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
         return subscribeToHasura({
           query: paginatedOrdersSubscription,
@@ -513,7 +712,6 @@ const useOrderStore = create(
             limit,
             offset,
             today_start: todayStart.toISOString(),
-            today_end: todayEnd.toISOString(),
           },
           onNext: (data) => {
             if (data?.data?.orders) {
@@ -532,7 +730,7 @@ const useOrderStore = create(
         const { userData } = useAuthStore.getState();
 
         if (!userData?.id) {
-          return () => {};
+          return () => { };
         }
 
         return subscribeToHasura({
@@ -807,7 +1005,7 @@ const useOrderStore = create(
           if (deleteItemsResponse.errors) {
             throw new Error(
               deleteItemsResponse.errors[0]?.message ||
-                "Failed to delete order items"
+              "Failed to delete order items"
             );
           }
 
@@ -884,13 +1082,23 @@ const useOrderStore = create(
         gstIncluded?: number,
         extraCharges?:
           | {
-              name: string;
-              amount: number;
-              charge_type?: string;
-            }[]
+            name: string;
+            amount: number;
+            charge_type?: string;
+          }[]
           | null,
         deliveryCharge?: number,
-        notes?: string
+        notes?: string,
+        tableName?: string,
+        discounts?: { code: string; type: string; value: number; savings: number; pp_discount_id?: string; description?: string; terms_conditions?: string; max_discount_amount?: number; min_order_value?: number; discount_on_total?: boolean; discount_order_types?: string; valid_days?: string; applicable_on?: string; rank?: number; freebie_item_count?: number; freebie_item_ids?: string; freebie_item_names?: string; freebie_items?: { id: string; name: string; price: number; pp_id?: string; category?: any }[] } | null,
+        customerName?: string,
+        /**
+         * Phone to write to `orders.phone`. Lets the checkout modal pass a
+         * per-order receiver phone (e.g. V2's address form `receiverPhone`)
+         * without forcing it to mutate `users.phone`. Falls back to the
+         * authenticated user's phone when not provided.
+         */
+        customerPhone?: string,
       ) => {
         try {
           const state = get();
@@ -950,7 +1158,7 @@ const useOrderStore = create(
           }
 
           // Add delivery charge if applicable
-          if (type === "delivery" && deliveryCharge && deliveryCharge > 0) {
+          if (type === "delivery" && deliveryCharge && deliveryCharge > 0 && !hotelData?.delivery_rules?.hide_delivery_charge) {
             exCharges.push({
               name: "Delivery Charge",
               amount: deliveryCharge,
@@ -970,7 +1178,8 @@ const useOrderStore = create(
             0
           );
 
-          const grandTotal = subtotal + (gstIncluded || 0) + totalExtraCharges;
+          const discountSavings = discounts?.savings || 0;
+          const grandTotal = Math.max(0, subtotal + (gstIncluded || 0) + totalExtraCharges - discountSavings);
 
           const getNextDisplayOrderNumber = await getNextOrderNumber(
             hotelData.id
@@ -978,11 +1187,188 @@ const useOrderStore = create(
 
           const orderId = uuidv4();
 
+          const isTakeaway = state.orderType === "takeaway";
+
+          // PetPooja Order Push Logic
+          if (hotelData.petpooja_restaurant_id) {
+            const petpoojaOrder: Order = {
+              id: orderId,
+              items: currentOrder.items,
+              totalPrice: grandTotal,
+              createdAt,
+              tableNumber: tableNumber || null,
+              qrId: validQrId,
+              status: "pending",
+              partnerId: hotelData.id,
+              userId: userData.id,
+              user: {
+                phone: userData.phone || "N/A",
+                full_name: customerName || (userData as any).full_name || null,
+              },
+              gstIncluded,
+              extraCharges: exCharges,
+              type,
+              deliveryAddress:
+                type === "delivery" && !isTakeaway ? state.userAddress : null,
+              notes: notes || null,
+              display_id: getNextDisplayOrderNumber.toString(),
+              tableName: tableName || null,
+            };
+
+            const payload = {
+              id: orderId,
+              short_id: orderId?.slice(0, 8),
+              total_price: grandTotal,
+              created_at: createdAt,
+              table_number: tableNumber || null,
+              qr_id: validQrId,
+              status: "pending",
+              partner_id: hotelData.id,
+              user_id: userData.id,
+              user: {
+                phone: userData.phone || "N/A",
+                full_name: customerName || (userData as any).full_name || null,
+              },
+              type,
+              delivery_address:
+                type === "delivery" && !isTakeaway
+                  ? sanitizePrintText(state.userAddress)
+                  : null,
+              phone: (customerPhone?.trim() || userData.phone || null),
+              customer_name: customerName || (userData as any).full_name || null,
+              notes: notes || null,
+              payment_status: "pending",
+              gst_included: gstIncluded || 0,
+              extra_charges: exCharges,
+              delivery_location:
+                type === "delivery" && !isTakeaway
+                  ? {
+                    type: "Point",
+                    coordinates: [
+                      state.coordinates?.lng || 0,
+                      state.coordinates?.lat || 0,
+                    ],
+                  }
+                  : null,
+              orderedby: userData.id,
+              status_history: null,
+              captain_id: null,
+              payment_details: null,
+              display_id: getNextDisplayOrderNumber.toString(),
+              table_name: tableName || null,
+              payment_method: "cash",
+              petpooja_restaurant_id: hotelData.petpooja_restaurant_id,
+              discounts: discounts ? [{
+                code: discounts.code,
+                type: discounts.type,
+                value: discounts.value,
+                savings: discounts.savings,
+                pp_discount_id: discounts.pp_discount_id || null,
+                description: discounts.description || null,
+                terms_conditions: discounts.terms_conditions || null,
+                max_discount_amount: discounts.max_discount_amount || null,
+                min_order_value: discounts.min_order_value || null,
+                discount_on_total: discounts.discount_on_total ?? true,
+                discount_order_types: discounts.discount_order_types || null,
+                valid_days: discounts.valid_days || null,
+                applicable_on: discounts.applicable_on || null,
+                rank: discounts.rank || null,
+                freebie_item_count: discounts.freebie_item_count || null,
+                freebie_item_ids: discounts.freebie_item_ids || null,
+                freebie_item_names: discounts.freebie_item_names || null,
+              }] : [],
+              items: [
+                ...currentOrder.items.map((item) => ({
+                  id: uuidv4(),
+                  order_id: orderId,
+                  menu_id: item.id.split("|")[0],
+                  quantity: item.quantity,
+                  variant: item.variantSelections?.[0] ? {
+                    id: item.variantSelections?.[0]?.id,
+                    name: item.variantSelections?.[0]?.name,
+                  } : null,
+                  item: {
+                    id: item.id,
+                    name: item.name,
+                    price: item.price,
+                    offers: item.offers,
+                    category: item.category,
+                    pp_id: item.pp_id,
+                  },
+                  created_at: createdAt,
+                })),
+                ...(discounts?.type === "freebie" && discounts.freebie_items?.length
+                  ? discounts.freebie_items.map((fi) => ({
+                      id: uuidv4(),
+                      order_id: orderId,
+                      menu_id: fi.id,
+                      quantity: discounts.freebie_item_count || 1,
+                      variant: null,
+                      item: {
+                        id: fi.id,
+                        name: fi.name,
+                        price: fi.price,
+                        offers: [],
+                        category: fi.category || null,
+                        pp_id: fi.pp_id || null,
+                        is_freebie: true,
+                      },
+                      created_at: createdAt,
+                    }))
+                  : []),
+              ],
+            };
+
+            try {
+              const response = await fetch(`${process.env.NEXT_PUBLIC_PETPOOJA_BACKEND_URL}/api/webhook/push-order`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify(payload),
+              });
+
+              if (!response.ok) {
+                const errorData = await response.text();
+                throw new Error(
+                  `Failed to place order: ${response.statusText}. ${errorData}`
+                );
+              }
+            } catch (error) {
+              console.error("Failed to push order to PetPooja webhook", error);
+              throw error;
+            }
+
+            // Update state
+            set((state) => ({
+              ...state,
+              hotelOrders: {
+                ...state.hotelOrders,
+                [state.hotelId!]: {
+                  items: [],
+                  totalPrice: 0,
+                  order: petpoojaOrder,
+                  orderId: null,
+                  coordinates: null,
+                },
+              },
+              order: petpoojaOrder,
+              items: [],
+              orderId: null,
+              totalPrice: 0,
+            }));
+
+            // await Notification.partner.sendOrderNotification(petpoojaOrder); // Skip this too as per instructions? "dont send whatsapp messaage" usually refers to user -> host WA. Notification.partner might be internal. I'll keep it commented out or skipped based on "dont send whatsapp message". Instructions said "dont send whatsapp messaage". 
+
+            // return petpoojaOrder;
+          }
+
           // Create order in database
           const orderResponse = await fetchFromHasura(
             createOrderWithItemsMutation,
             {
               id: orderId,
+              short_id: orderId?.slice(0, 8),
               totalPrice: grandTotal,
               gst_included: gstIncluded,
               extra_charges: exCharges.length > 0 ? exCharges : null,
@@ -993,30 +1379,52 @@ const useOrderStore = create(
               userId: userData.id,
               type,
               status: "pending",
-              delivery_address: type === "delivery" ? state.userAddress : null,
+              delivery_address:
+                type === "delivery" && !isTakeaway
+                  ? sanitizePrintText(state.userAddress)
+                  : null,
               delivery_location:
-                type === "delivery"
+                type === "delivery" && !isTakeaway
                   ? {
-                      type: "Point",
-                      coordinates: [
-                        state.coordinates?.lng || 0,
-                        state.coordinates?.lat || 0,
-                      ],
-                    }
+                    type: "Point",
+                    coordinates: [
+                      state.coordinates?.lng || 0,
+                      state.coordinates?.lat || 0,
+                    ],
+                  }
                   : null,
               notes: notes || null,
               display_id: getNextDisplayOrderNumber.toString(),
-              orderItems: currentOrder.items.map((item) => ({
-                menu_id: item.id.split("|")[0],
-                quantity: item.quantity,
-                item: {
-                  id: item.id,
-                  name: item.name,
-                  price: item.price,
-                  offers: item.offers,
-                  category: item.category,
-                },
-              })),
+              discounts: discounts ? [discounts] : null,
+              source: "customer",
+              orderItems: [
+                ...currentOrder.items.map((item) => ({
+                  menu_id: item.id.split("|")[0],
+                  quantity: item.quantity,
+                  item: {
+                    id: item.id,
+                    name: item.name,
+                    price: item.price,
+                    offers: item.offers,
+                    category: item.category,
+                    ...(item.tax_inclusive && { tax_inclusive: true }),
+                  },
+                })),
+                ...(discounts?.type === "freebie" && discounts.freebie_items?.length
+                  ? discounts.freebie_items.map((fi) => ({
+                      menu_id: fi.id,
+                      quantity: discounts.freebie_item_count || 1,
+                      item: {
+                        id: fi.id,
+                        name: fi.name,
+                        price: fi.price,
+                        offers: [],
+                        category: fi.category || null,
+                        is_freebie: true,
+                      },
+                    }))
+                  : []),
+              ],
             }
           );
 
@@ -1039,9 +1447,11 @@ const useOrderStore = create(
             userId: userData.id,
             user: {
               phone: userData.phone || "N/A",
+              full_name: customerName || (userData as any).full_name || null,
             },
             gstIncluded,
             extraCharges: exCharges,
+            discounts: discounts ? [discounts] as any : [],
           };
 
           // Update state
@@ -1063,7 +1473,25 @@ const useOrderStore = create(
             totalPrice: 0,
           }));
 
-          await Notification.partner.sendOrderNotification(newOrder);
+          if (!hotelData.petpooja_restaurant_id) {
+            try {
+              await Notification.partner.sendOrderNotification(newOrder);
+            } catch (notifError) {
+              console.error("Partner notification failed (order still placed):", notifError);
+            }
+          }
+
+          // // Send WhatsApp order placed template (only if feature flag enabled)
+          // const features = getFeatures(hotelData.feature_flags || null);
+          // if (features.whatsappnotifications.access && features.whatsappnotifications.enabled) {
+          //   try {
+          //     const partnerPhone = `${hotelData.country_code || "+91"}${hotelData.phone}`;
+          //     await Notification.user.sendWhatsAppOrderPlaced(newOrder, hotelData.store_name, partnerPhone);
+          //   } catch (e) {
+          //     console.error("WhatsApp order placed notification failed:", e);
+          //   }
+          // }
+
           return newOrder;
         } catch (error) {
           console.error("Order placement error:", error);
@@ -1098,6 +1526,7 @@ const useOrderStore = create(
                 gst_included
                 display_id
                 extra_charges
+                discounts
                 phone
                 user_id
                 orderedby
@@ -1106,6 +1535,13 @@ const useOrderStore = create(
                   table_name
                 }
                 table_name
+                growjet_order_number
+                delivery_agent
+                delivery_provider
+                delivery_provider_order_id
+                delivery_provider_state
+                delivery_provider_meta
+                delivery_provider_last_event_at
                 captainid {
                   id
                   name
@@ -1155,10 +1591,10 @@ const useOrderStore = create(
             // Ensure captain data is properly structured
             const captainData = order.captainid
               ? {
-                  id: order.captainid.id,
-                  name: order.captainid.name,
-                  email: order.captainid.email,
-                }
+                id: order.captainid.id,
+                name: order.captainid.name,
+                email: order.captainid.email,
+              }
               : null;
 
             return {
@@ -1176,6 +1612,7 @@ const useOrderStore = create(
               delivery_location: order.delivery_location,
               gstIncluded: order.gst_included,
               extraCharges: order.extra_charges || [],
+              discounts: order.discounts || [],
               delivery_charge: order.delivery_charge,
               status_history: order.status_history,
               userId: order.user_id,
@@ -1185,6 +1622,17 @@ const useOrderStore = create(
               captain_id: order.captain_id,
               tableName: order.qr_code?.table_name || order.table_name || null,
               captain: captainData, // Use the properly structured captain data
+              delivery_boy_id: order.delivery_boy_id,
+              assigned_at: order.assigned_at,
+              delivered_at: order.delivered_at,
+              delivery_boy: order.delivery_boy,
+              growjet_order_number: order.growjet_order_number,
+              delivery_agent: order.delivery_agent,
+              delivery_provider: order.delivery_provider,
+              delivery_provider_order_id: order.delivery_provider_order_id,
+              delivery_provider_state: order.delivery_provider_state,
+              delivery_provider_meta: order.delivery_provider_meta,
+              delivery_provider_last_event_at: order.delivery_provider_last_event_at,
               items: order.order_items.map((i: any) => ({
                 id: i.menu?.id,
                 quantity: i.quantity,
@@ -1192,6 +1640,7 @@ const useOrderStore = create(
                 price: i.item?.price || i.menu?.price || 0,
                 category: i.menu?.category,
                 stocks: i.menu?.stocks,
+                is_freebie: i.item?.is_freebie || false,
               })),
             };
           });
@@ -1226,13 +1675,16 @@ const useOrderStore = create(
     }),
     {
       name: "order-storage",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => getSafeStorage()),
+      partialize: (state) => {
+        const { orderType: _orderType, ...rest } = state as any;
+        return rest;
+      },
     }
   )
 );
 
 function transformOrderFromHasura(order: any): Order {
-  console.log("Order recived for transformation" , order)
   return {
     id: order.id,
     items: order.order_items.map((item: any) => ({
@@ -1245,6 +1697,7 @@ function transformOrderFromHasura(order: any): Order {
       description: item.menu?.description || "",
       is_top: item.menu?.is_top || false,
       is_available: item.menu?.is_available || true,
+      is_freebie: item.item?.is_freebie || false,
     })),
     totalPrice: order.total_price || 0,
     createdAt: order.created_at,
@@ -1268,9 +1721,23 @@ function transformOrderFromHasura(order: any): Order {
     delivery_charge: order.delivery_charge || null,
     delivery_location: order.delivery_location,
     order_number: order.order_number,
+    discounts: order.discounts || [],
     captain_id: order.captain_id,
     captain: order.captainid,
+    delivery_boy_id: order.delivery_boy_id,
+    assigned_at: order.assigned_at,
+    delivered_at: order.delivered_at,
+    delivery_boy: order.delivery_boy,
+    growjet_order_number: order.growjet_order_number,
+    delivery_agent: order.delivery_agent,
+    delivery_provider: order.delivery_provider,
+    delivery_provider_order_id: order.delivery_provider_order_id,
+    delivery_provider_state: order.delivery_provider_state,
+    delivery_provider_meta: order.delivery_provider_meta,
+    delivery_provider_last_event_at: order.delivery_provider_last_event_at,
     extraCharges: order.extra_charges,
+    is_paid: order.is_paid || false,
+    cashfree_payment_id: order.cashfree_payment_id || null,
   };
 }
 

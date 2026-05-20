@@ -1,80 +1,98 @@
-// app/hotels/sitemap.ts
 import { MetadataRoute } from "next";
 import { fetchFromHasura } from "@/lib/hasuraClient";
-import { getAllPartnersQuery } from "@/api/partners";
-import { Partner } from "@/store/authStore";
 
-const BASE_URL = "https://www.cravings.live";
-const ITEMS_PER_SITEMAP = 5000; // Adjust based on your needs
+const BASE_URL = "https://menuthere.com";
 
-export async function generateSitemaps() {
-  // Get total count of active partners
-  const data = await fetchFromHasura(getAllPartnersQuery, {
-    limit: 1,
-    offset: 0,
-  });
+// Slugs that indicate test/placeholder accounts — exclude from sitemap
+const TEST_SLUGS = new Set(["sample", "newtest", "test", "demo", "testhotel", "new", "testingonboarding"]);
 
-  const totalCount = data.partners_aggregate.aggregate.count;
-  const sitemapCount = Math.ceil(totalCount / ITEMS_PER_SITEMAP);
+const getPartnersWithUsername = `
+  query GetPartnersWithUsername {
+    partners(where: {status: {_eq: "active"}, username: {_is_null: false, _neq: ""}}) {
+      username
+    }
+  }
+`;
 
-  return Array.from({ length: sitemapCount }, (_, i) => ({ id: i }));
-}
+const getPublishedBlogPosts = `
+  query GetPublishedBlogPosts {
+    blog_posts(where: {status: {_eq: "published"}}, order_by: {published_at: desc}) {
+      slug
+      published_at
+    }
+  }
+`;
 
-export default async function sitemap({
-  id,
-}: {
-  id: number;
-}): Promise<MetadataRoute.Sitemap> {
-  const offset = id * ITEMS_PER_SITEMAP;
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  // Fetch active partners that have a username set
+  let hotelEntries: MetadataRoute.Sitemap = [];
+  try {
+    const data = await fetchFromHasura(getPartnersWithUsername);
+    const partners: { username: string }[] = data?.partners || [];
 
-  // Fetch partners for this sitemap chunk
-  const data = await fetchFromHasura(getAllPartnersQuery, {
-    limit: ITEMS_PER_SITEMAP,
-    offset: offset,
-  });
+    hotelEntries = partners
+      .filter((partner) => {
+        const slug = partner.username.toLowerCase().trim();
+        return !TEST_SLUGS.has(slug) && slug.length > 1;
+      })
+      .map((partner) => ({
+        url: `${BASE_URL}/${partner.username}`,
+        lastModified: new Date("2026-02-22"),
+      }));
+  } catch (error) {
+    console.error("Failed to fetch partners for sitemap:", error);
+  }
 
-  // Static pages
-  const staticPages = [
-    // Main hotels page
-    {
-      url: `${BASE_URL}/hotels`,
-      lastModified: new Date(),
-      changeFrequency: "weekly" as const,
-      priority: 0.9,
-    },
-    // Offers page
-    {
-      url: `${BASE_URL}/offers`,
-      lastModified: new Date(),
-      changeFrequency: "weekly" as const,
-      priority: 0.8,
-    },
-    // Explore page
-    {
-      url: `${BASE_URL}/explore`,
-      lastModified: new Date(),
-      changeFrequency: "weekly" as const,
-      priority: 0.8,
-    },
+  // Fetch published blog posts
+  let blogEntries: MetadataRoute.Sitemap = [];
+  try {
+    const data = await fetchFromHasura(getPublishedBlogPosts);
+    const posts: { slug: string; published_at: string }[] = data?.blog_posts || [];
 
+    blogEntries = posts.map((post) => ({
+      url: `${BASE_URL}/blog/${post.slug}`,
+      lastModified: new Date(post.published_at),
+    }));
+  } catch (error) {
+    console.error("Failed to fetch blog posts for sitemap:", error);
+  }
+
+  const staticDate = new Date("2026-02-22");
+
+  return [
+    // Home
+    { url: BASE_URL, lastModified: staticDate },
+    // Get Started — conversion page
+    { url: `${BASE_URL}/get-started`, lastModified: staticDate },
+    // Pricing — TEMPORARILY REMOVED for iOS App Store review (Guideline 3.1.1 - IAP). Re-enable after approval.
+    // { url: `${BASE_URL}/pricing`, lastModified: staticDate },
+    // Solutions - Featured
+    { url: `${BASE_URL}/solutions/google-business`, lastModified: staticDate },
+    // Solutions - Roles
+    { url: `${BASE_URL}/solutions/owners`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/agencies`, lastModified: staticDate },
+    // Solutions - Industries
+    { url: `${BASE_URL}/solutions/restaurants`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/cafes`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/bakeries`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/cloud-kitchens`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/hotels`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/food-trucks`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/bars`, lastModified: staticDate },
+    { url: `${BASE_URL}/solutions/catering`, lastModified: staticDate },
+    // Comparisons
+    { url: `${BASE_URL}/compare`, lastModified: staticDate },
+    { url: `${BASE_URL}/compare/menuthere-vs-mydigimenu`, lastModified: staticDate },
+    { url: `${BASE_URL}/compare/menuthere-vs-yumm`, lastModified: staticDate },
+    { url: `${BASE_URL}/compare/menuthere-vs-thedigitalmenu`, lastModified: staticDate },
+    { url: `${BASE_URL}/compare/menuthere-vs-menutiger`, lastModified: staticDate },
+    // Resources
+    { url: `${BASE_URL}/help-center`, lastModified: staticDate },
+    { url: `${BASE_URL}/download-app`, lastModified: staticDate },
+    // Blog
+    { url: `${BASE_URL}/blog`, lastModified: staticDate },
+    ...blogEntries,
+    // Restaurant pages — only partners with a username, served at /{username}
+    ...hotelEntries,
   ];
-
-  // Generate partner URLs in the format /hotels/partner.store_name/partner.id
-  const partnerPages = data.partners.map((partner: Partner) => {
-    // Clean the store_name for URL (remove special chars, spaces, etc.)
-    const cleanStoreName = partner.store_name
-      .replace(/[^\w\s-]/g, '') // Remove special characters
-      .replace(/\s+/g, '-')     // Replace spaces with hyphens
-      .replace(/-+/g, '-')      // Replace multiple hyphens with single
-      .trim();
-
-    return {
-      url: `${BASE_URL}/hotels/${cleanStoreName}/${partner.id}`,
-      lastModified: new Date(), // Or use partner.updated_at if available
-      changeFrequency: "weekly" as const,
-      priority: 0.9,
-    };
-  });
-
-  return [...staticPages, ...partnerPages];
 }

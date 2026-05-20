@@ -1,6 +1,7 @@
 import ShopClosedModalWarning from "@/components/admin/ShopClosedModalWarning";
-import React from "react";
+import React, { useState } from "react";
 import HotelBanner from "./HotelBanner";
+import LocationHeader from "../../LocationHeader";
 import DescriptionWithTextBreak from "@/components/DescriptionWithTextBreak";
 import ThemeChangeButton, { ThemeConfig } from "../../ThemeChangeButton";
 import SocialLinkList from "@/components/SocialLinkList";
@@ -11,6 +12,7 @@ import MenuItemsList from "./MenuItemsList_v2";
 import PopularItemsList from "./PopularItemsList";
 import OrderDrawer from "../../OrderDrawer";
 import RateThis from "@/components/RateThis";
+import { applyVisibilityState } from "@/lib/visibility";
 import { Styles } from "@/screens/HotelMenuPage_v2";
 import {
   HotelData,
@@ -20,7 +22,6 @@ import {
 import { Offer } from "@/store/offerStore_hasura";
 import { Category } from "@/store/categoryStore_hasura";
 import { QrGroup } from "@/app/admin/qr-management/page";
-import { useSearchParams } from "next/navigation";
 
 export interface DefaultHotelPageProps {
   styles: Styles;
@@ -39,8 +40,12 @@ export interface DefaultHotelPageProps {
   pathname: string;
   categories: Category[];
   setSelectedCategory: (category: string) => void;
+  selectedCategory?: string;
   qrGroup?: QrGroup | null;
   qrId?: string | null;
+  isOnFreePlan?: boolean;
+  hideOtherCategories?: boolean;
+  onShowStorefront?: () => void;
 }
 
 const Default = ({
@@ -57,13 +62,15 @@ const Default = ({
   pathname,
   categories,
   setSelectedCategory,
+  selectedCategory: selectedCategoryProp,
   qrGroup,
   qrId,
+  isOnFreePlan,
+  hideOtherCategories,
 }: DefaultHotelPageProps) => {
 
   const [isThemeDialogOpen, setIsThemeDialogOpen] = React.useState(false);
-  const searchParams = useSearchParams();
-  const selectedCategory = searchParams.get("cat") || "all";
+  const selectedCategory = selectedCategoryProp || "all";
 
   // Helper function to check if a menu item has an active offer
   const hasActiveOffer = (menuItemId: string) => {
@@ -72,25 +79,23 @@ const Default = ({
 
   // getCategoryItems logic (updated to match HotelMenuPage_v2)
   const getCategoryItems = (selectedCategory: string) => {
+    const tz = (hoteldata as any)?.timezone || "Asia/Kolkata";
+    const hideUnav = (hoteldata as any)?.hide_unavailable;
+    const applyVis = <T extends any>(arr: T[]): T[] =>
+      (arr.map((item) => applyVisibilityState(item as any, tz, undefined, hideUnav)).filter(Boolean) as T[]);
+
     if (selectedCategory === "all") {
-      return (
-        hoteldata?.menus.filter(
-          (item) =>
-            item.category.is_active === undefined ||
-            item.category.is_active === true
-        ) || []
-      );
+      return applyVis(hoteldata?.menus || []);
     }
-    
+
     // Handle the special "Offer" category
     if (selectedCategory === "Offer") {
-      const offeredItems = hoteldata?.menus.filter(
-        (item) =>
-          item.id && hasActiveOffer(item.id) &&
-          (item.category.is_active === undefined ||
-            item.category.is_active === true)
-      ) || [];
-      
+      const offeredItems = applyVis(
+        hoteldata?.menus.filter(
+          (item) => item.id && hasActiveOffer(item.id)
+        ) || []
+      );
+
       // Sort offered items with images first
       const sortedItems = [...offeredItems].sort((a, b) => {
         if (a.image_url.length && !b.image_url.length) return -1;
@@ -100,11 +105,10 @@ const Default = ({
       return sortedItems;
     }
 
-    const filteredItems = hoteldata?.menus.filter(
-      (item) =>
-        item.category.name === selectedCategory &&
-        (item.category.is_active === undefined ||
-          item.category.is_active === true)
+    const filteredItems = applyVis(
+      hoteldata?.menus.filter(
+        (item) => item.category.name === selectedCategory
+      ) || []
     );
     const sortedItems = [...filteredItems].sort((a, b) => {
       if (a.image_url.length && !b.image_url.length) return -1;
@@ -115,6 +119,14 @@ const Default = ({
   };
 
   const items = getCategoryItems(selectedCategory);
+
+  const searchableMenu = React.useMemo(() => {
+    const tz = (hoteldata as any)?.timezone || "Asia/Kolkata";
+    const hideUnav = (hoteldata as any)?.hide_unavailable;
+    return (hoteldata?.menus || [])
+      .map((item) => applyVisibilityState(item as any, tz, undefined, hideUnav))
+      .filter(Boolean) as any[];
+  }, [hoteldata]);
 
   return (
     <main
@@ -128,10 +140,26 @@ const Default = ({
       {/* Only show menu content when not in order placement view */}
       {!open_place_order_modal ? (
         <>
+          {/* Location Header (hide for QR scan / dine-in and when no ordering/delivery) */}
+          {tableNumber === 0 && (
+            getFeatures(hoteldata?.feature_flags as string)?.ordering.enabled ||
+            getFeatures(hoteldata?.feature_flags as string)?.delivery.enabled
+          ) && (
+            <LocationHeader
+              hoteldata={hoteldata}
+              styles={styles}
+              accent={styles.accent || "#ea580c"}
+              bannerError={false}
+              setBannerError={() => {}}
+            />
+          )}
+
           {/* shop closed modal */}
           <ShopClosedModalWarning
             hotelId={hoteldata?.id}
             isShopOpen={hoteldata?.is_shop_open}
+            partnerPhone={hoteldata?.phone ?? null}
+            partnerName={hoteldata?.store_name ?? null}
           />
 
           {/* top part  */}
@@ -169,8 +197,8 @@ const Default = ({
             </div>
 
             {/* right top button  */}
-            <div onClick={()=>setIsThemeDialogOpen(true)} className="absolute right-[8%] top-[20px] flex flex-col items-center gap-3">
-              {hoteldata?.id === auth?.id && (
+            <div onClick={() => setIsThemeDialogOpen(true)} className="absolute right-[8%] top-[20px] flex flex-col items-center gap-3">
+              {hoteldata?.id === auth?.id && !isOnFreePlan && (
                 <ThemeChangeButton isOpen={isThemeDialogOpen} hotelData={hoteldata} theme={theme} />
               )}
               <SocialLinkList
@@ -187,7 +215,9 @@ const Default = ({
               hotelData={hoteldata}
               currency={hoteldata?.currency}
               styles={styles}
-              menu={hoteldata.menus}
+              menu={searchableMenu}
+              tableNumber={tableNumber}
+              auth={auth}
             />
           </section>
 
@@ -225,7 +255,9 @@ const Default = ({
               hotelData={hoteldata}
               categories={categories}
               setSelectedCategory={setSelectedCategory}
+              selectedCategory={selectedCategory}
               tableNumber={tableNumber}
+              hideOtherCategories={hideOtherCategories}
             />
           </section>
         </>

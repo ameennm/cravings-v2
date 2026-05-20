@@ -2,11 +2,16 @@
 import { HotelData, HotelDataMenus } from "@/app/hotels/[...id]/page";
 import { Styles } from "@/screens/HotelMenuPage_v2";
 import React, { useEffect, useState, useRef } from "react";
-import Img from "../../../Img";
+// import Img from "../../../Img";
+
 import ItemDetailsModal from "./ItemDetailsModal";
 import DescriptionWithTextBreak from "../../../DescriptionWithTextBreak";
 import useOrderStore from "@/store/orderStore";
 import { getFeatures } from "@/lib/getFeatures";
+import { isWithinTimeWindow } from "@/lib/isWithinTimeWindow";
+import { formatPrice, requiresThreeDecimalPlaces } from "@/lib/constants";
+
+import { getTagColor } from "@/data/foodTags";
 
 const ItemCard = ({
   item,
@@ -46,6 +51,8 @@ const ItemCard = ({
   activeOffers?: any[];
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [showAllTags, setShowAllTags] = useState(false);
+
   const [showVariants, setShowVariants] = useState(false);
   const { addItem, items, decreaseQuantity, removeItem } = useOrderStore();
   const variantsRef = useRef<HTMLDivElement>(null);
@@ -83,14 +90,15 @@ const ItemCard = ({
   };
 
   // --- Feature Flags & Stock Logic ---
+  const _features = getFeatures(feature_flags || "");
+  const _deliveryRules = hotelData?.delivery_rules;
+  const _isDeliveryTimeOpen = _deliveryRules?.isDeliveryActive !== false &&
+    isWithinTimeWindow(_deliveryRules?.delivery_time_allowed);
+  const _isTakeawayTimeOpen = isWithinTimeWindow(_deliveryRules?.takeaway_time_allowed);
   const hasOrderingFeature =
-    getFeatures(feature_flags || "")?.ordering.enabled &&
-    (hotelData?.delivery_rules?.isDeliveryActive ?? true) &&
-    isWithinDeliveryTime();
+    _features?.ordering.enabled && (tableNumber !== 0 || _isTakeawayTimeOpen);
   const hasDeliveryFeature =
-    getFeatures(feature_flags || "")?.delivery.enabled && tableNumber === 0 &&
-    (hotelData?.delivery_rules?.isDeliveryActive ?? true) &&
-    isWithinDeliveryTime();
+    _features?.delivery.enabled && tableNumber === 0 && _isDeliveryTimeOpen;
 
   const hasStockFeature =
     getFeatures(feature_flags || "")?.stockmanagement?.enabled
@@ -165,6 +173,7 @@ const ItemCard = ({
           price: isUpcomingOffer ? offer.variant.price : offerPrice, // Use original price for upcoming offers, offer price for active offers
           variantSelections: [
             {
+              id: (offer.variant as any).id,
               name: offer.variant.name,
               price: offer.variant.price,
               quantity: 1,
@@ -200,6 +209,7 @@ const ItemCard = ({
       price: finalPrice,
       variantSelections: [
         {
+          id: variant.id,
           name: variant.name,
           price: variant.price,
           quantity: 1,
@@ -252,14 +262,30 @@ const ItemCard = ({
               className={`flex flex-col justify-center ${item.image_url ? "w-1/2" : "w-full"
                 } ${!isOrderable ? "opacity-50" : ""}`}
             >
-              <DescriptionWithTextBreak
-                showMore={false}
-                maxChars={35}
-                spanClassName="opacity-100"
-                className="capitalize text-xl font-bold"
-              >
-                {displayName || item.name}
-              </DescriptionWithTextBreak>
+              <div className="flex items-center gap-2">
+                {/* Veg/Non-Veg Indicator - only show if is_veg is not null */}
+                {item.is_veg !== null && item.is_veg !== undefined && (
+                  <div className="flex-shrink-0">
+                    {item.is_veg === false ? (
+                      <div className="w-5 h-5 border-2 border-red-600 flex items-center justify-center">
+                        <div className="w-3 h-3 rounded-full bg-red-600"></div>
+                      </div>
+                    ) : (
+                      <div className="w-5 h-5 border-2 border-green-600 flex items-center justify-center">
+                        <div className="w-3 h-3 rounded-full bg-green-600"></div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <DescriptionWithTextBreak
+                  showMore={false}
+                  maxChars={35}
+                  spanClassName="opacity-100"
+                  className="capitalize text-xl font-bold"
+                >
+                  {displayName || item.name}
+                </DescriptionWithTextBreak>
+              </div>
               {currency !== "🚫" && (
                 <div
                   style={{
@@ -289,23 +315,15 @@ const ItemCard = ({
                           <span className="text-sm font-bold">From </span>
                           <span>
                             {currency}{" "}
-                            {hotelData?.id ===
-                              "767da2a8-746d-42b6-9539-528b6b96ae09"
-                              ? item.variants
-                                ?.sort((a, b) => a?.price - b?.price)[0]
-                                ?.price?.toFixed(3) || item.price.toFixed(3)
-                              : item.variants?.sort(
-                                (a, b) => a?.price - b?.price
-                              )[0]?.price || item.price}
+                            {formatPrice(
+                              item.variants?.sort((a, b) => a?.price - b?.price)[0]?.price || item.price,
+                              hotelData?.id
+                            )}
                           </span>
                         </span>
                       ) : (
                         <span>
-                          {currency}{" "}
-                          {hotelData?.id ===
-                            "767da2a8-746d-42b6-9539-528b6b96ae09"
-                            ? item.price.toFixed(3)
-                            : item.price}
+                          {currency} {formatPrice(item.price, hotelData?.id)}
                         </span>
                       )}
                     </>
@@ -330,15 +348,16 @@ const ItemCard = ({
 
             {item.image_url && item.image_url.length > 0 && (
               <div className="w-[100px] h-[100px] relative rounded-3xl overflow-hidden flex-shrink-0">
-                <Img
+                <img
                   src={item.image_url.replace("+", "%2B")}
-                  alt={item.name}
-                  className={`object-cover w-full h-full ${!isOrderable ? "grayscale" : ""
+                  alt={`Best ${item.name} in ${hotelData?.location_details || hotelData?.district || hotelData?.country || 'town'}`}
+                  className={`object-cover ${!isOrderable ? "grayscale" : ""
                     }`}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
 
                 {!isOrderable && (
-                  <div className="absolute top-1/2 left-0 -translate-y-1/2 bg-red-500 text-white text-center text-sm font-semibold py-2 px-3 w-full">
+                  <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 bg-red-600 py-1.5 text-center text-xs font-extrabold uppercase tracking-wider text-white">
                     {!item.is_available ? "Unavailable" : "Out of Stock"}
                   </div>
                 )}
@@ -353,6 +372,35 @@ const ItemCard = ({
           >
             {item.description}
           </DescriptionWithTextBreak>
+
+          {/* Tags Display */}
+          {item.tags && item.tags.length > 0 && (
+            <div className="flex flex-wrap gap-2 mt-2">
+              {(showAllTags ? item.tags : item.tags.slice(0, 4)).map((tag, i) => (
+                <span
+                  key={i}
+                  className={`text-[10px] px-2 py-1 rounded-full border ${getTagColor(
+                    tag
+                  )}`}
+                >
+                  {tag}
+                </span>
+              ))}
+              {item.tags.length > 4 && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowAllTags(!showAllTags);
+                  }}
+                  className="text-[10px] px-2 py-1 rounded-full border bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200 transition-colors"
+                >
+                  {showAllTags ? "Show Less" : `+${item.tags.length - 4} more`}
+                </button>
+              )}
+            </div>
+          )}
+
+
 
           {/* Variants section with smooth height transition */}
           <div
@@ -416,11 +464,7 @@ const ItemCard = ({
                                 </div>
                               ) : (
                                 <>
-                                  {currency}{" "}
-                                  {hotelData?.id ===
-                                    "767da2a8-746d-42b6-9539-528b6b96ae09"
-                                    ? variant.price.toFixed(3)
-                                    : variant.price}
+                                  {currency} {formatPrice(variant.price, hotelData?.id)}
                                 </>
                               )}
                             </>
@@ -603,6 +647,8 @@ const ItemCard = ({
         currency={currency}
         hotelData={hotelData as HotelData}
       />
+
+
     </div>
   );
 };

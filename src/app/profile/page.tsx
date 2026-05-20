@@ -8,6 +8,7 @@ import {
   Pencil,
   Trash2,
   ArrowRight,
+  ArrowLeft,
   X,
   // Loader2,
   Share2,
@@ -22,8 +23,9 @@ import {
 import { useLocationStore } from "@/store/geolocationStore";
 import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import OfferLoadinPage from "@/components/OfferLoadinPage";
+import FullScreenLoader from "@/components/ui/FullScreenLoader";
 import {
   AlertDialog,
   AlertDialogTrigger,
@@ -39,7 +41,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { deleteFileFromS3, uploadFileToS3 } from "../actions/aws-s3";
 import { deleteUserMutation } from "@/api/auth";
-import { updatePartnerMutation } from "@/api/partners";
+import { updatePartner, updatePartnerMutation } from "@/api/partners";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import Link from "next/link";
 import { useClaimedOffersStore } from "@/store/claimedOfferStore_hasura";
@@ -116,19 +118,7 @@ interface CaptainOrder {
 import { countryCodes } from "@/utils/countryCodes";
 import { FaInstagram } from "react-icons/fa";
 
-const Currencies = [
-  { label: "INR", value: "₹" },
-  { label: "USD", value: "$" },
-  { label: "SR", value: "SR" },
-  { label: "AED", value: "AED" },
-  { label: "EUR", value: "€" },
-  { label: "GBP", value: "£" },
-  { label: "KWD", value: "د.ك" },
-  { label: "BHD", value: "د.ب" },
-  { label: "QAR", value: "ر.ق" },
-  { label: "OMR", value: "ر.ع." },
-  { label: "None", value: " " },
-];
+import Currencies from "@/data/currencies.json";
 
 export default function ProfilePage() {
   const { userData, loading: authLoading, signOut, setState } = useAuthStore();
@@ -150,8 +140,10 @@ export default function ProfilePage() {
   const [isShopOpen, setIsShopOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [upiId, setUpiId] = useState("");
+  const [showPaymentQr, setShowPaymentQr] = useState(false);
   const [isSaving, setIsSaving] = useState({
     upiId: false,
+    showPaymentQr: false,
     placeId: false,
     description: false,
     currency: false,
@@ -163,12 +155,14 @@ export default function ProfilePage() {
     deliveryRate: false,
     instaLink: false,
     gst: false,
+    fssaiLicenceNo: false,
     deliverySettings: false,
     countryCode: false,
     locationDetails: false,
   });
   const [isEditing, setIsEditing] = useState({
     upiId: false,
+    showPaymentQr: false,
     placeId: false,
     description: false,
     phone: false,
@@ -180,6 +174,7 @@ export default function ProfilePage() {
     deliveryRate: false,
     instaLink: false,
     gst: false,
+    fssaiLicenceNo: false,
     deliverySettings: false,
     locationDetails: false,
   });
@@ -189,6 +184,7 @@ export default function ProfilePage() {
     gst_percentage: 0,
     enabled: false,
   });
+  const [fssaiLicenceNo, setFssaiLicenceNo] = useState("");
   const [description, setDescription] = useState("");
   const [deliveryRules, setDeliveryRules] = useState<DeliveryRules>({
     delivery_radius: 5,
@@ -197,6 +193,7 @@ export default function ProfilePage() {
     is_fixed_rate: false,
     minimum_order_amount: 0,
     delivery_time_allowed: null,
+    takeaway_time_allowed: null,
     isDeliveryActive: true,
     needDeliveryLocation: true,
   });
@@ -239,6 +236,7 @@ export default function ProfilePage() {
   const [phone, setPhone] = useState("");
   const [locationDetails, setLocationDetails] = useState<string | null>(null);
   const [isApp, setIsApp] = useState(false);
+  const [hideUnavailable, setHideUnavailable] = useState(false);
 
   const isLoading = authLoading;
 
@@ -250,6 +248,7 @@ export default function ProfilePage() {
     if (userData?.role === "partner") {
       setBannerImage(userData.store_banner || null);
       setUpiId(userData.upi_id || "");
+      setShowPaymentQr(userData.show_payment_qr || false);
       setPlaceId(userData.place_id || "");
       setDescription(userData.description || "");
       setDeliveryRate(userData.delivery_rate || 0);
@@ -280,6 +279,7 @@ export default function ProfilePage() {
         gst_percentage: userData.gst_percentage || 0,
         enabled: (userData.gst_percentage || 0) > 0 ? true : false,
       });
+      setFssaiLicenceNo(userData.fssai_licence_no || "");
       setIsShopOpen(userData.is_shop_open);
 
       // Determine delivery mode based on existing data
@@ -305,6 +305,8 @@ export default function ProfilePage() {
           userData.delivery_rules?.minimum_order_amount || 0,
         delivery_time_allowed:
           userData.delivery_rules?.delivery_time_allowed || null,
+        takeaway_time_allowed:
+          userData.delivery_rules?.takeaway_time_allowed || null,
         isDeliveryActive: userData.delivery_rules?.isDeliveryActive ?? true,
         needDeliveryLocation:
           userData.delivery_rules?.needDeliveryLocation ?? true,
@@ -314,7 +316,9 @@ export default function ProfilePage() {
         longitude: userData?.geo_location?.coordinates?.[0] || 0,
       });
       setLocation(userData?.location || "");
+      setLocation(userData?.location || "");
       setLocationDetails(userData?.location_details || null);
+      setHideUnavailable(userData?.hide_unavailable || false);
     }
   }, [userData]);
 
@@ -421,8 +425,8 @@ export default function ProfilePage() {
                     typeof item.category === "string"
                       ? item.category
                       : item.category && "name" in item.category
-                      ? item.category.name
-                      : "",
+                        ? item.category.name
+                        : "",
                 },
               },
             })),
@@ -461,10 +465,10 @@ export default function ProfilePage() {
       userData?.role === "partner"
         ? userData?.name
         : userData?.role === "user"
-        ? userData?.full_name
-        : userData?.role === "superadmin"
-        ? "Super Admin"
-        : "Guest",
+          ? userData?.full_name
+          : userData?.role === "superadmin"
+            ? "Super Admin"
+            : "Guest",
     offersClaimed: claimedOffers.length || 0,
     restaurantsSubscribed: 0,
     claimedOffers: claimedOffers.map((offer) => ({
@@ -642,10 +646,7 @@ export default function ProfilePage() {
       return { ...prev, upiId: true };
     });
     try {
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: upiId,
-      });
+      await updatePartner(userData?.id, { upi_id: upiId });
       revalidateTag(userData?.id as string);
       setState({ upi_id: upiId });
       toast.success("UPI ID updated successfully!");
@@ -659,6 +660,34 @@ export default function ProfilePage() {
       );
     } finally {
       setIsSaving((prev) => ({ ...prev, upiId: false }));
+    }
+  };
+
+  const handleShowPaymentQrChange = async (checked: boolean) => {
+    if (!userData) return;
+
+    setIsSaving((prev) => ({ ...prev, showPaymentQr: true }));
+    try {
+      await updatePartner(userData?.id, {
+          show_payment_qr: checked,
+        });
+      revalidateTag(userData?.id as string);
+      setState({ show_payment_qr: checked });
+      setShowPaymentQr(checked);
+      toast.success(
+        `Payment QR code ${checked ? "enabled" : "disabled"} successfully!`
+      );
+    } catch (error) {
+      console.error("Error updating show_payment_qr:", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Failed to update payment QR setting"
+      );
+      // Revert the state on error
+      setShowPaymentQr(!checked);
+    } finally {
+      setIsSaving((prev) => ({ ...prev, showPaymentQr: false }));
     }
   };
 
@@ -747,12 +776,9 @@ export default function ProfilePage() {
         throw new Error("Failed to upload image to S3");
       }
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id, {
           store_banner: imgUrl,
-        },
-      });
+        });
       toast.dismiss();
       toast.success("Banner updated successfully!");
       revalidateTag(userData?.id as string);
@@ -782,12 +808,9 @@ export default function ProfilePage() {
       setIsSaving((prev) => {
         return { ...prev, placeId: true };
       });
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id, {
           place_id: placeId,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({ place_id: placeId });
       toast.dismiss();
@@ -825,12 +848,9 @@ export default function ProfilePage() {
       setIsSaving((prev) => {
         return { ...prev, currency: true };
       });
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id, {
           currency: currency.value,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({ currency: currency.value });
       toast.dismiss();
@@ -860,12 +880,9 @@ export default function ProfilePage() {
       setIsSaving((prev) => {
         return { ...prev, description: true };
       });
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           description,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({ description: description });
       toast.dismiss();
@@ -900,12 +917,9 @@ export default function ProfilePage() {
         currencyValue = Currencies[0].value;
       }
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as  string, {
           currency: currencyValue,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       toast.dismiss();
       toast.success(
@@ -928,12 +942,9 @@ export default function ProfilePage() {
 
     try {
       toast.loading("Updating feature flags...");
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           feature_flags: stringedFeature,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       updateAuthCookie({ feature_flags: stringedFeature });
       toast.dismiss();
@@ -958,17 +969,14 @@ export default function ProfilePage() {
       setIsSaving((prev) => {
         return { ...prev, whatsappNumber: true };
       });
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           whatsapp_numbers: [
             {
               number: whatsappNumber,
               area: "default",
             },
           ],
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({
         whatsapp_numbers: [
@@ -1002,8 +1010,7 @@ export default function ProfilePage() {
       for (const item of whatsappNumbers) {
         if (!item.number || item.number.length !== 10) {
           toast.error(
-            `Please enter a valid Whatsapp Number for ${
-              item.area || "unnamed area"
+            `Please enter a valid Whatsapp Number for ${item.area || "unnamed area"
             }`
           );
           return;
@@ -1020,12 +1027,9 @@ export default function ProfilePage() {
 
       setIsSaving((prev) => ({ ...prev, whatsappNumber: true }));
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           whatsapp_numbers: whatsappNumbers,
-        },
-      });
+        });
 
       revalidateTag(userData?.id as string);
       setState({
@@ -1064,12 +1068,9 @@ export default function ProfilePage() {
       setIsSaving((prev) => {
         return { ...prev, footNote: true };
       });
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           footnote: footNote,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({ footnote: footNote });
       toast.dismiss("foot-note");
@@ -1115,12 +1116,9 @@ export default function ProfilePage() {
         instagram: instaLink,
       };
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           social_links: JSON.stringify(instaLinkData),
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({ social_links: JSON.stringify(instaLinkData) });
       toast.dismiss("insta-link");
@@ -1152,28 +1150,41 @@ export default function ProfilePage() {
 
     try {
       if (gstPercent < 0) {
-        toast.error(`Please enter a valid ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"}`);
+        toast.error(
+          `Please enter a valid ${(userData as Partner)?.country === "United Arab Emirates"
+            ? "VAT"
+            : "GST"
+          }`
+        );
         return;
       }
 
-      toast.loading(`Updating ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"}...`, {
-        id: "gst",
-      });
+      toast.loading(
+        `Updating ${(userData as Partner)?.country === "United Arab Emirates"
+          ? "VAT"
+          : "GST"
+        }...`,
+        {
+          id: "gst",
+        }
+      );
 
       setIsSaving((prev) => {
         return { ...prev, gst: true };
       });
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           gst_no: gst.gst_no,
           gst_percentage: gstPercent,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({ gst_no: gst.gst_no, gst_percentage: gstPercent });
       toast.dismiss("gst");
-      toast.success(`${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} updated successfully!`);
+      toast.success(
+        `${(userData as Partner)?.country === "United Arab Emirates"
+          ? "VAT"
+          : "GST"
+        } updated successfully!`
+      );
       setIsSaving((prev) => {
         return { ...prev, gst: false };
       });
@@ -1182,15 +1193,67 @@ export default function ProfilePage() {
       });
     } catch (error) {
       toast.dismiss("gst");
-      console.error(`Error updating ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"}:`, error);
+      console.error(
+        `Error updating ${(userData as Partner)?.country === "United Arab Emirates"
+          ? "VAT"
+          : "GST"
+        }:`,
+        error
+      );
       toast.error(
-        error instanceof Error ? error.message : `Failed to update ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"}`
+        error instanceof Error
+          ? error.message
+          : `Failed to update ${(userData as Partner)?.country === "United Arab Emirates"
+            ? "VAT"
+            : "GST"
+          }`
       );
       setIsSaving((prev) => {
         return { ...prev, gst: false };
       });
       setIsEditing((prev) => {
         return { ...prev, gst: false };
+      });
+    }
+  };
+
+  const handleSaveFssaiLicenceNo = async () => {
+    try {
+      toast.loading("Updating FSSAI Licence No...", {
+        id: "fssai",
+      });
+
+      setIsSaving((prev) => {
+        return { ...prev, fssaiLicenceNo: true };
+      });
+
+      await updatePartner(userData?.id as string, {
+          fssai_licence_no: fssaiLicenceNo,
+        });
+
+      revalidateTag(userData?.id as string);
+      setState({ fssai_licence_no: fssaiLicenceNo });
+      toast.dismiss("fssai");
+      toast.success("FSSAI Licence No updated successfully!");
+      setIsSaving((prev) => {
+        return { ...prev, fssaiLicenceNo: false };
+      });
+      setIsEditing((prev) => {
+        return { ...prev, fssaiLicenceNo: false };
+      });
+    } catch (error) {
+      toast.dismiss("fssai");
+      console.error("Error updating FSSAI Licence No:", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Failed to update FSSAI Licence No"
+      );
+      setIsSaving((prev) => {
+        return { ...prev, fssaiLicenceNo: false };
+      });
+      setIsEditing((prev) => {
+        return { ...prev, fssaiLicenceNo: false };
       });
     }
   };
@@ -1216,6 +1279,7 @@ export default function ProfilePage() {
         is_fixed_rate: deliveryRules?.is_fixed_rate || false,
         minimum_order_amount: deliveryRules?.minimum_order_amount || 0,
         delivery_time_allowed: deliveryRules?.delivery_time_allowed || null,
+        takeaway_time_allowed: deliveryRules?.takeaway_time_allowed || null,
         isDeliveryActive: deliveryRules?.isDeliveryActive ?? true,
         needDeliveryLocation: deliveryRules?.needDeliveryLocation ?? true,
       };
@@ -1234,13 +1298,10 @@ export default function ProfilePage() {
 
       const rules = cleanedRules as DeliveryRules;
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id, {
           delivery_rate: deliveryRate,
           delivery_rules: rules,
-        },
-      });
+        });
 
       revalidateTag(userData?.id as string);
       setState({ delivery_rate: deliveryRate, delivery_rules: rules });
@@ -1272,12 +1333,9 @@ export default function ProfilePage() {
         id: "shop-status",
       });
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id, {
           is_shop_open: !isShopOpen,
-        },
-      });
+        });
       revalidateTag(userData?.id as string);
       setState({ is_shop_open: !isShopOpen });
       toast.dismiss("shop-status");
@@ -1505,13 +1563,10 @@ export default function ProfilePage() {
         throw new Error("Failed to extract coordinates from the link");
       }
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           location: location.trim(),
           geo_location: geoLoc,
-        },
-      });
+        });
 
       toast.success("Location updated successfully!");
       revalidateTag(userData?.id as string);
@@ -1532,10 +1587,7 @@ export default function ProfilePage() {
     if (!userData) return;
     setIsSaving((prev) => ({ ...prev, countryCode: true }));
     try {
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData.id,
-        updates: { country_code: countryCode },
-      });
+      await updatePartner(userData.id, { country_code: countryCode });
       revalidateTag(userData.id);
       setState({ country_code: countryCode });
       toast.success("Country code updated successfully!");
@@ -1552,12 +1604,9 @@ export default function ProfilePage() {
       setIsSaving((prev) => ({ ...prev, phone: true }));
       toast.loading("Updating phone number...");
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           phone: phone,
-        },
-      });
+        });
 
       revalidateTag(userData?.id as string);
       setState({ phone: phone });
@@ -1578,12 +1627,9 @@ export default function ProfilePage() {
       setIsSaving((prev) => ({ ...prev, locationDetails: true }));
       toast.loading("Updating location details...");
 
-      await fetchFromHasura(updatePartnerMutation, {
-        id: userData?.id,
-        updates: {
+      await updatePartner(userData?.id as string, {
           location_details: locationDetails,
-        },
-      });
+        });
 
       revalidateTag(userData?.id as string);
       setState({ location_details: locationDetails });
@@ -1599,11 +1645,37 @@ export default function ProfilePage() {
     }
   };
 
+
+
+  const handleHideUnavailableChange = async (checked: boolean) => {
+    try {
+      if (!userData) return;
+
+      toast.loading(`Setting unavailable items to ${checked ? "hidden" : "visible"}...`);
+      setHideUnavailable(checked);
+
+      await updatePartner(userData?.id, {
+          hide_unavailable: checked,
+        });
+
+      revalidateTag(userData?.id as string);
+      toast.dismiss();
+      toast.success(
+        `Unavailable items are now ${checked ? "hidden" : "visible"}!`
+      );
+      setState({ hide_unavailable: checked });
+    } catch (error) {
+      toast.dismiss();
+      toast.error(`Failed to update settings`);
+      setHideUnavailable(!checked);
+      console.error("Error updating hide_unavailable:", error);
+    }
+  };
+
   const handleShare = async () => {
     const partner = userData as Partner;
-    const businessUrl = `${window.location.origin}${
-      partner.business_type === "restaurant" ? "/hotels" : "/business"
-    }/${partner.store_name?.replace(/\s+/g, "-")}/${partner.id}`;
+    const businessUrl = `${window.location.origin}${partner.business_type === "restaurant" ? "/hotels" : "/business"
+      }/${partner.store_name?.replace(/\s+/g, "-")}/${partner.id}`;
 
     try {
       if (navigator.share) {
@@ -1611,7 +1683,7 @@ export default function ProfilePage() {
           title: partner.store_name,
           text:
             partner.description ||
-            `Check out ${partner.store_name} on Cravings!`,
+            `Check out ${partner.store_name} on Menuthere!`,
           url: businessUrl,
         });
       } else {
@@ -1634,12 +1706,22 @@ export default function ProfilePage() {
   };
 
   if (isLoading) {
-    return <OfferLoadinPage message="Loading Profile...." />;
+    return <FullScreenLoader isLoading={true} loadingTexts={["Fetching your profile...", "Loading settings...", "Almost there..."]} />;
   }
 
   return (
-    <main className="min-h-screen w-full bg-orange-50 p-2">
+    <main className="min-h-screen w-full bg-orange-50 p-2 pt-4 pb-24">
       <div className="max-w-4xl mx-auto space-y-6">
+        {/* Back Button */}
+        <Button
+          onClick={() => router.back()}
+          variant="ghost"
+          className="flex items-center gap-2 hover:bg-orange-100 text-gray-700"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          <span>Back</span>
+        </Button>
+
         <Card className="overflow-hidden hover:shadow-xl transition-shadow">
           <CardHeader>
             <div className="flex justify-between">
@@ -1647,9 +1729,10 @@ export default function ProfilePage() {
                 Welcome back, {profile.name}!
               </CardTitle>
               <div
-                onClick={() => {
-                  signOut();
-                  router.push("/");
+                onClick={async () => {
+                  const lastHotel = document.cookie.split(";").find(c => c.trim().startsWith("pathname="))?.split("=")[1] || "/";
+                  await signOut();
+                  window.location.href = lastHotel;
                 }}
                 className="cursor-pointer hover:text-red-500 transition-all rounded-full flex flex-col items-center justify-center gap-1 text-gray-500"
               >
@@ -1665,13 +1748,11 @@ export default function ProfilePage() {
                 <>
                   <div className="flex gap-2 w-full justify-between items-center">
                     <Link
-                      href={`${
-                        userData?.business_type === "restaurant"
-                          ? "/hotels"
-                          : "/business"
-                      }/${userData?.store_name?.replace(/\s+/g, "-")}/${
-                        userData?.id
-                      }`}
+                      href={`${userData?.business_type === "restaurant"
+                        ? "/hotels"
+                        : "/business"
+                        }/${userData?.store_name?.replace(/\s+/g, "-")}/${userData?.id
+                        }`}
                       className="flex w-full h-[48px] items-center font-semibold rounded-lg text-sm bg-orange-100 text-orange-800 sm:text-lg  sm:p-4 p-2 hover:bg-orange-800 hover:text-orange-100 transition-colors"
                     >
                       <Tag className="size-4  mr-2" />
@@ -1687,9 +1768,8 @@ export default function ProfilePage() {
                   </div>
                   <Button
                     onClick={handleShopOpenClose}
-                    className={`flex items-center h-[48px] font-semibold rounded-lg text-sm  sm:text-base  sm:p-4 p-2  transition-colors ${
-                      isShopOpen ? "bg-red-500" : "bg-green-600"
-                    }`}
+                    className={`flex items-center h-[48px] font-semibold rounded-lg text-sm  sm:text-base  sm:p-4 p-2  transition-colors ${isShopOpen ? "bg-red-500" : "bg-green-600"
+                      }`}
                   >
                     {isShopOpen ? "Close Shop" : "Open Shop"}
                   </Button>
@@ -1707,8 +1787,8 @@ export default function ProfilePage() {
             )}
             {userData?.role === "partner" && isApp && (
               <Button
-                onClick={()=>{
-                  console.log("PRINTER SETTINGS OPEN")
+                onClick={() => {
+                  console.log("PRINTER SETTINGS OPEN");
                 }}
                 className="
         inline-flex items-center gap-2 
@@ -1932,8 +2012,8 @@ export default function ProfilePage() {
                       </div>
                     </>
                   ) : (
-                    <div className="flex justify-between items-center w-full">
-                      <span className="text-gray-700">
+                    <div className="flex justify-between items-center w-full gap-2">
+                      <span className="text-gray-700 break-all">
                         {placeId ? placeId : "No Place ID set"}
                       </span>
                       <Button
@@ -1942,7 +2022,7 @@ export default function ProfilePage() {
                           setPlaceId(userData?.place_id || "");
                         }}
                         variant="ghost"
-                        className="hover:bg-orange-100"
+                        className="hover:bg-orange-100 shrink-0"
                       >
                         <Pencil className="w-4 h-4" />
                       </Button>
@@ -1995,6 +2075,22 @@ export default function ProfilePage() {
 
               <div className="space-y-2 pt-4">
                 <div className="flex justify-between items-center w-full">
+                  <label htmlFor="hideUnavailable" className="text-lg font-semibold">
+                    Hide Unavailable Items
+                  </label>
+                  <Switch
+                    id="hideUnavailable"
+                    checked={hideUnavailable}
+                    onCheckedChange={handleHideUnavailableChange}
+                  />
+                </div>
+                <p className="text-sm text-gray-500">
+                  When enabled, items marked as unavailable or out of stock will be hidden from your menu.
+                </p>
+              </div>
+
+              <div className="space-y-2 pt-4">
+                <div className="flex justify-between items-center w-full">
                   <label htmlFor="phone" className="text-lg font-semibold">
                     Contact Number
                   </label>
@@ -2019,8 +2115,7 @@ export default function ProfilePage() {
                   {isEditing.phone && (
                     <Button
                       onClick={handleSavePhone}
-                      variant="ghost"
-                      className="hover:bg-orange-800 bg-orange-600 text-white hover:text-white"
+                      className="bg-orange-600 hover:bg-orange-700 text-white"
                     >
                       Submit
                     </Button>
@@ -2433,6 +2528,7 @@ export default function ProfilePage() {
                 </p>
               </div>
 
+
               <div className="space-y-2 pt-4">
                 {features && (
                   <>
@@ -2552,6 +2648,38 @@ export default function ProfilePage() {
                       </div>
                     )}
 
+                    {features.purchasemanagement.access && (
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                          <div>
+                            <div className="font-medium">
+                              Purchase Management
+                            </div>
+                            <div className="text-sm text-gray-500">
+                              {features.purchasemanagement.enabled
+                                ? "Enabled"
+                                : "Disabled"}
+                            </div>
+                          </div>
+                          <Switch
+                            checked={features.purchasemanagement.enabled}
+                            onCheckedChange={(enabled) => {
+                              const updates = {
+                                ...features,
+                                purchasemanagement: {
+                                  ...features.purchasemanagement,
+                                  enabled: enabled,
+                                },
+                              };
+                              setFeatures(updates);
+                              setUserFeatures(updates);
+                              handleFeatureEnabledChange(updates);
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {features.captainordering.access && (
                       <div className="space-y-4">
                         <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
@@ -2599,9 +2727,19 @@ export default function ProfilePage() {
 
               <div className="space-y-2 pt-4">
                 <div className="flex justify-between items-center">
-                  <h1 className="text-lg font-semibold">{(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} Settings</h1>
+                  <h1 className="text-lg font-semibold">
+                    {(userData as Partner)?.country === "United Arab Emirates"
+                      ? "VAT"
+                      : "GST"}{" "}
+                    Settings
+                  </h1>
                   <div className="flex items-center space-x-2">
-                    <span className="text-sm text-gray-600">Enable { (userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"}</span>
+                    <span className="text-sm text-gray-600">
+                      Enable{" "}
+                      {(userData as Partner)?.country === "United Arab Emirates"
+                        ? "VAT"
+                        : "GST"}
+                    </span>
                     <Switch
                       checked={gst.enabled}
                       onCheckedChange={(checked) => {
@@ -2624,12 +2762,20 @@ export default function ProfilePage() {
                     <form onSubmit={handleSaveGst} className="space-y-2 w-full">
                       <div>
                         <label htmlFor="gst_no" className="font-semibold">
-                          {(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} No.
+                          {(userData as Partner)?.country ===
+                            "United Arab Emirates"
+                            ? "VAT"
+                            : "GST"}{" "}
+                          No.
                         </label>
                         <Input
                           id="gst_no"
                           type="text"
-                          placeholder={`Enter your ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} number`}
+                          placeholder={`Enter your ${(userData as Partner)?.country ===
+                            "United Arab Emirates"
+                            ? "VAT"
+                            : "GST"
+                            } number`}
                           value={gst.gst_no}
                           onChange={(e) =>
                             setGst((prev) => {
@@ -2645,12 +2791,20 @@ export default function ProfilePage() {
                           htmlFor="gst_percentage"
                           className="font-semibold"
                         >
-                          {(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} Percentage
+                          {(userData as Partner)?.country ===
+                            "United Arab Emirates"
+                            ? "VAT"
+                            : "GST"}{" "}
+                          Percentage
                         </label>
                         <Input
                           id="gst_percentage"
                           type="number"
-                          placeholder={`Enter your ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} percentage`}
+                          placeholder={`Enter your ${(userData as Partner)?.country ===
+                            "United Arab Emirates"
+                            ? "VAT"
+                            : "GST"
+                            } percentage`}
                           value={gst.gst_percentage}
                           onChange={(e) =>
                             setGst((prev) => {
@@ -2694,18 +2848,38 @@ export default function ProfilePage() {
                           <>
                             <div className="text-gray-700">
                               {gst.gst_no
-                                ? `${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} no: ${gst.gst_no}`
-                                : `No ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} no. set`}
+                                ? `${(userData as Partner)?.country ===
+                                  "United Arab Emirates"
+                                  ? "VAT"
+                                  : "GST"
+                                } no: ${gst.gst_no}`
+                                : `No ${(userData as Partner)?.country ===
+                                  "United Arab Emirates"
+                                  ? "VAT"
+                                  : "GST"
+                                } no. set`}
                             </div>
                             <div className="text-gray-700">
                               {gst.gst_percentage
-                                ? `${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} percentage: ${gst.gst_percentage}%`
-                                : `No ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} percentage set`}
+                                ? `${(userData as Partner)?.country ===
+                                  "United Arab Emirates"
+                                  ? "VAT"
+                                  : "GST"
+                                } percentage: ${gst.gst_percentage}%`
+                                : `No ${(userData as Partner)?.country ===
+                                  "United Arab Emirates"
+                                  ? "VAT"
+                                  : "GST"
+                                } percentage set`}
                             </div>
                           </>
                         ) : (
                           <div className="text-gray-700">
-                            {(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} is currently disabled
+                            {(userData as Partner)?.country ===
+                              "United Arab Emirates"
+                              ? "VAT"
+                              : "GST"}{" "}
+                            is currently disabled
                           </div>
                         )}
                       </div>
@@ -2727,9 +2901,180 @@ export default function ProfilePage() {
                 </div>
                 <p className="text-sm text-gray-500">
                   {gst.enabled
-                    ? `This ${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} will be used for your restaurant profile and billing`
-                    : `${(userData as Partner)?.country === "United Arab Emirates" ? "VAT" : "GST"} is currently disabled for your restaurant`}
+                    ? `This ${(userData as Partner)?.country ===
+                      "United Arab Emirates"
+                      ? "VAT"
+                      : "GST"
+                    } will be used for your restaurant profile and billing`
+                    : `${(userData as Partner)?.country ===
+                      "United Arab Emirates"
+                      ? "VAT"
+                      : "GST"
+                    } is currently disabled for your restaurant`}
                 </p>
+              </div>
+
+              <div className="space-y-2 pt-4">
+                <div className="flex justify-between items-center w-full">
+                  <label
+                    htmlFor="fssaiLicenceNo"
+                    className="text-lg font-semibold"
+                  >
+                    FSSAI Licence No
+                  </label>
+                  <Button
+                    onClick={() => {
+                      setIsEditing((prev) => ({
+                        ...prev,
+                        fssaiLicenceNo: !prev.fssaiLicenceNo,
+                      }));
+                    }}
+                    variant="ghost"
+                    className="hover:bg-orange-100"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </Button>
+                </div>
+
+                <div className="flex gap-2 items-center">
+                  {isEditing.fssaiLicenceNo ? (
+                    <>
+                      <Input
+                        id="fssaiLicenceNo"
+                        value={fssaiLicenceNo}
+                        placeholder="Enter FSSAI Licence No"
+                        onChange={(e) => setFssaiLicenceNo(e.target.value)}
+                        className="flex-1"
+                      />
+                      <Button
+                        onClick={handleSaveFssaiLicenceNo}
+                        disabled={isSaving.fssaiLicenceNo}
+                        className="bg-orange-600 hover:bg-orange-700 text-white"
+                      >
+                        {isSaving.fssaiLicenceNo ? "Saving..." : "Save"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setIsEditing((prev) => ({
+                            ...prev,
+                            fssaiLicenceNo: false,
+                          }));
+                          setFssaiLicenceNo(
+                            userData?.role === "partner"
+                              ? userData?.fssai_licence_no || ""
+                              : ""
+                          );
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <div className="text-gray-700 flex-1">
+                      {fssaiLicenceNo || "No FSSAI Licence No set"}
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-sm text-gray-500">
+                  This FSSAI Licence No will be used for your restaurant profile
+                </p>
+              </div>
+
+              {/* UPI Payment Settings */}
+              <div className="space-y-2 pt-4">
+                <div className="text-lg font-semibold mb-2">
+                  UPI Payment Settings
+                </div>
+
+                {/* UPI ID Field */}
+                <div className="space-y-2">
+                  <label htmlFor="upiId" className="text-sm font-medium">
+                    UPI ID
+                  </label>
+                  <div className="flex gap-2 items-center">
+                    {isEditing.upiId ? (
+                      <>
+                        <Input
+                          id="upiId"
+                          type="text"
+                          placeholder="Enter UPI ID (e.g., yourname@paytm)"
+                          value={upiId}
+                          onChange={(e) => setUpiId(e.target.value)}
+                          className="flex-1"
+                        />
+                        <Button
+                          onClick={handleSaveUpiId}
+                          disabled={isSaving.upiId || !upiId}
+                          className="bg-orange-600 hover:bg-orange-700 text-white"
+                        >
+                          {isSaving.upiId ? "Saving..." : "Save"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          onClick={() => {
+                            setIsEditing((prev) => ({
+                              ...prev,
+                              upiId: false,
+                            }));
+                            setUpiId(userData?.upi_id || "");
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <div className="flex justify-between items-center w-full">
+                        <span className="text-gray-700 font-mono text-sm">
+                          {upiId || "No UPI ID set"}
+                        </span>
+                        <Button
+                          onClick={() => {
+                            setIsEditing((prev) => ({
+                              ...prev,
+                              upiId: true,
+                            }));
+                          }}
+                          variant="ghost"
+                          className="hover:bg-orange-100"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500">
+                    Your UPI ID will be used for payment QR codes
+                  </p>
+                </div>
+
+                {/* Show Payment QR Toggle */}
+                <div className="flex items-center justify-between pt-2">
+                  <div className="space-y-0.5">
+                    <label
+                      htmlFor="show-payment-qr"
+                      className="text-sm font-medium"
+                    >
+                      Show Payment QR Code
+                    </label>
+                    <p className="text-xs text-gray-500">
+                      Display UPI payment QR code on bills for customers to scan
+                      and pay
+                    </p>
+                  </div>
+                  <Switch
+                    id="show-payment-qr"
+                    checked={showPaymentQr}
+                    onCheckedChange={handleShowPaymentQrChange}
+                    disabled={isSaving.showPaymentQr || !upiId}
+                  />
+                </div>
+                {!upiId && (
+                  <p className="text-xs text-orange-600">
+                    Please add a UPI ID first to enable payment QR codes
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2 pt-4">
@@ -2746,19 +3091,19 @@ export default function ProfilePage() {
               </div>
               {getFeatures(userData.feature_flags as string)?.stockmanagement
                 .enabled && (
-                <div className="space-y-2 pt-4">
-                  <div className="text-lg font-semibold mb-4">
-                    Stock Management
+                  <div className="space-y-2 pt-4">
+                    <div className="text-lg font-semibold mb-4">
+                      Stock Management
+                    </div>
+                    <Link
+                      href={"/admin/stock-management"}
+                      className=" hover:underline bg-gray-100 px-3 py-2 rounded-lg w-full flex items-center justify-between"
+                    >
+                      Manage Stocks
+                      <ArrowRight className="w-4 h-4 ml-2" />
+                    </Link>
                   </div>
-                  <Link
-                    href={"/admin/stock-management"}
-                    className=" hover:underline bg-gray-100 px-3 py-2 rounded-lg w-full flex items-center justify-between"
-                  >
-                    Manage Stocks
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </Link>
-                </div>
-              )}
+                )}
 
               <div className="space-y-2 pt-4">
                 <div className="text-lg font-semibold">Price Settings</div>

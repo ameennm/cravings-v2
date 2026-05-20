@@ -8,14 +8,23 @@ import { useAuthStore } from "@/store/authStore";
 import { useMenuStore } from "@/store/menuStore_hasura";
 import { getImageSource } from "@/lib/getImageSource";
 import axios from "axios";
-import { GoogleGenerativeAI, Schema } from "@google/generative-ai";
+import type { Schema } from "@google/generative-ai";
+import { aiGenerate, fileToBase64 } from "@/lib/ai/generateContent";
 
-const API_KEY = process.env.NEXT_PUBLIC_GEMINI_API_KEY || "";
-const genAI = new GoogleGenerativeAI(API_KEY);
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
 
-export const useBulkUpload = () => {
+interface UseBulkUploadProps {
+  onProgress?: (current: number, total: number) => void;
+  allowZeroPrice?: boolean;
+}
+
+export const sanitizeForImageGen = (text: string): string => {
+  return text.replace(/[^a-zA-Z0-9\s]/g, "").replace(/\s+/g, " ").trim();
+};
+
+export const useBulkUpload = (props?: UseBulkUploadProps) => {
+  const { onProgress, allowZeroPrice = false } = props || {};
   const [loading, setLoading] = useState(false);
   const [jsonInput, setJsonInput] = useState("");
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -40,25 +49,40 @@ export const useBulkUpload = () => {
   const [isExtractingMenu, setIsExtractingMenu] = useState(false);
   const [extractionError, setExtractionError] = useState<string | null>(null);
   const [menuImageFiles, setMenuImageFiles] = useState<File[]>([]);
-  const [menuImagePreviews , setMenuImagePreviews] = useState<string[]>([]);
+  const [menuImagePreviews, setMenuImagePreviews] = useState<string[]>([]);
+
+  // Sync previews with files
+  useEffect(() => {
+      const newPreviews = menuImageFiles.map(file => URL.createObjectURL(file));
+      setMenuImagePreviews(newPreviews);
+      return () => newPreviews.forEach(url => URL.revokeObjectURL(url));
+  }, [menuImageFiles]);
 
   const validateMenuItem = (item: MenuItem) => {
     if (!item.name || typeof item.name !== "string") {
       throw new Error("Name is required and must be a string");
     }
-    if (
-      !item.price ||
-      typeof Number(item.price) !== "number" ||
-      isNaN(Number(item.price))
-    ) {
+
+    // Check price based on allowZeroPrice flag
+    const price = Number(item.price);
+    if (typeof price !== "number" || isNaN(price)) {
       throw new Error("Price is required and must be a number");
+    }
+
+    if (!allowZeroPrice && price <= 0) {
+      // Check if previous logic allowed negative prices? The original logic was !item.price which fails for 0.
+      // Original: !item.price || typeof Number(item.price) !== "number" || isNaN(Number(item.price))
+      // if item.price is 0, !0 is true. So it was failing for 0.
+      throw new Error("Price must be greater than 0");
     }
 
     return {
       ...item,
-      price: Number(item.price),
+      price: price,
     };
   };
+
+
 
   useEffect(() => {
     if (userData?.role === "partner") {
@@ -67,24 +91,41 @@ export const useBulkUpload = () => {
   }, [fetchMenu, userData?.role]);
 
   useEffect(() => {
-    const savedItems = localStorage?.getItem("bulkMenuItems");
-    const savedJsonInput = localStorage?.getItem("jsonInput");
-    if (savedJsonInput) {
-      setJsonInput(savedJsonInput);
-    }
-    if (savedItems) {
-      const items = JSON.parse(savedItems);
-      const updatedItems = items.map((item: MenuItem) => ({
-        ...item,
-        isAdded: menu.some(
-          (menuItem) =>
-            menuItem.name === item.name &&
-            menuItem.price === item.price &&
-            menuItem.description === item.description
-        ),
-      }));
-      setMenuItems(updatedItems);
-    }
+    const loadItemsFromStorage = () => {
+      const savedItems = localStorage?.getItem("bulkMenuItems");
+      const savedJsonInput = localStorage?.getItem("jsonInput");
+      if (savedJsonInput) {
+        setJsonInput(savedJsonInput);
+      }
+      if (savedItems) {
+        const items = JSON.parse(savedItems);
+        const updatedItems = items.map((item: MenuItem) => ({
+          ...item,
+          isAdded: menu.some(
+            (menuItem) =>
+              menuItem.name === item.name &&
+              menuItem.price === item.price &&
+              menuItem.description === item.description
+          ),
+        }));
+        setMenuItems(updatedItems);
+      }
+    };
+
+    // Load on mount
+    loadItemsFromStorage();
+
+    // Listen for custom event to reload items
+    const handleBulkMenuItemsUpdated = () => {
+      console.log('Reloading bulk menu items from localStorage...');
+      loadItemsFromStorage();
+    };
+
+    window.addEventListener('bulkMenuItemsUpdated', handleBulkMenuItemsUpdated);
+
+    return () => {
+      window.removeEventListener('bulkMenuItemsUpdated', handleBulkMenuItemsUpdated);
+    };
   }, [menu]);
 
   // const delay = (ms: number) =>
@@ -342,33 +383,93 @@ export const useBulkUpload = () => {
     }
   };
 
-  const BATCH_SIZE = 2;
-
   const processBatch = async (
     endpoint: string,
     items: MenuItem[],
-    successMessage: string
+    successMessage: string,
+    onProgress?: (current: number, total: number) => void
   ) => {
     try {
+      // Get user's geolocation or use default coordinates
+      const lat = "28.6139"; // Default to Delhi, India
+      const lng = "77.2090";
+
+      // Extract all item names and sanitize them
+      const itemNames = items.map((item) => sanitizeForImageGen(item.name));
+
+      // Use the images-v2 endpoint for batch processing
       const response = await axios.post(
-        `${process.env.NEXT_PUBLIC_SERVER_URL}/api/image-gen/${endpoint}`,
-        items.map((item) => ({
-          ...item,
-          name : item.name
-        })),
+        `${process.env.NEXT_PUBLIC_SERVER_URL}/api/swiggy/images-v2`,
+        {
+          lat,
+          lng,
+          itemNames,
+          partnerEmail: userData?.email || "default@partner.com"
+        },
         {
           headers: { "Content-Type": "application/json" },
         }
       );
 
-      if (response.data && Array.isArray(response.data)) {
-        return response.data;
+      // Poll for results
+      const pollInterval = 2000; // 2 seconds
+      const maxPolls = 60; // Max 2 minutes
+      let pollCount = 0;
+
+      while (pollCount < maxPolls) {
+        await new Promise(resolve => setTimeout(resolve, pollInterval));
+
+        const pingResponse = await axios.get(
+          `${process.env.NEXT_PUBLIC_SERVER_URL}/api/swiggy/images-v2/ping`,
+          {
+            params: { partner: userData?.email || "default@partner.com" }
+          }
+        );
+
+        const { status, processedNumber } = pingResponse.data;
+
+        // Update progress via callback
+        if (onProgress) {
+          onProgress(processedNumber || 0, items.length);
+        } else {
+          toast.info(`Processing: ${processedNumber}/${items.length} items completed`);
+        }
+
+        if (status === "completed") {
+          // Get the results
+          const resultsResponse = await axios.get(
+            `${process.env.NEXT_PUBLIC_SERVER_URL}/api/swiggy/images-v2/get`,
+            {
+              params: { partner: userData?.email || "default@partner.com" }
+            }
+          );
+
+          // Transform results to match expected format
+          const results = items.map(item => {
+            const itemName = sanitizeForImageGen(item.name);
+            const imageUrls = resultsResponse.data[itemName] || [];
+            return {
+              ...item,
+              image: imageUrls[0] || "",
+              extra_images: imageUrls
+            };
+          });
+
+          localStorage.removeItem('imageProcessingState');
+          return results;
+        } else if (status === "failed") {
+          localStorage.removeItem('imageProcessingState');
+          throw new Error("Image generation failed");
+        }
+
+        pollCount++;
       }
-      throw new Error(`Invalid response from ${endpoint} server`);
+
+      localStorage.removeItem('imageProcessingState');
+      throw new Error("Timeout waiting for image generation");
     } catch (err) {
       console.error(
-        `${endpoint} error: ${
-          err instanceof Error ? err.message : "Unknown error"
+        `${endpoint} error: ${err instanceof Error ? err.message : "Unknown error"
         }`
       );
       throw err;
@@ -377,98 +478,86 @@ export const useBulkUpload = () => {
 
   const handleBatchImageGeneration = async (
     endpoint: string,
-    successMessage: string
+    successMessage: string,
+    onProgress?: (current: number, total: number) => void
   ) => {
     if (!menuItems) return;
 
+    // Save state to localStorage immediately
+    localStorage.setItem('imageProcessingState', JSON.stringify({
+      status: 'processing',
+      itemsToProcess: menuItems,
+      itemsProcessed: 0,
+      timestamp: Date.now()
+    }));
+
     setLoading(true);
     const totalItems = menuItems.length;
-    let updatedItems = [...menuItems];
-    let processedCount = 0;
 
     try {
-      // Process in batches
-      for (let i = 0; i < totalItems; i += BATCH_SIZE) {
-        const batch = menuItems.slice(i, i + BATCH_SIZE);
+      toast.info(`Processing ${totalItems} items. This may take a few minutes...`);
 
-        toast.info(
-          `Processing items ${i + 1}-${Math.min(
-            i + BATCH_SIZE,
-            totalItems
-          )} of ${totalItems}...`
-        );
+      // Process all items at once
+      const results = await processBatch(
+        endpoint,
+        menuItems,
+        successMessage,
+        onProgress
+      );
 
-        const batchResults = await processBatch(
-          endpoint,
-          batch,
-          successMessage
-        );
-        updatedItems = updatedItems.map((item, index) =>
-          index >= i && index < i + BATCH_SIZE ? batchResults[index - i] : item
-        );
-
-        processedCount += batch.length;
-        setMenuItems([...updatedItems]);
-        localStorage?.setItem("bulkMenuItems", JSON.stringify(updatedItems));
-      }
+      setMenuItems(results);
+      localStorage?.setItem("bulkMenuItems", JSON.stringify(results));
+      localStorage.removeItem('imageProcessingState');
 
       toast.success(successMessage);
     } catch (err) {
       console.error(
-        `Batch processing error: ${
-          err instanceof Error ? err.message : "Unknown error"
+        `Batch processing error: ${err instanceof Error ? err.message : "Unknown error"
         }`
       );
-      toast.error(
-        `Failed to generate images. Processed ${processedCount} of ${totalItems} items.`
-      );
+      localStorage.removeItem('imageProcessingState');
+      toast.error("Failed to generate images. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleExtractMenuItemsFromImage = async (retryCount = 0) => {
+  const handleExtractMenuItemsFromImage = async (retryCount = 0, extraPrompt = "") => {
     try {
       toast.loading(
         retryCount > 0
-          ? `Retrying menu extraction (attempt ${
-              retryCount + 1
-            }/${MAX_RETRIES})...`
+          ? `Retrying menu extraction (attempt ${retryCount + 1
+          }/${MAX_RETRIES})...`
           : "Extracting menu items..."
       );
 
-      const model = genAI.getGenerativeModel({
-        model: "gemini-1.5-flash",
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                name: { type: "string" },
-                price: { type: "number" },
-                description: { type: "string" },
-                category: { type: "string" },
-                variants: {
-                  type: "array",
-                  items: {
-                    type: "object",
-                    properties: {
-                      name: { type: "string" },
-                      price: { type: "number" },
-                    },
-                    required: ["name", "price"],
-                  },
+      const responseSchema: Schema = {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            price: { type: "number" },
+            description: { type: "string" },
+            category: { type: "string" },
+            variants: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  name: { type: "string" },
+                  price: { type: "number" },
                 },
+                required: ["name", "price"],
               },
-              required: ["name", "price", "description", "category"],
             },
-          } as Schema,
+          },
+          required: ["name", "price", "description", "category"],
         },
-      });
+      } as Schema;
 
-      const prompt = `Extract each distinct dish as a separate item from the provided images. 
+      const prompt = `Extract each distinct dish as a separate item from the provided images.
+${extraPrompt ? `Extra Context: ${extraPrompt}\n` : ''}
 A 'variant' applies *only* to different sizes (e.g., Quarter, Half, Full, Small, Large, Regular) or quantities of the *same specific menu item*. 
 If a menu item does not have these explicit size/quantity options, it should *not* have a 'variants' field. 
 For example, 'Fresh Lime' and 'Mint Lime' are separate items, not variants of a general 'Lime Juice'.
@@ -501,20 +590,20 @@ Variants:
 ₹799
 -take the largest text above the items as the category name if the variants is aaslo items`;
 
-      const imageParts = await Promise.all(
-        menuImageFiles.map(async (file) => {
-          const base64 = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () =>
-              resolve((reader.result as string).split(",")[1]);
-            reader.readAsDataURL(file);
-          });
-          return { inlineData: { data: base64, mimeType: file.type } };
-        })
+      const files = await Promise.all(
+        menuImageFiles.map(async (file) => ({
+          data: await fileToBase64(file),
+          mimeType: file.type,
+        }))
       );
 
-      const result = await model.generateContent([prompt, ...imageParts]);
-      const parsedMenu = result.response.text();
+      const parsedMenu = await aiGenerate({
+        model: "gemini-2.5-flash",
+        prompt,
+        responseMimeType: "application/json",
+        responseSchema,
+        files,
+      });
 
       setExtractedMenuItems(parsedMenu);
       setJsonInput(parsedMenu);
@@ -533,7 +622,7 @@ Variants:
         await new Promise((resolve) =>
           setTimeout(resolve, RETRY_DELAY_MS * (retryCount + 1))
         );
-        return handleExtractMenuItemsFromImage(retryCount + 1);
+        return handleExtractMenuItemsFromImage(retryCount + 1, extraPrompt);
       }
 
       const errorMsg =
@@ -547,30 +636,33 @@ Variants:
     }
   };
 
-   const handleMenuImagesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (e.target.files) {
-        const filesArray = Array.from(e.target.files);
-        setMenuImageFiles(filesArray);
-        const previews = filesArray.map((file) => URL.createObjectURL(file));
-        setMenuImagePreviews(previews);
-      }
-    };
+  const handleMenuImagesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      const filesArray = Array.from(e.target.files);
+      setMenuImageFiles(filesArray);
+      const previews = filesArray.map((file) => URL.createObjectURL(file));
+      setMenuImagePreviews(previews);
+    }
+  };
 
   // Updated handlers
   const handleGenerateImages = () =>
     handleBatchImageGeneration(
       "fullImages",
-      "Full images generated successfully!"
+      "Full images generated successfully!",
+      onProgress
     );
   const handlePartialImageGeneration = () =>
     handleBatchImageGeneration(
       "partialImages",
-      "Partial images generated successfully!"
+      "Partial images generated successfully!",
+      onProgress
     );
   const handleGenerateAIImages = () =>
     handleBatchImageGeneration(
       "generateAIImages",
-      "AI images generated successfully!"
+      "AI images generated successfully!",
+      onProgress
     );
 
   return {

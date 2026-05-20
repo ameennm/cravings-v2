@@ -1,0 +1,96 @@
+{
+    "slug": "owners",
+    "hero": {
+        "eyebrow": "For Restaurant Owners",
+        "headline": "Take Back Control of Your Restaurant",
+        "subheadline": "Oversee operations, reduce costs, and grow revenue with a single all-in-one platform. Manage everything from your mobile - anywhere anytime",
+        "primaryCta": "Get Started",
+        "primaryCtaLink": "/get-started",
+        "secondaryCta": "Schedule Demo",
+        "secondaryCtaLink": "https://cal.id/craving",
+        "image": "/assets/mockups/solutions-owners-v4.png"
+    },
+    "benefits": [
+        {
+            "title": "Effortless Menu Management",
+            "description": "Effortlessly manage your menu from your mobile device."
+        },
+        {
+            "title": "Seamless Restaurant Operations",
+            "description": "Seamlessly manage your restaurant operations from your mobile device."
+        },
+        {
+            "title": "Analytics & Reporting",
+            "description": "Get real-time insights into your restaurant's performance."
+        }
+    ],
+    "features": [
+        {
+            "title": "Unified Dashboard",
+            "description": "Stop logging into five different portals. Manage your menu ,pos ,captains and inventory from one place.",
+            "list": [
+                "Manage Your Menu",
+                "POS And Billing",
+                "Manage Your Captains",
+                "Inventory And Purchase"
+            ],
+            "image": "/assets/mockups/scan-analytics-v3.png",
+            "imagePosition": "right"
+        },
+        {
+            "title": "Zero Commissions, Maximum Profit",
+            "description": "Stop sharing your hard-earned revenue. With your own ordering website, you keep 100% of every order value.",
+            "list": [
+                "No hidden fees",
+                "Direct payments to you (Cash on delivery)",
+                "Higher profit margins",
+                "Transparent pricing"
+            ],
+            "image": "/assets/mockups/zero-commission-v3.jpeg",
+            "imagePosition": "left"
+        },
+        {
+            "title": "Data-Driven Decisions",
+            "description": "Know exactly what's selling and what's not. Optimize your menu based on actual data, not guesswork.",
+            "list": [
+                "Best-seller reports",
+                "Category wise reports",
+                "Sales report at any time",
+                "Peak hour insights"
+            ],
+            "image": "/assets/mockups/analytics-dashboard-v2.png",
+            "imagePosition": "right"
+        }
+    ],
+    "reviews": [
+        {
+            "author": "Sarah Jenkins",
+            "role": "Owner",
+            "company": "The Burger Joint",
+            "text": "Menuthere transformed how we handle orders during rush hour. The digital menu is a lifesaver!",
+            "avatar": "/assets/avatars/avatar-1.png"
+        },
+        {
+            "author": "David Chen",
+            "role": "Owner",
+            "company": "Golden Dragon",
+            "text": "The best investment we made this year. Finally, I have full visibility into my kitchen costs.",
+            "avatar": "/assets/avatars/avatar-2.png"
+        },
+        {
+            "author": "Maria Garcia",
+            "role": "Founder",
+            "company": "Cafe Sol",
+            "text": "Being able to change prices instantly on the digital menu saved us so much printing cost.",
+            "avatar": "/assets/avatars/avatar-3.png"
+        }
+    ],
+    "cta": {
+        "title": "Ready to scale your business?",
+        "description": "Join 600+ owners who have switched to Menuthere for peace of mind.",
+        "buttonText": "Get Started Now",
+        "buttonLink": "/get-started",
+        "secondaryButtonText": "Book Demo",
+        "secondaryButtonLink": "https://menuthere.com/hotels/20f7e974-f19e-4c11-b6b7-4385f61f27bf"
+    }
+}

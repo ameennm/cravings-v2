@@ -55,12 +55,14 @@ import {
 } from "@hello-pangea/dnd";
 import { formatDisplayName } from "@/store/categoryStore_hasura";
 import { ItemOrderingForm } from "./ItemOrderingModal";
+import { formatPrice } from "@/lib/constants";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { getTagColor } from "@/data/foodTags";
 
 export function MenuTab() {
   const {
@@ -87,12 +89,14 @@ export function MenuTab() {
     image: string;
     description: string;
     category: string;
+    is_veg?: boolean;
     variants:
-      | {
-          name: string;
-          price: number;
-        }[]
-      | [];
+    | {
+      name: string;
+      price: number;
+    }[]
+    | [];
+    tags?: string[];
   } | null>(null);
   const [isInlineItemOrdering, setIsInlineItemOrdering] = useState(false);
   const [tempItems, setTempItems] = useState<Record<string, MenuItem[]>>({});
@@ -134,8 +138,10 @@ export function MenuTab() {
 
       if (filteredCategoryItems.length > 0) {
         filtered[category] = filteredCategoryItems;
-        // Preserve existing open state or default to false
-        newOpenCategories[category] = openCategories[category] ?? false;
+        // Auto-expand when searching, otherwise preserve existing state
+        newOpenCategories[category] = searchQuery.trim()
+          ? true
+          : (openCategories[category] ?? false);
       }
     });
 
@@ -205,12 +211,14 @@ export function MenuTab() {
     image: string;
     description: string;
     category: string;
+    is_veg?: boolean;
     variants?:
-      | {
-          name: string;
-          price: number;
-        }[]
-      | [];
+    | {
+      name: string;
+      price: number;
+    }[]
+    | [];
+    tags?: string[];
   }) => {
     addItem({
       name: item.name,
@@ -227,7 +235,9 @@ export function MenuTab() {
       is_top: false,
       is_available: true,
       priority: 0,
+      is_veg: item.is_veg ?? undefined,
       variants: item.variants,
+      tags: item.tags,
     });
   };
 
@@ -238,12 +248,14 @@ export function MenuTab() {
     image: string;
     description: string;
     category: string;
+    is_veg?: boolean;
     variants?:
-      | {
-          name: string;
-          price: number;
-        }[]
-      | [];
+    | {
+      name: string;
+      price: number;
+    }[]
+    | [];
+    tags?: string[];
   }) => {
     const existingItem = menu.find((menuItem) => menuItem.id === item.id);
 
@@ -255,8 +267,8 @@ export function MenuTab() {
     setOpenCategories((prev) => ({
       ...prev,
       [typeof item.category === "object" &&
-      item.category !== null &&
-      (item.category as { name: string }).name !== undefined
+        item.category !== null &&
+        (item.category as { name: string }).name !== undefined
         ? (item.category as { name: string }).name
         : item.category]: true,
     }));
@@ -272,7 +284,9 @@ export function MenuTab() {
         priority: existingItem.category.priority,
         is_active: existingItem.category.is_active !== false ? true : false,
       },
+      is_veg: item.is_veg ?? undefined,
       variants: item.variants,
+      tags: item.tags,
     });
 
     // Refresh menu while preserving open state
@@ -286,10 +300,12 @@ export function MenuTab() {
     image: string;
     description: string;
     category: string | { name: string };
+    is_veg?: boolean;
     variants?: {
       name: string;
       price: number;
     }[];
+    tags?: string[];
   }) => {
     // Store current scroll position before opening modal
     setScrollPosition(window.scrollY);
@@ -298,8 +314,8 @@ export function MenuTab() {
     setOpenCategories((prev) => ({
       ...prev,
       [typeof item.category === "object" &&
-      item.category !== null &&
-      "name" in item.category
+        item.category !== null &&
+        "name" in item.category
         ? item.category.name
         : item.category]: true,
     }));
@@ -312,11 +328,13 @@ export function MenuTab() {
       description: item.description || "",
       category:
         typeof item.category === "object" &&
-        item.category !== null &&
-        "name" in item.category
+          item.category !== null &&
+          "name" in item.category
           ? item.category.name
           : item.category,
+      is_veg: item.is_veg ?? undefined,
       variants: item.variants || [],
+      tags: item.tags || [],
     });
     setIsEditModalOpen(true);
   };
@@ -401,7 +419,7 @@ export function MenuTab() {
       ) : isEditModalOpen && editingItem ? (
         <EditMenuItemForm
           item={editingItem}
-          onSubmit={async (item : any) => {
+          onSubmit={async (item: any) => {
             try {
               await handleEditItem(item);
               setIsEditModalOpen(false);
@@ -575,76 +593,79 @@ export function MenuTab() {
                                       (a.priority ?? 0) - (b.priority ?? 0)
                                   )
                                   .map((item, itemIndex) => {
-                                    
-                                    if(itemIndex === 0 && index === 0){
+                                    if (itemIndex === 0 && index === 0) {
                                       console.log(item);
                                     }
 
-                                    return (<Draggable
-                                      key={item.id}
-                                      draggableId={item.id as string}
-                                      index={itemIndex}
-                                    >
-                                      {(provided) => (
-                                        <Card
-                                          {...provided.draggableProps}
-                                          ref={provided.innerRef}
-                                          className={`rounded-xl overflow-hidden grid`}
-                                        >
-                                          <CardHeader className="flex flex-row justify-between gap-4 relative">
-                                            {!item.is_available && (
-                                              <div className="absolute saturate-200 top-0 text-xl px-2 rounded-br-xl py-3 z-[40] left-0 bg-red-500 text-white font-bold">
-                                                Unavailable
-                                              </div>
-                                            )}
-                                            <div>
-                                              {item.image_url.length > 0 && (
-                                                <div className="relative w-32 h-32 overflow-hidden">
-                                                  <Img
-                                                    src={item.image_url}
-                                                    alt={item.name}
-                                                    className={`w-full h-full object-cover rounded-lg ${
-                                                      item.is_available
-                                                        ? ""
-                                                        : " saturate-0"
-                                                    }`}
-                                                  />
+                                    return (
+                                      <Draggable
+                                        key={item.id}
+                                        draggableId={item.id as string}
+                                        index={itemIndex}
+                                      >
+                                        {(provided) => (
+                                          <Card
+                                            {...provided.draggableProps}
+                                            ref={provided.innerRef}
+                                            className={`rounded-xl overflow-hidden grid`}
+                                          >
+                                            <CardHeader className="flex flex-row justify-between gap-4 relative">
+                                              {!item.is_available && (
+                                                <div className="absolute saturate-200 top-0 text-xl px-2 rounded-br-xl py-3 z-[40] left-0 bg-red-500 text-white font-bold">
+                                                  Unavailable
                                                 </div>
                                               )}
-                                            </div>
-                                            <CardTitle className="flex items-center justify-between w-full">
-                                              {item.name}
-                                            </CardTitle>
-                                          </CardHeader>
-                                          <CardContent className="relative">
-                                            {/* Price Display - Shows default price or "From" price if variants exist */}
-                                            <div className="flex items-baseline gap-2">
-                                              {item.is_price_as_per_size ? (
-                                                <div className="text-sm font-normal">
-                                                  {" "}
-                                                  {`(Price as per size)`}{" "}
-                                                </div>
-                                              ) : (
-                                                <p className="text-2xl font-bold">
-                                                  {(item.variants?.length ??
-                                                    0) > 0 ? (
-                                                    <>
-                                                      <span className="text-xs">
-                                                        From{" "}
-                                                      </span>
-                                                      {(userData as Partner)
-                                                        ?.currency || "₹"}
-                                                      {userData?.id ===
-                                                      "767da2a8-746d-42b6-9539-528b6b96ae09"
-                                                        ? Math.min(
-                                                            ...(
-                                                              item?.variants ??
-                                                              []
-                                                            ).map(
-                                                              (v) => v.price 
-                                                            )
-                                                          ).toFixed(3)
-                                                        : Math.min(
+                                              <div>
+                                                {item.image_url.length > 0 && (
+                                                  <div className="relative w-32 h-32 overflow-hidden">
+                                                    <Img
+                                                      src={item.image_url}
+                                                      alt={item.name}
+                                                      className={`w-full h-full object-cover rounded-lg ${item.is_available
+                                                        ? ""
+                                                        : " saturate-0"
+                                                        }`}
+                                                    />
+                                                  </div>
+                                                )}
+                                              </div>
+                                              <CardTitle className="flex items-center gap-2 w-full">
+                                                {item.name}
+                                                {(typeof item.is_veg === "boolean") && (
+                                                  <>
+                                                    {item.is_veg === false ? (
+                                                      <div className="w-4 h-4 border-2 border-red-600 flex items-center justify-center">
+                                                        <div className="w-2.5 h-2.5 rounded-full bg-red-600"></div>
+                                                      </div>
+                                                    ) : (
+                                                      <div className="w-4 h-4 border-2 border-green-600 flex items-center justify-center">
+                                                        <div className="w-2.5 h-2.5 rounded-full bg-green-600"></div>
+                                                      </div>
+                                                    )}
+                                                  </>
+                                                )}
+                                              </CardTitle>
+                                            </CardHeader>
+                                            <CardContent className="relative">
+                                              {/* Price Display - Shows default price or "From" price if variants exist */}
+                                              <div className="flex items-baseline gap-2">
+                                                {item.is_price_as_per_size ? (
+                                                  <div className="text-sm font-normal">
+                                                    {" "}
+                                                    {`(Price as per size)`}{" "}
+                                                  </div>
+                                                ) : (
+                                                  <p className="text-2xl font-bold">
+                                                    {(item.variants?.length ??
+                                                      0) > 0 ? (
+                                                      <>
+                                                        <span className="text-xs">
+                                                          From{" "}
+                                                        </span>
+                                                        {(userData as Partner)
+                                                          ?.currency || "₹"}
+                                                        {formatPrice(
+                                                          Math.min(
                                                             ...(
                                                               item?.variants ??
                                                               []
@@ -652,214 +673,237 @@ export function MenuTab() {
                                                               (v) => v.price
                                                             )
                                                           ) === 0
-                                                        ? item.price
-                                                        : Math.min(
-                                                            ...(
-                                                              item?.variants ??
-                                                              []
-                                                            ).map(
-                                                              (v) => v.price
-                                                            )
-                                                          )}
-                                                    </>
-                                                  ) : userData?.id ===
-                                                    "767da2a8-746d-42b6-9539-528b6b96ae09" ? (
-                                                    <>
-                                                      {(userData as Partner)
-                                                        ?.currency || "₹"}
-                                                      {item.price.toFixed(3)}
-                                                    </>
-                                                  ) : (
-                                                    <>
-                                                      {(userData as Partner)
-                                                        ?.currency || "₹"}
-                                                      {item.price}
-                                                    </>
-                                                  )}
-                                                </p>
-                                              )}
+                                                            ? item.price
+                                                            : Math.min(
+                                                              ...(
+                                                                item?.variants ??
+                                                                []
+                                                              ).map(
+                                                                (v) => v.price
+                                                              )
+                                                            ),
+                                                          userData?.id
+                                                        )}
+                                                      </>
+                                                    ) : (
+                                                      <>
+                                                        {(userData as Partner)
+                                                          ?.currency || "₹"}
+                                                        {formatPrice(
+                                                          item.price,
+                                                          userData?.id
+                                                        )}
+                                                      </>
+                                                    )}
+                                                  </p>
+                                                )}
 
+                                                {(item.variants?.length ?? 0) >
+                                                  0 && (
+                                                    <span className="text-sm text-gray-500">
+                                                      (
+                                                      {
+                                                        (item.variants ?? [])
+                                                          .length
+                                                      }{" "}
+                                                      options)
+                                                    </span>
+                                                  )}
+                                              </div>
+
+                                              {/* Variants Display */}
                                               {(item.variants?.length ?? 0) >
                                                 0 && (
-                                                <span className="text-sm text-gray-500">
-                                                  (
-                                                  {(item.variants ?? []).length}{" "}
-                                                  options)
-                                                </span>
-                                              )}
-                                            </div>
+                                                  <div className="mt-2 space-y-1 bg-gray-50 p-2 rounded-lg">
+                                                    <p className="text-sm font-medium text-gray-600">
+                                                      Options:
+                                                    </p>
+                                                    <div className="max-h-32 overflow-y-auto pr-2">
+                                                      {(item.variants ?? []).map(
+                                                        (variant, index) => (
+                                                          <div
+                                                            key={index}
+                                                            className="flex justify-between text-sm py-1 border-b border-gray-100"
+                                                          >
+                                                            <span className="text-gray-700">
+                                                              {variant.name}
+                                                            </span>
+                                                            <span className="font-medium">
+                                                              {variant.price === 0
+                                                                ? ""
+                                                                : `${(
+                                                                  userData as Partner
+                                                                )?.currency ||
+                                                                "₹"
+                                                                }${formatPrice(
+                                                                  variant.price,
+                                                                  userData?.id
+                                                                )}`}
+                                                            </span>
+                                                          </div>
+                                                        )
+                                                      )}
+                                                    </div>
+                                                  </div>
+                                                )}
 
-                                            {/* Variants Display */}
-                                            {(item.variants?.length ?? 0) >
-                                              0 && (
-                                              <div className="mt-2 space-y-1 bg-gray-50 p-2 rounded-lg">
-                                                <p className="text-sm font-medium text-gray-600">
-                                                  Options:
+                                              {item.description && (
+                                                <p className="text-gray-600 mt-4">
+                                                  Description :{" "}
+                                                  {item.description}
                                                 </p>
-                                                <div className="max-h-32 overflow-y-auto pr-2">
-                                                  {(item.variants ?? []).map(
-                                                    (variant, index) => (
-                                                      <div
-                                                        key={index}
-                                                        className="flex justify-between text-sm py-1 border-b border-gray-100"
-                                                      >
-                                                        <span className="text-gray-700">
-                                                          {variant.name}
-                                                        </span>
-                                                        <span className="font-medium">
-                                                          {userData?.id ===
-                                                          "767da2a8-746d-42b6-9539-528b6b96ae09"
-                                                            ? (
-                                                                userData as Partner
-                                                              )?.currency ||
-                                                              "₹" +
-                                                                variant.price.toFixed(
-                                                                  3
-                                                                )
-                                                            : variant.price == 0
-                                                            ? ""
-                                                            : (
-                                                                userData as Partner
-                                                              )?.currency ||
-                                                              "₹" +
-                                                                variant.price}
-                                                        </span>
-                                                      </div>
-                                                    )
+                                              )}
+
+
+
+                                              {/* Tags Display */}
+                                              {item.tags && item.tags.length > 0 && (
+                                                <div className="flex flex-wrap gap-2 mt-3">
+                                                  {item.tags.slice(0, 4).map((tag, i) => (
+                                                    <span
+                                                      key={i}
+                                                      className={`text-[10px] px-2 py-1 rounded-full border ${getTagColor(
+                                                        tag
+                                                      )}`}
+                                                    >
+                                                      {tag}
+                                                    </span>
+                                                  ))}
+                                                  {item.tags.length > 4 && (
+                                                    <span className="text-[10px] px-2 py-1 rounded-full border bg-gray-100 text-gray-600 border-gray-200">
+                                                      +{item.tags.length - 4} more
+                                                    </span>
                                                   )}
                                                 </div>
-                                              </div>
-                                            )}
+                                              )}
 
-                                            {item.description && (
-                                              <p className="text-gray-600 mt-4">
-                                                Description : {item.description}
-                                              </p>
-                                            )}
-
-                                            {/* Toggles */}
-                                            <div className="flex items-center mt-2">
-                                              <label className="mr-2">
-                                                Mark as Popular:
-                                              </label>
-                                              <Switch
-                                                checked={item.is_top}
-                                                onCheckedChange={async () => {
-                                                  try {
-                                                    if (item.is_top) {
-                                                      await updateItem(
-                                                        item.id as string,
-                                                        { is_top: false }
-                                                      );
-                                                    } else {
-                                                      await updateItem(
-                                                        item.id as string,
-                                                        { is_top: true }
-                                                      );
-                                                    }
-                                                  } catch (error) {
-                                                    toast.error(
-                                                      "Failed to update item status"
-                                                    );
-                                                    console.error(error);
-                                                  }
-                                                }}
-                                              />
-                                            </div>
-                                            <div className="flex items-center mt-3">
-                                              <label className="mr-2">
-                                                Is Available:
-                                              </label>
-                                              <Switch
-                                                checked={item.is_available}
-                                                onCheckedChange={async () => {
-                                                  try {
-                                                    await updateItem(
-                                                      item.id as string,
-                                                      {
-                                                        is_available:
-                                                          !item.is_available,
+                                              {/* Toggles */}
+                                              <div className="flex items-center mt-2">
+                                                <label className="mr-2">
+                                                  Mark as Popular:
+                                                </label>
+                                                <Switch
+                                                  checked={item.is_top}
+                                                  onCheckedChange={async () => {
+                                                    try {
+                                                      if (item.is_top) {
+                                                        await updateItem(
+                                                          item.id as string,
+                                                          { is_top: false }
+                                                        );
+                                                      } else {
+                                                        await updateItem(
+                                                          item.id as string,
+                                                          { is_top: true }
+                                                        );
                                                       }
-                                                    );
-                                                  } catch (error) {
-                                                    toast.error(
-                                                      "Failed to mark item as " +
+                                                    } catch (error) {
+                                                      toast.error(
+                                                        "Failed to update item status"
+                                                      );
+                                                      console.error(error);
+                                                    }
+                                                  }}
+                                                />
+                                              </div>
+                                              <div className="flex items-center mt-3">
+                                                <label className="mr-2">
+                                                  Is Available:
+                                                </label>
+                                                <Switch
+                                                  checked={item.is_available}
+                                                  onCheckedChange={async () => {
+                                                    try {
+                                                      await updateItem(
+                                                        item.id as string,
+                                                        {
+                                                          is_available:
+                                                            !item.is_available,
+                                                        }
+                                                      );
+                                                    } catch (error) {
+                                                      toast.error(
+                                                        "Failed to mark item as " +
                                                         (item.is_available
                                                           ? "Unavailable"
                                                           : "Available")
-                                                    );
-                                                    console.error(error);
+                                                      );
+                                                      console.error(error);
+                                                    }
+                                                  }}
+                                                />
+                                              </div>
+
+                                              <div className="flex items-center mt-3">
+                                                <label className="mr-2">
+                                                  Is Price as per Size:
+                                                </label>
+                                                <Switch
+                                                  checked={
+                                                    item.is_price_as_per_size ===
+                                                    true
                                                   }
-                                                }}
-                                              />
-                                            </div>
-
-                                            <div className="flex items-center mt-3">
-                                              <label className="mr-2">
-                                                Is Price as per Size:
-                                              </label>
-                                              <Switch
-                                                checked={
-                                                  item.is_price_as_per_size ===
-                                                  true
-                                                }
-                                                onCheckedChange={async () => {
-                                                  console.log(
-                                                    item.is_price_as_per_size
-                                                  );
-
-                                                  try {
-                                                    await updateItem(
-                                                      item.id as string,
-                                                      {
-                                                        is_price_as_per_size:
-                                                          !item.is_price_as_per_size,
-                                                      }
+                                                  onCheckedChange={async () => {
+                                                    console.log(
+                                                      item.is_price_as_per_size
                                                     );
-                                                  } catch (error) {
-                                                    toast.error(
-                                                      "Failed to mark item as " +
+
+                                                    try {
+                                                      await updateItem(
+                                                        item.id as string,
+                                                        {
+                                                          is_price_as_per_size:
+                                                            !item.is_price_as_per_size,
+                                                        }
+                                                      );
+                                                    } catch (error) {
+                                                      toast.error(
+                                                        "Failed to mark item as " +
                                                         (item.is_price_as_per_size
                                                           ? "Price Fixed"
                                                           : "Price as per Size")
-                                                    );
-                                                    console.error(error);
-                                                  }
+                                                      );
+                                                      console.error(error);
+                                                    }
+                                                  }}
+                                                />
+                                              </div>
+                                            </CardContent>
+                                            <CardFooter className="flex justify-end space-x-2">
+                                              <Button
+                                                variant="outline"
+                                                onClick={() =>
+                                                  openEditModal({
+                                                    id: item.id as string,
+                                                    name: item.name,
+                                                    price: item.price,
+                                                    image: item.image_url,
+                                                    description:
+                                                      item.description || "",
+                                                    category:
+                                                      item.category.name,
+                                                    variants: item.variants,
+                                                    is_veg: item.is_veg,
+                                                    tags: item.tags,
+                                                  })
+                                                }
+                                              >
+                                                Edit
+                                              </Button>
+                                              <Button
+                                                variant="destructive"
+                                                onClick={() => {
+                                                  setItemPendingDelete(item);
+                                                  setIsDeleteConfirmOpen(true);
                                                 }}
-                                              />
-                                            </div>
-                                          </CardContent>
-                                          <CardFooter className="flex justify-end space-x-2">
-                                            <Button
-                                              variant="outline"
-                                              onClick={() =>
-                                                openEditModal({
-                                                  id: item.id as string,
-                                                  name: item.name,
-                                                  price: item.price,
-                                                  image: item.image_url,
-                                                  description:
-                                                    item.description || "",
-                                                  category: item.category.name,
-                                                  variants: item.variants,
-                                                })
-                                              }
-                                            >
-                                              Edit
-                                            </Button>
-                                            <Button
-                                              variant="destructive"
-                                              onClick={() => {
-                                                setItemPendingDelete(item);
-                                                setIsDeleteConfirmOpen(true);
-                                              }}
-                                            >
-                                              Delete
-                                            </Button>
-                                          </CardFooter>
-                                        </Card>
-                                      )}
-                                    </Draggable>)
+                                              >
+                                                Delete
+                                              </Button>
+                                            </CardFooter>
+                                          </Card>
+                                        )}
+                                      </Draggable>
+                                    );
                                   })}
                                 {provided.placeholder}
                               </div>
@@ -893,9 +937,8 @@ export function MenuTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>Confirm Deletion</AlertDialogTitle>
             <AlertDialogDescription>
-              {`Are you sure you want to delete "${
-                itemPendingDelete?.name ?? "this item"
-              }"? This action cannot be undone.`}
+              {`Are you sure you want to delete "${itemPendingDelete?.name ?? "this item"
+                }"? This action cannot be undone.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

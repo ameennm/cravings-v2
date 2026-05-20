@@ -2,17 +2,20 @@ import {
   getPartnerAndOffersQuery,
   getPartnerSubscriptionQuery,
 } from "@/api/partners";
-import { GET_QR_TABLE, INCREMENT_QR_CODE_SCAN_COUNT } from "@/api/qrcodes";
 import {
-  getAuthCookie,
-  getQrScanCookie,
-  setQrScanCookie,
-} from "@/app/auth/actions";
+  ScanLimitReachedCard,
+  SubscriptionExpiredCard,
+  SubscriptionInactiveCard
+} from "@/components/SubscriptionStatusCards";
+import { GET_QR_TABLE } from "@/api/qrcodes";
+import { ScanTracker } from "@/components/ScanTracker";
+import { getAuthCookie, getOrderSessionCookie } from "@/app/auth/actions";
 import { HotelData, HotelDataMenus } from "@/app/hotels/[...id]/page";
-import { ThemeConfig } from "@/components/hotelDetail/ThemeChangeButton";
+import { ThemeConfig, DEFAULT_THEME } from "@/components/hotelDetail/ThemeChangeButton";
 import { getFeatures } from "@/lib/getFeatures";
 import { getSocialLinks } from "@/lib/getSocialLinks";
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { isWithinTimeWindow } from "@/lib/isWithinTimeWindow";
 import HotelMenuPage from "@/screens/HotelMenuPage_v2";
 import QrPayment from "@/screens/QrPayment";
 import { Offer } from "@/store/offerStore_hasura";
@@ -22,6 +25,8 @@ import { cookies } from "next/headers";
 import { Metadata } from "next";
 import React from "react";
 import { filterOffersByType } from "@/lib/offerFilters";
+import { isVideoUrl, getVideoThumbnailUrl } from "@/lib/mediaUtils";
+import { startOfMonth, endOfMonth } from "date-fns";
 
 const isUUID = (str: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -48,7 +53,7 @@ export async function generateMetadata({
 
         const partnerData = await fetchFromHasura(getPartnerAndOffersQuery, {
           id: hotelId,
-          offer_types: ["dine_in" , "all"]
+          offer_types: ["dine_in", "all"]
         });
 
         return {
@@ -71,24 +76,23 @@ export async function generateMetadata({
     throw new Error("Hotel not found");
   }
 
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://cravings.live';
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://menuthere.com';
   const defaultBanner = `${baseUrl}/image_placeholder.webp`;
   const storeBanner = hotel.store_banner ? (hotel.store_banner.startsWith('http') ? hotel.store_banner : `${baseUrl}${hotel.store_banner}`) : defaultBanner;
+  const metaImage = isVideoUrl(storeBanner) ? getVideoThumbnailUrl(storeBanner) : storeBanner;
 
   return {
     title: hotel.store_name,
-    icons: [storeBanner],
+    icons: [metaImage],
     description:
       hotel.description ||
-      "Welcome to " + hotel.store_name + "! Enjoy a comfortable stay with us.",
+      `View the digital menu of ${hotel.store_name}, browse items, and place orders.`,
     openGraph: {
-      images: [storeBanner],
+      images: [metaImage],
       title: hotel.store_name,
       description:
         hotel.description ||
-        "Welcome to " +
-          hotel.store_name +
-          "! Enjoy a comfortable stay with us.",
+        `View the digital menu of ${hotel.store_name}, browse items, and place orders.`,
     },
   };
 }
@@ -178,7 +182,9 @@ const page = async ({
   // console.log("Table Number:", tableNumber);
 
   // if (tableNumber !== 0) {
-  const { query: search  , cat} = await searchParams;
+  const sp = await searchParams;
+  const { query: search, cat } = sp;
+  const hasSearchParams = Object.values(sp).some((v) => v != null && v !== "");
   const auth = await getAuthCookie();
   const hotelId = qr_codes?.[0].partner_id;
 
@@ -187,7 +193,7 @@ const page = async ({
       try {
         const partnerData = await fetchFromHasura(getPartnerAndOffersQuery, {
           id,
-          offer_types: ["dine_in" , "all"]
+          offer_types: ["dine_in", "all"]
         });
         return {
           id,
@@ -203,6 +209,14 @@ const page = async ({
   );
 
   const hoteldata = hotelId ? await getHotelData(hotelId) : null;
+
+  if (hoteldata?.offers) {
+    const today = new Date().setHours(0, 0, 0, 0);
+    hoteldata.offers = hoteldata.offers.filter(
+      (offer) => new Date(offer.end_time).setHours(0, 0, 0, 0) >= today
+    );
+  }
+
   const offers = hoteldata?.offers;
 
   let filteredOffers: Offer[] = [];
@@ -210,18 +224,18 @@ const page = async ({
     const today = new Date().setHours(0, 0, 0, 0);
     filteredOffers = search
       ? offers
-          .filter(
-            (offer) => new Date(offer.end_time).setHours(0, 0, 0, 0) < today
+        .filter(
+          (offer) => new Date(offer.end_time).setHours(0, 0, 0, 0) < today
+        )
+        .filter((offer) =>
+          Object.values(offer).some((value) =>
+            String(value).toLowerCase().includes(search.trim().toLowerCase())
           )
-          .filter((offer) =>
-            Object.values(offer).some((value) =>
-              String(value).toLowerCase().includes(search.trim().toLowerCase())
-            )
-          )
+        )
       : offers.filter(
-          (offer) => new Date(offer.end_time).setHours(0, 0, 0, 0) >= today
-        );
-    
+        (offer) => new Date(offer.end_time).setHours(0, 0, 0, 0) >= today
+      );
+
     // Filter offers based on offer_type for QR scan page
     filteredOffers = filterOffersByType(filteredOffers, 'qrscan');
   }
@@ -229,17 +243,36 @@ const page = async ({
   const theme = (
     typeof hoteldata?.theme === "string"
       ? JSON.parse(hoteldata?.theme)
-      : hoteldata?.theme || {}
-  ) as ThemeConfig;
+      : hoteldata?.theme || null
+  ) as ThemeConfig | null ?? DEFAULT_THEME;
 
   const socialLinks = getSocialLinks(hoteldata as HotelData);
 
+  const priceAdjustment = qr_codes?.[0]?.price_adjustment || 0;
+
   const menuItemWithOfferPrice = hoteldata?.menus?.map((item) => {
+    const basePrice = item.offers?.[0]?.offer_price || item.price;
     return {
       ...item,
-      price: item.offers?.[0]?.offer_price || item.price,
+      price: Math.max(0, basePrice + priceAdjustment),
+      variants: item.variants?.map((v: any) => ({
+        ...v,
+        price: Math.max(0, (v.price || 0) + priceAdjustment),
+      })),
     };
   });
+
+  // Also adjust offer prices so downstream components use adjusted prices
+  if (priceAdjustment !== 0) {
+    filteredOffers = filteredOffers.map((offer) => ({
+      ...offer,
+      offer_price: Math.max(0, (offer.offer_price || 0) + priceAdjustment),
+      menu: {
+        ...offer.menu,
+        price: Math.max(0, (offer.menu?.price || 0) + priceAdjustment),
+      },
+    }));
+  }
 
   const hotelDataWithOfferPrice = {
     ...hoteldata,
@@ -251,128 +284,214 @@ const page = async ({
     const isOrderingEnabled = features?.ordering.enabled && tableNumber !== 0;
     const isDeliveryEnabled = features?.delivery.enabled && tableNumber === 0;
 
-    const getLastSubscription = await fetchFromHasura(
+    // Fetch fresh subscription details for scan limit checks (uncached)
+    const freshSubscriptionRes = await fetchFromHasura(
       getPartnerSubscriptionQuery,
       {
         partnerId: hoteldata?.id || "",
       }
     );
+    const freshSubscription = freshSubscriptionRes?.partner_subscriptions?.[0]; // This query returns partner_subscriptions
 
-    const lastSubscription = getLastSubscription?.partner_subscriptions?.[0];
+    // For backward compatibility or if query structure differs, ensure we have the right object
+    // e.g. const lastSubscription = getLastSubscription?.partner_subscriptions?.[0]; 
+
+    // --- Subscription & Scan Limit Logic ---
+    // Use fresh subscription details
+    const sub = freshSubscription?.subscription_details || hoteldata.subscription_details;
+    const isInternational = hoteldata.country !== "India" && hoteldata.country !== "IN";
+    const subPlan = sub?.plan;
+
+    // Check Scan Limits only for International Partners
+    // For Indian partners, maybe we only track stats but don't block? 
+    // Wait, requirement said "restrict free plan 100 scans". free_plan has 100, standard has unlimited (-1).
+    // Let's implement strict checking for International.
+
+    if (isInternational && sub) {
+      const plans = await import("@/data/plans.json").then(mod => mod.default);
+      const planDetails = plans.international.find((p: any) => p.id === subPlan?.id);
+
+      if (planDetails) {
+        // Fetch aggregated scan count for the partner
+        // We can do this via a separate query
+        const now = new Date();
+        const startDate = startOfMonth(now).toISOString();
+        const endDate = endOfMonth(now).toISOString();
+
+        const GET_PARTNER_QR_IDS = `
+          query GetPartnerQrIds($partner_id: uuid!) {
+            qr_codes(where: {partner_id: {_eq: $partner_id}}) {
+              id
+            }
+          }
+        `;
+
+        const qrRes = await fetchFromHasura(GET_PARTNER_QR_IDS, { partner_id: hoteldata.id });
+        const qrIds = qrRes?.qr_codes?.map((q: any) => q.id) || [];
+
+        let currentTotalScans = 0;
+
+        if (qrIds.length > 0) {
+          const GET_SCANS_COUNT = `
+            query GetScansCount($qr_ids: [uuid!], $startDate: timestamptz!, $endDate: timestamptz!) {
+              qr_scans_aggregate(where: {
+                qr_id: {_in: $qr_ids},
+                created_at: {_gte: $startDate, _lte: $endDate}
+              }) {
+                aggregate {
+                  count
+                }
+              }
+            }
+          `;
+
+          const scanStats = await fetchFromHasura(GET_SCANS_COUNT, {
+            qr_ids: qrIds,
+            startDate,
+            endDate
+          });
+          currentTotalScans = scanStats?.qr_scans_aggregate?.aggregate?.count || 0;
+        }
+
+        const limit = (planDetails as any).max_scan_count ?? planDetails.scan_limit ?? 1000;
+        const isUnlimited = limit === -1;
+
+        // CHECK LIMIT
+        if (!isUnlimited && currentTotalScans >= limit) {
+          return (
+            <ScanLimitReachedCard
+              partnerPhone={hoteldata?.phone ?? null}
+              partnerName={hoteldata?.store_name ?? null}
+            />
+          );
+        }
+
+
+      }
+    }
+
+    // Check for Subscription Expiry
+    // We prioritize the JSONB expiryDate as managed by SubscriptionManagementV2
+    const expiryDateStr = sub?.expiryDate || freshSubscription?.expiry_date;
+    const isExpired = expiryDateStr && new Date(expiryDateStr) < new Date();
+
+    if (isExpired) {
+      return (
+        <SubscriptionExpiredCard
+          partnerPhone={hoteldata?.phone ?? null}
+          partnerName={hoteldata?.store_name ?? null}
+        />
+      );
+    }
 
     if (hoteldata?.status === "inactive") {
       return (
-        <div className="flex items-center justify-center min-h-screen bg-gray-50 px-4 py-8">
-          <div className="text-center p-4 sm:p-8 bg-white rounded-3xl shadow-lg w-full max-w-[90%] sm:max-w-md mx-auto">
-            <h1 className="text-xl sm:text-3xl font-bold mb-4 text-orange-600">
-              {new Date(lastSubscription?.expiry_date) < new Date()
-                ? "Hotel Subscription Expired"
-                : "Hotel is Currently Inactive"}
-            </h1>
-            <p className="mb-6 text-sm sm:text-base text-gray-600">
-              This hotel is temporarily unavailable. For assistance, please
-              contact our support team.
-            </p>
-            <div className="text-gray-700 bg-gray-100 p-4 rounded-md">
-              <p className="font-medium text-sm sm:text-base">
-                Contact Support:
-              </p>
-              <a
-                href="tel:+916238969297"
-                className="text-blue-600 hover:text-blue-800 block mt-2 text-sm sm:text-base"
-              >
-                +91 6238969297
-              </a>
-            </div>
-          </div>
-        </div>
+        <SubscriptionInactiveCard
+          partnerPhone={hoteldata?.phone ?? null}
+          partnerName={hoteldata?.store_name ?? null}
+        />
       );
     }
 
     const menuItemWithOfferPrice = hoteldata?.menus?.map((item) => {
+      const basePrice = item.offers?.[0]?.offer_price || item.price;
       return {
         ...item,
-        price: item.offers?.[0]?.offer_price || item.price,
+        price: Math.max(0, basePrice + priceAdjustment),
+        variants: item.variants?.map((v: any) => ({
+          ...v,
+          price: Math.max(0, (v.price || 0) + priceAdjustment),
+        })),
       };
     });
-  
+
     let hotelDataWithOfferPrice = {
       ...hoteldata,
       menus: menuItemWithOfferPrice,
     };
 
 
-      let filteredMenus: HotelDataMenus[] = [];
-      const hotelMenus = hotelDataWithOfferPrice?.menus || [];
-    
-      if (hotelMenus && hotelMenus.length > 0) {
-        if (cat === "all" || !cat) {
-          const sortedItems = [...(hotelMenus ?? [])].sort((a, b) => {
-            if (a.image_url.length && !b.image_url.length) return -1;
-            if (!a.image_url.length && b.image_url.length) return 1;
-            filteredMenus.push({
-              ...a,
-              price: a.offers?.[0]?.offer_price || a.price,
-            });
-            return 0;
-          });
-          const sortByCategoryPriority: any = (
-            a: HotelDataMenus,
-            b: HotelDataMenus
-          ) => {
-            const categoryA = a.category.priority || 0;
-            const categoryB = b.category.priority || 0;
-            return categoryA - categoryB;
-          };
-          sortedItems.sort(sortByCategoryPriority);
-          filteredMenus = sortedItems.map((item) => ({
-            ...item,
-            price: item.offers?.[0]?.offer_price || item.price,
-          }));
-        } else {
-          const filteredItems = (hotelMenus ?? []).filter(
-            (item) => item.category.name === cat
-          );
-          const sortedItems = [...filteredItems].sort((a, b) => {
-            if (a.image_url.length && !b.image_url.length) return -1;
-            if (!a.image_url.length && b.image_url.length) return 1;
-            filteredMenus.push({
-              ...a,
-              price: a.offers?.[0]?.offer_price || a.price,
-            });
-            return 0;
-          });
-    
-          filteredMenus = sortedItems.map((item) => ({
-            ...item,
-            price: item.offers?.[0]?.offer_price || item.price,
-          }));
-    
-        }
-      }
-    
-      if (hotelDataWithOfferPrice) {
-        hotelDataWithOfferPrice = {
-          ...hotelDataWithOfferPrice,
-          fillteredMenus: filteredMenus,
-        }
-      }
+    let filteredMenus: HotelDataMenus[] = [];
+    const hotelMenus = hotelDataWithOfferPrice?.menus || [];
 
+    if (hotelMenus && hotelMenus.length > 0) {
+      if (cat === "all" || !cat) {
+        const sortedItems = [...(hotelMenus ?? [])].sort((a, b) => {
+          if (a.image_url.length && !b.image_url.length) return -1;
+          if (!a.image_url.length && b.image_url.length) return 1;
+          filteredMenus.push({
+            ...a,
+          });
+          return 0;
+        });
+        const sortByCategoryPriority: any = (
+          a: HotelDataMenus,
+          b: HotelDataMenus
+        ) => {
+          const categoryA = a.category.priority || 0;
+          const categoryB = b.category.priority || 0;
+          return categoryA - categoryB;
+        };
+        sortedItems.sort(sortByCategoryPriority);
+        filteredMenus = sortedItems.map((item) => ({
+          ...item,
+        }));
+      } else {
+        const filteredItems = (hotelMenus ?? []).filter(
+          (item) => item.category.name === cat
+        );
+        const sortedItems = [...filteredItems].sort((a, b) => {
+          if (a.image_url.length && !b.image_url.length) return -1;
+          if (!a.image_url.length && b.image_url.length) return 1;
+          filteredMenus.push({
+            ...a,
+          });
+          return 0;
+        });
+
+        filteredMenus = sortedItems.map((item) => ({
+          ...item,
+        }));
+
+      }
+    }
+
+    if (hotelDataWithOfferPrice) {
+      hotelDataWithOfferPrice = {
+        ...hotelDataWithOfferPrice,
+        fillteredMenus: filteredMenus,
+      }
+    }
+
+    const deliveryRulesQ = (hotelDataWithOfferPrice as any)?.delivery_rules;
+    const hotelTimezoneQ = (hotelDataWithOfferPrice as any)?.timezone || "Asia/Kolkata";
+    const isDeliveryActiveQ = deliveryRulesQ?.isDeliveryActive ?? true;
+    const initialDeliveryOpen =
+      isDeliveryActiveQ && isWithinTimeWindow(deliveryRulesQ?.delivery_time_allowed, hotelTimezoneQ);
+    const initialTakeawayOpen = isWithinTimeWindow(deliveryRulesQ?.takeaway_time_allowed, hotelTimezoneQ);
 
     // if (isOrderingEnabled || isDeliveryEnabled) {
     return (
-      <HotelMenuPage
-        socialLinks={socialLinks}
-        auth={auth}
-        hoteldata={hotelDataWithOfferPrice as HotelData}
-        offers={filteredOffers}
-        tableNumber={tableNumber}
-        theme={theme}
-        qrData={qr_codes[0]}
-        qrGroup={qr_codes[0].qr_group}
-        qrId={validQrId}
-        selectedCategory={ cat }
-      />
+      <>
+        <ScanTracker qrId={validQrId} hotelId={hoteldata.id} />
+        <HotelMenuPage
+          socialLinks={socialLinks}
+          auth={auth}
+          hoteldata={hotelDataWithOfferPrice as HotelData}
+          offers={filteredOffers}
+          tableNumber={tableNumber}
+          theme={theme}
+          qrData={qr_codes[0]}
+          qrGroup={qr_codes[0].qr_group}
+          qrId={validQrId}
+          selectedCategory={cat}
+          onboardingCompleted={tableNumber !== 0 || !!(await getOrderSessionCookie(hotelId))}
+          skipStorefront={hasSearchParams}
+          initialDeliveryOpen={initialDeliveryOpen}
+          initialTakeawayOpen={initialTakeawayOpen}
+          hotelTimezone={hotelTimezoneQ}
+        />
+      </>
     );
     // }
 

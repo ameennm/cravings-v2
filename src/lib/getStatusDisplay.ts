@@ -9,6 +9,7 @@ export const getStatusDisplay = (
   const isDispatched = displayStatus.dispatched?.isCompleted;
   const isCompleted = displayStatus.completed?.isCompleted;
   const isCancelled = order?.status === "cancelled";
+  const orderType = order?.type;
 
   if (isCancelled) {
     return {
@@ -17,24 +18,64 @@ export const getStatusDisplay = (
     };
   }
 
-  if (isCompleted) {
+  if (isCompleted || order?.status === "completed") {
     return {
       text: "Completed",
       className: "bg-green-100 text-green-800",
     };
   }
 
-  if (isDispatched) {
+  if (order?.status === "in_transit") {
     return {
-      text: "Dispatched",
-      className: "bg-blue-100 text-blue-800",
+      text: "On the way",
+      className: "bg-sky-100 text-sky-900",
     };
   }
 
-  if (isAccepted) {
+  if (isDispatched || order?.status === "dispatched") {
+    if (orderType === "delivery") {
+      if (order.deliveryAddress && order.delivery_location) {
+        return {
+          text: "Dispatched",
+          className: "bg-purple-100 text-purple-900",
+        };
+      }
+      return {
+        text: "Ready for pickup",
+        className: "bg-purple-100 text-purple-900",
+      };
+    }
+
+    return {
+      text: "Ready to serve",
+      className: "bg-purple-100 text-purple-900",
+    };
+  }
+
+  if (order?.status === "food_ready") {
+    if (orderType === "delivery") {
+      if (order.deliveryAddress && order.delivery_location) {
+        return {
+          text: "Food Ready",
+          className: "bg-orange-100 text-orange-800",
+        };
+      }
+      return {
+        text: "Food Ready",
+        className: "bg-orange-100 text-orange-800",
+      };
+    }
+
+    return {
+      text: "Ready to serve",
+      className: "bg-orange-100 text-orange-800",
+    };
+  }
+
+  if (isAccepted || order?.status === "accepted") {
     return {
       text: "Accepted",
-      className: "bg-yellow-100 text-yellow-800",
+      className: "bg-blue-100 text-blue-800",
     };
   }
 

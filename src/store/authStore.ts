@@ -10,12 +10,14 @@ import {
   superAdminLoginQuery,
   partnerIdQuery,
   superAdminIdQuery,
+  resetDeletionStatusMutation,
 } from "@/api/auth";
 import {
   getAuthCookie,
   setAuthCookie,
   removeAuthCookie,
   removeLocationCookie,
+  clearAllOrderSessionCookies,
 } from "@/app/auth/actions";
 import { sendRegistrationWhatsAppMsg } from "@/app/actions/sendWhatsappMsgs";
 import { FeatureFlags, getFeatures } from "@/lib/getFeatures";
@@ -24,6 +26,31 @@ import { Notification } from "@/app/actions/notification";
 import { addAccount, getAccounts, getAllAccounts } from "@/lib/addAccount";
 import { transferTempDataToUserAccount } from "@/lib/transferTempDataToUserAccount";
 import { CommonOffer } from "@/components/superAdmin/OfferUploadSuperAdmin";
+import { UserCountryInfo } from "@/lib/getUserCountry";
+import plansData from "@/data/plans.json";
+
+// New partner accounts created via self-serve signup get a 30-day trial:
+// ordering+delivery enabled out of the box, storefront+newonboarding access-only.
+// See /Users/abhinks/.claude/projects/-Users-abhinks-Documents-cravings-v2/memory/new-partner-trial-defaults.md
+const NEW_PARTNER_TRIAL_FEATURE_FLAGS =
+  "ordering-true,delivery-true,storefront-false,newonboarding-false";
+
+const buildNewPartnerTrialSubscription = (country?: string) => {
+  const isIndia = (country || "").trim().toLowerCase() === "india";
+  const planId = isIndia ? "in_trial_30d" : "intl_trial_30d";
+  const planArray = isIndia
+    ? (plansData as any).india
+    : (plansData as any).international;
+  const plan = planArray.find((p: any) => p.id === planId);
+  const now = new Date();
+  const expiry = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  return {
+    plan,
+    status: "active" as const,
+    startDate: now.toISOString(),
+    expiryDate: expiry.toISOString(),
+  };
+};
 
 interface BaseUser {
   id: string;
@@ -67,9 +94,12 @@ export interface Partner extends BaseUser {
   password: string;
   store_name: string;
   store_banner?: string;
+  store_tagline?: string;
   location: string;
   status: string;
   upi_id: string;
+  show_payment_qr?: boolean;
+  post_payment_message?: string | null;
   description: string | null;
   whatsapp_numbers: {
     number: string;
@@ -90,12 +120,29 @@ export interface Partner extends BaseUser {
   social_links?: string;
   gst_no?: string;
   gst_percentage?: number;
+  fssai_licence_no?: string | null;
   business_type?: string;
   is_shop_open: boolean;
   country?: string;
   country_code?: string;
   distance_meters?: number;
   common_offers?: CommonOffer[];
+  price_adjustment?: number | null;
+  hide_unavailable?: boolean;
+  subscription_details?: {
+    plan: any;
+    status: "active" | "expired" | "cancelled";
+    startDate: string;
+    expiryDate: string;
+  };
+  petpooja_restaurant_id?: string;
+  username?: string;
+  has_seen_tour?: boolean;
+  cashfree_merchant_id?: string;
+  accept_payments_via_cashfree?: boolean;
+  accept_cod?: boolean;
+  storefront_settings?: string;
+  website_config?: any;
 }
 
 export interface SuperAdmin extends BaseUser {
@@ -121,7 +168,7 @@ interface AuthState {
   features: FeatureFlags | null;
   loading: boolean;
   error: string | null;
-  signOut: () => Promise<void>;
+  signOut: (skipTokenRemove?: boolean) => Promise<void>;
   signUpWithEmailForPartner: (
     hotelName: string,
     phone: string,
@@ -146,8 +193,8 @@ interface AuthState {
     email: string,
     password: string
   ) => Promise<Partner>;
-  signInWithPhone: (phone: string, partnerId?: string) => Promise<User | null>;
-  signInPartnerWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithPhone: (phone: string, partnerId?: string, countryInfo?: UserCountryInfo) => Promise<User | null>;
+  signInPartnerWithEmail: (email: string, password: string) => Promise<Partner | void>;
   signInSuperAdminWithEmail: (email: string, password: string) => Promise<void>;
   signInCaptainWithEmail: (email: string, password: string) => Promise<void>;
   fetchUser: () => Promise<void>;
@@ -202,7 +249,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           set({
             userData: {
               ...partner,
-              password: "",
+              password: partner.password || "",
               currency: partner.currency,
               whatsapp_numbers: partner.whatsapp_numbers,
               location_details: partner.location_details,
@@ -284,19 +331,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
       }
     } catch (error) {
-      await removeAuthCookie();
+      // Don't remove the auth cookie on transient errors — a single network
+      // blip would otherwise log the user out and trap them at `/` after
+      // their next server action redirected through middleware.
+      console.error("fetchUser failed:", error);
       set({ userData: null });
     } finally {
       set({ loading: false });
     }
   },
 
-  signOut: async () => {
+  signOut: async (skipTokenRemove?: boolean) => {
     const fcmToken = localStorage?.getItem("fcmToken");
     const isApp = localStorage?.getItem("isApp");
+    const hotelTheme = localStorage?.getItem("hotelTheme");
     const accounts = await getAllAccounts();
-    
-    // Preserve hotel-specific localStorage? items
+
+    // Preserve hotel-specific localStorage items
     const hotelLocationItems: { [key: string]: string | null } = {};
     for (let i = 0; i < localStorage?.length; i++) {
       const key = localStorage?.key(i);
@@ -304,27 +355,37 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         hotelLocationItems[key] = localStorage?.getItem(key);
       }
     }
-    
-    await Notification.token.remove();
-    await removeAuthCookie();
-    await removeLocationCookie();
+
+    // Clear state immediately for fast UI response
+    set({ userData: null, error: null, loading: false });
+    document.cookie = "partner_country=; path=/; max-age=0";
     localStorage?.clear();
     if (fcmToken) localStorage?.setItem("fcmToken", fcmToken);
     if (isApp) localStorage?.setItem("isApp", isApp);
-    
+    if (hotelTheme) localStorage?.setItem("hotelTheme", hotelTheme);
+
     // Restore hotel-specific items
     Object.entries(hotelLocationItems).forEach(([key, value]) => {
       if (value !== null) {
         localStorage?.setItem(key, value);
       }
     });
-    
+
     if (accounts && accounts.length > 0) {
-      accounts.forEach((account : any) => {
-        addAccount({...account});
+      accounts.forEach((account: any) => {
+        addAccount({ ...account });
       });
     }
-    set({ userData: null, error: null });
+
+    // Remove httpOnly auth cookie (must await — can't delete from client JS)
+    await removeAuthCookie().catch(() => {});
+
+    // Fire remaining cleanup in background
+    Promise.all([
+      removeLocationCookie().catch(() => {}),
+      clearAllOrderSessionCookies().catch(() => {}),
+      !skipTokenRemove ? Notification.token.remove().catch(() => {}) : Promise.resolve(),
+    ]).catch(() => {});
   },
 
   signUpWithEmailForPartner: async (
@@ -341,11 +402,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   ) => {
     set({ loading: true, error: null });
     try {
-      await get().signOut();
+      await get().signOut(true);
       const existingPartner = await fetchFromHasura(partnerQuery, { email });
       if (existingPartner?.partners?.length > 0) {
         throw new Error("A partner account with this email already exists");
       }
+
+      const trialSubscription = buildNewPartnerTrialSubscription(country);
 
       const response = (await fetchFromHasura(partnerMutation, {
         object: {
@@ -366,6 +429,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             type: "Point",
             coordinates: [geoLocation.longitude, geoLocation.latitude],
           },
+          feature_flags: NEW_PARTNER_TRIAL_FEATURE_FLAGS,
+          subscription_details: trialSubscription,
         },
       })) as { insert_partners_one: Partner };
 
@@ -377,8 +442,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       setAuthCookie({
         id: newPartner.id,
         role: "partner",
-        feature_flags: newPartner.feature_flags || "",
+        feature_flags: newPartner.feature_flags || NEW_PARTNER_TRIAL_FEATURE_FLAGS,
         status: "inactive",
+        hasSubscription: !!newPartner.subscription_details,
       });
       set({
         userData: { ...newPartner, role: "partner" },
@@ -392,7 +458,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signInPartnerWithEmail: async (email, password) => {
     try {
-      await get().signOut();
+      await get().signOut(true);
 
       const response = (await fetchFromHasura(partnerLoginQuery, {
         email,
@@ -407,6 +473,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         role: "partner",
         feature_flags: partner.feature_flags || "",
         status: partner.status || "inactive",
+        hasSubscription: !!partner.subscription_details,
       });
       localStorage?.setItem("userId", partner.id);
       set({
@@ -422,18 +489,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         id: partner.id,
         password: partner.password || "123456",
       });
+      return partner;
     } catch (error) {
       throw error;
     }
   },
 
-  signInWithPhone: async (phone, partnerId) => {
+  signInWithPhone: async (phone, partnerId, countryInfo) => {
     try {
-      await get().signOut();
+      await get().signOut(true);
 
 
       console.log("Signing in with phone:", phone, "Partner ID:", partnerId);
-      
+
+      // Store country info if provided
+      if (countryInfo) {
+        localStorage?.setItem('user-country-info', JSON.stringify(countryInfo));
+      }
 
       const email = `${phone}@user.com`;
       const response = (await fetchFromHasura(userLoginQuery, { email })) as {
@@ -443,6 +515,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       let user: User;
       if (response?.users?.length > 0) {
         user = response.users[0];
+        // Reset deletion status on login
+        await fetchFromHasura(resetDeletionStatusMutation, { id: user.id });
       } else {
         const createResponse = (await fetchFromHasura(userLoginMutation, {
           object: {
@@ -469,7 +543,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       await transferTempDataToUserAccount(user.id);
-      
+
 
       setAuthCookie({
         id: user.id,
@@ -500,7 +574,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signInSuperAdminWithEmail: async (email, password) => {
     try {
-            await get().signOut();
+      await get().signOut(true);
 
 
       const response = (await fetchFromHasura(superAdminLoginQuery, {
@@ -536,7 +610,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signInCaptainWithEmail: async (email, password) => {
     try {
-      await get().signOut();
+      await get().signOut(true);
 
 
       const response = await fetchFromHasura(
@@ -630,12 +704,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setState: (updates) => {
-    set((state) => ({
-      ...state,
-      userData: state.userData
+    set((state) => {
+      const updatedUserData = state.userData
         ? ({ ...state.userData, ...updates } as AuthUser)
-        : null,
-    }));
+        : null;
+
+      let updatedFeatures = state.features;
+
+      if (updates && "feature_flags" in updates) {
+        updatedFeatures = getFeatures((updates as any).feature_flags);
+      }
+
+      return {
+        ...state,
+        userData: updatedUserData,
+        features: updatedFeatures,
+      };
+    });
   },
 
   createPartner: async (

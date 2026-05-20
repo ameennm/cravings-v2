@@ -10,7 +10,9 @@ import { HotelData, HotelDataMenus } from "@/app/hotels/[...id]/page";
 import HeadingWithAccent from "@/components/HeadingWithAccent";
 import { Styles } from "@/screens/HotelMenuPage_v2";
 import { X } from "lucide-react";
-import Img from "@/components/Img";
+// import Img from "@/components/Img";
+
+import { formatPrice } from "@/lib/constants";
 
 const ItemDetailsModal = ({
   open,
@@ -62,25 +64,26 @@ const ItemDetailsModal = ({
                     }}
                     className={`font-black text-2xl`}
                   >
-                    {currency}{" "}
-                    {hotelData?.id === "767da2a8-746d-42b6-9539-528b6b96ae09" ? item.price.toFixed(3) : item.price}
+                    {currency} {formatPrice(item.price, hotelData?.id)}
                   </div>
                 )}
               </div>
             </div>
             <div className="text-sm opacity-50 mt-1">{item.description}</div>
+
           </div>
 
           {item.image_url && (
-           <div className="w-full h-[200px] overflow-hidden rounded-3xl">
-             <Img
-              src={item.image_url}
-              alt={item.name}
-              className="w-full h--full object-cover rounded-3xl"
-            />
-           </div>
+            <div className="w-full h-[200px] overflow-hidden rounded-3xl relative">
+              <img
+                src={item.image_url}
+                alt={item.name}
+                className="object-cover rounded-3xl"
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            </div>
           )}
-          
+
           {hasVariants && (
             <div className="w-full space-y-3">
               {item.variants?.map((variant) => (
@@ -97,18 +100,15 @@ const ItemDetailsModal = ({
                       }}
                       className="text-xl font-black"
                     >
-                      {currency}{" "}
-                      {hotelData?.id === "767da2a8-746d-42b6-9539-528b6b96ae09"
-                        ? variant.price.toFixed(3)
-                        : variant.price}
+                      {currency} {formatPrice(variant.price, hotelData?.id)}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
           )}
-          
-         
+
+
         </div>
       </DialogContent>
     </Dialog>

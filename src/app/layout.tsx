@@ -1,122 +1,205 @@
-import type { Metadata } from "next";
-import Script from "next/script"; // Import Script for Google Analytics
+// app/layout.tsx
+import type { Metadata, Viewport } from "next";
+import { Inter, Dancing_Script, Poppins, Roboto, Geist, Bricolage_Grotesque } from "next/font/google";
+import Script from "next/script";
+import dynamic from "next/dynamic";
+import { headers } from "next/headers";
 import "./globals.css";
-// import { Navbar } from "@/components/Navbar";
-// import Snow from "@/components/Snow";
-// import PwaInstallPrompt from "@/components/PwaInstallPrompt";
-// import RateUsModal from "@/components/RateUsModal";
 import "@smastrom/react-rating/style.css";
 import { Toaster } from "@/components/ui/sonner";
-import AuthInitializer from "@/providers/AuthInitializer";
 import BottomNav from "@/components/BottomNav";
+import DisableZoom from "@/components/DisableZoom";
 import { Navbar } from "@/components/Navbar";
-import { getAuthCookie } from "./auth/actions";
-import WhatsappGroupJoinAlertDialog from "@/components/WhatsappGroupJoinAlertDialog";
-import { cookies, headers } from "next/headers";
-// import CravingsCashInfoModal from "@/components/CravingsCashInfoModal";
-// import SyncUserOfferCoupons from "@/components/SyncUserOfferCoupons";
-// import LocationAccess from "@/components/LocationAccess";
-// import { Suspense } from "react";
+import { PostHogProvider } from "@/providers/posthog-provider";
+import { DomainProvider } from "@/providers/DomainProvider";
+import type { DomainConfig } from "@/lib/domain-utils";
+
+const AuthInitializer = dynamic(() => import("@/providers/AuthInitializer"));
+
+const MENUTHERE_CONFIG: DomainConfig = {
+  name: "Menuthere",
+  title:
+    "Menuthere | QR Code Digital Menu for Restaurants, Cafes & Hotels",
+  description:
+    "Create your QR code digital menu in minutes. Real-time updates, Google Business sync, dynamic offers & analytics",
+  logo: "/menuthere-logo-new.png",
+  icon: "/menuthere-logo-new.png",
+  logowhite: "/menuthere-white.png",
+  ogImage: "/og_image.png",
+};
+
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "";
+const isStaging =
+  siteUrl.includes("staging") ||
+  siteUrl.includes("test.cravings") ||
+  siteUrl.includes("vercel.app");
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  minimumScale: 1,
+  userScalable: false,
+};
 
 export const metadata: Metadata = {
-  title: "Cravings",
-  description: "Find the best food deals in your area",
-  icons: ["/icon-64x64.png", "/icon-192x192.png", "/icon-512x512.png"],
-  metadataBase: new URL("https://cravings.live"),
+  title:
+    "Menuthere | QR Code Digital Menu for Restaurants, Cafes & Hotels",
+  description:
+    "Create your QR code digital menu in minutes. Real-time updates, Google Business sync, dynamic offers & analytics. Trusted by 600+ restaurants, cafes & hotels.",
+  icons: {
+    icon: [
+      { url: "/favicon_new.ico", sizes: "16x16 32x32 48x48", type: "image/x-icon" },
+      { url: "/icon-64x64.png", sizes: "64x64", type: "image/png" },
+      { url: "/icon-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512x512.png", sizes: "512x512", type: "image/png" },
+    ],
+    shortcut: [{ url: "/favicon_new.ico", type: "image/x-icon" }],
+    apple: [{ url: "/icon-192x192.png" }],
+  },
+  metadataBase: new URL("https://menuthere.com"),
+  robots: isStaging
+    ? { index: false, follow: false }
+    : {
+        index: true,
+        follow: true,
+        googleBot: {
+          index: true,
+          follow: true,
+          "max-video-preview": -1,
+          "max-image-preview": "large",
+          "max-snippet": -1,
+        },
+      },
   openGraph: {
-    title: "Cravings",
-    description: "Find the best food deals in your area",
+    title:
+      "Menuthere | QR Code Digital Menu for Restaurants, Cafes & Hotels",
+    description:
+      "Create your QR code digital menu in minutes. Real-time updates, Google Business sync, dynamic offers & analytics. Trusted by 600+ restaurants, cafes & hotels.",
     type: "website",
-    images: ["/ogImage_default.jpeg"],
+    images: ["/og_image.png"],
   },
 };
 
-const petrazFilter = "PETRAZ";
-// const bottomNavFilter = [
-//   "PETRAZ",
-//   "HENZU",
-//   "DOWNTREE",
-//   "CHILLI'S-RESTAURANT",
-//   "Krishnakripa-Residency",
-// ];
-
-const bottomNavFilter = [
-  "hotels",
-  "qrScan",
-  "business"
-];
-
-const hideWhatsappGroupJoinDialog = ["Krishnakripa-Residency"];
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+});
+const dancingScript = Dancing_Script({
+  subsets: ["latin"],
+  variable: "--font-dancing-script",
+  display: "swap",
+});
+const poppins = Poppins({
+  weight: ["400", "500", "600", "700"],
+  subsets: ["latin"],
+  variable: "--font-poppins",
+  display: "swap",
+});
+const roboto = Roboto({
+  weight: ["400", "500", "700"],
+  subsets: ["latin"],
+  variable: "--font-roboto",
+  display: "swap",
+});
+const geist = Geist({
+  subsets: ["latin"],
+  variable: "--font-geist",
+  display: "swap",
+});
+const bricolageGrotesque = Bricolage_Grotesque({
+  weight: ["400", "500", "600", "700"],
+  subsets: ["latin"],
+  variable: "--font-bricolage",
+  display: "swap",
+});
 
 export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const user = await getAuthCookie();
-  const headerList = await headers();
-
-  const pathname = headerList.get("set-cookie")?.includes("pathname=")
-    ? headerList.get("set-cookie")?.split("pathname=")[1].split(";")[0]
-    : undefined;
-
-  let isPetraz = false;
-  let isBottomNavHidden = false;
-  let isWhatsappDialogHidden = false;
-
-  if (pathname) {
-    console.log("Current Pathname:", decodeURIComponent(pathname || ""));
-
-    isPetraz = pathname.includes(petrazFilter);
-    isBottomNavHidden = bottomNavFilter.some((filter) =>
-      pathname.includes(filter)
-    );
-
-    isWhatsappDialogHidden = hideWhatsappGroupJoinDialog.some((filter) =>
-      pathname.includes(filter)
-    );
-
-    console.log("Is Petraz:", isPetraz);
-    console.log("Is Bottom Nav Hidden:", isBottomNavHidden);
-    console.log("Is Whatsapp Dialog Hidden:", isWhatsappDialogHidden);
-  }
+  const headersList = await headers();
+  const isCustomDomain = headersList.get("x-is-custom-domain") === "1";
 
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
-        {/* Google Analytics Script */}
+        <meta name="theme-color" content="#f97316" />
+        {/* Preconnect to critical third-party origins */}
+        <link rel="preconnect" href="https://us-assets.i.posthog.com" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://www.googletagmanager.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://us.i.posthog.com" />
+        <link rel="dns-prefetch" href="https://db.onlinewebfonts.com" />
+
+        {/* SuisseIntl fonts — deferred to idle time to avoid blocking main thread */}
         <Script
-          src={`https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX`}
-          strategy="afterInteractive"
+          id="suisse-fonts-loader"
+          strategy="lazyOnload"
+          dangerouslySetInnerHTML={{
+            __html: `
+              var ids=['88f10bf18a36407ef36bf30bc25a3618?family=SuisseIntl-Regular',
+               '03d5b20d124cd26dc873bd4a8e42313e?family=SuisseIntl-Light',
+               '653d9381828e9577fb1e417dc047f89d?family=SuisseIntl-SemiBold',
+               'd1a580023d40c546276decde1c711e60?family=SuisseIntl-Bold'];
+              function loadFonts(){ids.forEach(function(id){
+                var l=document.createElement('link');l.rel='stylesheet';
+                l.href='https://db.onlinewebfonts.com/c/'+id;
+                l.media='print';l.onload=function(){l.media='all'};
+                document.head.appendChild(l);
+              })}
+              if(typeof requestIdleCallback!=='undefined'){requestIdleCallback(loadFonts)}
+              else{setTimeout(loadFonts,2000)}
+            `,
+          }}
+        />
+        {/* Google Tag (gtag.js) — lazyOnload to avoid blocking main thread */}
+        <Script
+          src="https://www.googletagmanager.com/gtag/js?id=AW-17905683217"
+          strategy="lazyOnload"
         />
         <Script
-          id="google-analytics"
-          strategy="afterInteractive"
+          id="google-tag-manager"
+          strategy="lazyOnload"
           dangerouslySetInnerHTML={{
             __html: `
               window.dataLayer = window.dataLayer || [];
               function gtag(){dataLayer.push(arguments);}
               gtag('js', new Date());
+
+              gtag('config', 'AW-17905683217');
               gtag('config', 'G-7SV68LS8J6');
             `,
           }}
         />
+        {/* Apollo Tracking Script — lazyOnload to avoid blocking main thread */}
+        <Script
+          id="apollo-tracker"
+          strategy="lazyOnload"
+          dangerouslySetInnerHTML={{
+            __html: `function initApollo(){var n=Math.random().toString(36).substring(7),o=document.createElement("script");
+o.src="https://assets.apollo.io/micro/website-tracker/tracker.iife.js?nocache="+n,o.async=!0,o.defer=!0,
+o.onload=function(){window.trackingFunctions.onLoad({appId:"68f911e851e2250021bfaa60"})},
+document.head.appendChild(o)}initApollo();`,
+          }}
+        />
       </head>
-      <body className={`antialiased`}>
-        <AuthInitializer />
-        {(user?.role === "user" || !user) && !isWhatsappDialogHidden && (
-          <WhatsappGroupJoinAlertDialog isPetraz={isPetraz} />
-        )}
-        <Toaster richColors closeButton />
-        {/* <Snow /> */}
-        <Navbar userData={user} />
-        {/* <RateUsModal /> */}
-
-        {/* pwa install is currently turned off */}
-        {/* <PwaInstallPrompt /> */}
-
-        {children}
-        {!isBottomNavHidden ? <BottomNav userData={user} /> : null}
+      <body
+        className={`antialiased font-sans ${inter.variable} ${dancingScript.variable} ${poppins.variable} ${roboto.variable} ${geist.variable} ${bricolageGrotesque.variable}`}
+      >
+        <PostHogProvider>
+          <DomainProvider config={MENUTHERE_CONFIG}>
+            <AuthInitializer />
+            <DisableZoom />
+<Toaster richColors closeButton position="top-center" />
+            {!isCustomDomain && <Navbar />}
+            <main id="main-content">
+              {children}
+            </main>
+            {!isCustomDomain && <BottomNav />}
+          </DomainProvider>
+        </PostHogProvider>
       </body>
     </html>
   );

@@ -72,6 +72,11 @@ export const getTopQRCodes = `
       partner {
         name
         phone
+        orders_aggregate {
+          aggregate {
+            count
+          }
+        }
       }
     }
     
@@ -159,7 +164,7 @@ export const getPartnerMetrics = `
     }
     active_partners: partners_aggregate(
       where: { 
-        _exists: { menu: true }
+        menu: { deletion_status: { _eq: 0 } }
       }
     ) {
       aggregate {
@@ -181,8 +186,7 @@ export const getUserMetrics = `
     }
     active_users: users_aggregate(
       where: { 
-        _exists: { orders: true },
-        created_at: { _gte: $startDate, _lte: $endDate }
+        orders: { created_at: { _gte: $startDate, _lte: $endDate } }
       }
     ) {
       aggregate {
@@ -190,4 +194,32 @@ export const getUserMetrics = `
       }
     }
   }
-`; 
+`;
+
+// Query to get scan analytics by QR IDs (avoids relationship dependency)
+export const GET_SCAN_ANALYTICS = `
+  query GetScanAnalytics($qr_ids: [uuid!], $startDate: timestamptz!, $endDate: timestamptz!) {
+    total_scans: qr_scans_aggregate(
+      where: {
+        qr_id: { _in: $qr_ids }
+        created_at: { _gte: $startDate, _lte: $endDate }
+      }
+    ) {
+      aggregate {
+        count
+      }
+    }
+    
+    scans_list: qr_scans(
+      where: {
+        qr_id: { _in: $qr_ids }
+        created_at: { _gte: $startDate, _lte: $endDate }
+      }
+      order_by: { created_at: desc }
+    ) {
+      id
+      created_at
+      qr_id
+    }
+  }
+`;

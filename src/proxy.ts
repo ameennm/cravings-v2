@@ -1,0 +1,445 @@
+// /app/middleware.ts
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { decryptText } from "./lib/encrtption";
+import { cookies } from "next/headers";
+
+
+declare module 'next/server' {
+  interface NextRequest {
+    // Define the structure of the Vercel-provided 'geo' object
+    readonly geo?: {
+      city?: string;
+      country?: string; // This is the crucial property for your use case
+      region?: string;
+      latitude?: string;
+      longitude?: string;
+    };
+
+    readonly cf?: {
+      country?: string;
+    };
+  }
+}
+
+const MENUTHERE_HOSTS = ["menuthere.com", "www.menuthere.com"];
+
+async function getPartnerUsernameByDomain(domain: string): Promise<string | null> {
+  try {
+    const endpoint = process.env.NEXT_PUBLIC_HASURA_GRAPHQL_ENDPOINT!;
+    const secret = process.env.NEXT_PUBLIC_HASURA_GRAPHQL_ADMIN_SECRET!;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-hasura-admin-secret": secret,
+      },
+      body: JSON.stringify({
+        query: `query GetPartnerByDomain($domain: String!) {
+          partners(where: { custom_domain: { _eq: $domain } }, limit: 1) {
+            username
+          }
+        }`,
+        variables: { domain },
+      }),
+    });
+    const data = await res.json();
+    return data?.data?.partners?.[0]?.username || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function proxy(request: NextRequest) {
+  const host = (request.headers.get("host") || "").split(":")[0];
+
+  // Custom domain handling — rewrite to /{username} before any auth logic
+  if (
+    !MENUTHERE_HOSTS.includes(host) &&
+    !host.endsWith(".menuthere.com") &&
+    !host.includes("localhost") &&
+    !host.endsWith(".vercel.app")
+  ) {
+    const username = await getPartnerUsernameByDomain(host);
+    if (username) {
+      // Static files (images, fonts, etc.) — serve directly without rewriting
+      if (/\.[a-zA-Z0-9]+$/.test(request.nextUrl.pathname)) {
+        return NextResponse.next();
+      }
+      // App routes that should not be prefixed with the partner username
+      const appRoutes = ["/user-profile", "/my-orders", "/login", "/signup", "/api/", "/profile", "/admin", "/superadmin", "/captain", "/help-center", "/pricing", "/about-us", "/explore", "/offers", "/partner", "/get-started", "/demo", "/_next/"];
+      if (appRoutes.some((r) => request.nextUrl.pathname.startsWith(r))) {
+        const rewriteHeaders = new Headers(request.headers);
+        rewriteHeaders.set("x-is-custom-domain", "1");
+        return NextResponse.rewrite(request.nextUrl, { request: { headers: rewriteHeaders } });
+      }
+      const url = request.nextUrl.clone();
+      const suffix = url.pathname === "/" ? "" : url.pathname;
+      url.pathname = `/${username}${suffix}`;
+      const rewriteHeaders = new Headers(request.headers);
+      rewriteHeaders.set("x-is-custom-domain", "1");
+      return NextResponse.rewrite(url, { request: { headers: rewriteHeaders } });
+    }
+  }
+
+  const authToken = request.cookies.get("new_auth_token")?.value;
+  const pathname = request.nextUrl.pathname;
+
+  // Normalize hotel URL slugs to lowercase — prevents duplicate URL variants
+  // e.g. /hotels/Donut-Cafe/uuid → /hotels/donut-cafe/uuid
+  if (pathname.startsWith("/hotels/") && pathname !== pathname.toLowerCase()) {
+    const url = request.nextUrl.clone();
+    url.pathname = pathname.toLowerCase();
+    return NextResponse.redirect(url, { status: 308 });
+  }
+  const cookieStore = await cookies();
+  const requestHeaders = new Headers(request.headers);
+
+  try {
+    requestHeaders.forEach((value, key) => {
+      // Check if value contains non-ASCII characters
+      if (/[^\x00-\x7F]/.test(value)) {
+        console.warn(`Removing header ${key} due to non-ASCII characters: ${value}`);
+        requestHeaders.delete(key);
+      }
+    });
+  } catch (e) {
+    console.error("Error sanitizing headers:", e);
+  }
+
+  requestHeaders.set("x-pathname", pathname);
+
+  let country = request.headers.get('cf-ipcountry') || request.headers.get('x-vercel-ip-country') || "IN";
+
+  console.log("Country Found", JSON.stringify({
+    country,
+    fromVercel: request.headers.get('x-vercel-ip-country'),
+    fromCloudflare: request.headers.get('cf-ipcountry')
+  }))
+
+  if (country) requestHeaders.set("x-user-country", country);
+
+  if (
+    pathname.includes("/hotels") ||
+    pathname.includes("/business") ||
+    pathname.includes("/qrScan")
+  ) {
+    await cookieStore.set("pathname", pathname);
+  }
+
+  // Try to decrypt token early for captain guard
+  let decrypted: { id: string; role: string; status?: string; hasSubscription?: boolean } | undefined;
+  if (authToken) {
+    try {
+      decrypted = decryptText(authToken) as {
+        id: string;
+        role: string;
+        status?: string;
+        hasSubscription?: boolean;
+      };
+    } catch (e) { }
+  }
+
+  // CAPTAIN GUARD: Trap captain on /captain before public route check
+  if (
+    decrypted?.role === "captain" &&
+    !(
+      pathname === "/captain" ||
+      pathname.startsWith("/kot/") ||
+      pathname.startsWith("/bill/")
+    )
+  ) {
+    return NextResponse.redirect(new URL("/captain", request.url));
+  }
+
+  // Public routes that don't require authentication
+  const publicRoutes = [
+    "/login",
+    "/signup",
+    "/superLogin",
+    "/hotels",
+    "/partner",
+    "/offers",
+    "/explore",
+    "/captainlogin",
+    "/about-us",
+    "/api/auth",
+    "/pricing",
+    "/captainlogin",
+    "/partnerlogin",
+    "/newlogin",
+    "/get-started",
+    "/demo",
+  ];
+
+  // if (
+  //   pathname.startsWith("/qrScan/") ||
+  //   pathname.startsWith("/hotels/") ||
+  //   pathname.startsWith("/business/")
+  // ) {
+  //   await cookieStore.set("last_hotel", pathname.split("/").pop() || "");
+  // }
+
+  // Check if current route is public
+  const isPublicRoute = publicRoutes.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
+  );
+
+  if (isPublicRoute) {
+    return NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    });
+  }
+
+  // Handle root path rewrite based on role
+  if (pathname === "/") {
+
+
+    try {
+      let decrypted: { id: string; role: string; status?: string; hasSubscription?: boolean } | undefined;
+
+      if (authToken) {
+        decrypted = decryptText(authToken) as {
+          id: string;
+          role: string;
+          status?: string;
+          hasSubscription?: boolean;
+        };
+      }
+
+      // Superadmin always redirects to /superadmin
+      if (decrypted?.role === "superadmin") {
+        return NextResponse.redirect(new URL("/superadmin", request.url));
+      }
+
+      // Partner always redirects to /admin-v2
+      if (decrypted?.role === "partner") {
+        return NextResponse.redirect(new URL("/admin-v2", request.url));
+      }
+
+      // User stays on home page
+      if (decrypted?.role === "user") {
+        return NextResponse.next({
+          request: {
+            headers: requestHeaders,
+          },
+        });
+      }
+
+      // For users, redirect to their last visited hotel only on an initial page load.
+      // This is determined by checking the 'Referer' header.
+      const referer = request.headers.get("referer");
+      const requestHost = request.nextUrl.host;
+      let isInternalNavigation = false;
+
+      // Safely check if the referer is from the same host.
+      // This prevents "Invalid URL" errors if the referer is missing or malformed.
+      if (referer) {
+        try {
+          const refererHost = new URL(referer).host;
+          isInternalNavigation = refererHost === requestHost;
+        } catch {
+          // If referer is not a valid URL, treat it as external.
+          isInternalNavigation = false;
+        }
+      }
+
+      // const lastHotel = cookieStore.get("last_hotel")?.value;
+
+      // if (
+      //   decrypted?.role !== "partner" &&
+      //   decrypted?.role !== "superadmin" &&
+      //   lastHotel &&
+      //   !isInternalNavigation
+      // ) {
+      //   return NextResponse.redirect(
+      //     new URL(`/hotels/${lastHotel}`, request.url)
+      //   );
+      // }
+
+      // Regular users stay on home page
+      return NextResponse.next({
+        request: {
+          headers: requestHeaders,
+        },
+      });
+    } catch (error) {
+      console.error("Error in root path handler:", error);
+      // Continue with normal flow if there's an error
+    }
+    return NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    });
+  }
+
+  // Route access rules by role
+  const roleAccessRules = {
+    user: {
+      allowed: ["/profile", "/my-orders"],
+      redirect: "/",
+    },
+    partner: {
+      allowed: [
+        "/admin",
+        "/admin-v2",
+        "/partner",
+        "/profile",
+        "/admin/orders",
+        "/admin/captain-management",
+      ],
+      redirect: "/",
+    },
+    superadmin: {
+      allowed: [
+        "/superadmin",
+        "/admin",
+        "/profile",
+        "/superadmin/create-partner",
+        "/test",
+      ],
+      redirect: "/",
+    },
+    captain: {
+      allowed: ["/captain", "/captain/pos"],
+      redirect: "/",
+    },
+  };
+
+  // Allowed routes for inactive partners (exact matches only)
+  const inactivePartnerAllowedRoutes = [
+    "/admin", // Only exact match, not /admin/*
+    "/admin-v2", // Allow admin-v2 for partners with subscription_details
+    "/profile",
+    "/offers",
+    "/explore",
+    "/",
+    "/login",
+    "/partner",
+  ];
+
+  // Check if trying to access a protected route
+  const isProtectedRoute =
+    Object.values(roleAccessRules).some((rule) =>
+      rule.allowed.some((route) => pathname.startsWith(route))
+    ) || inactivePartnerAllowedRoutes.includes(pathname);
+
+  if (!isProtectedRoute) {
+    return NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    });
+  }
+
+  // If no auth token, redirect based on the route
+  if (!authToken) {
+    const isSuperadminRoute = pathname.startsWith("/superadmin");
+    let redirectPath = "/";
+
+    if (country !== "IN") {
+      redirectPath = "/";
+    }
+
+    return NextResponse.redirect(new URL(redirectPath, request.url));
+  }
+
+  try {
+    const decrypted = decryptText(authToken) as {
+      id: string;
+      role: string;
+      status?: string;
+      hasSubscription?: boolean;
+    };
+
+    if (!decrypted?.id || !decrypted?.role) {
+      throw new Error("Invalid token structure");
+    }
+
+    // Captain route guard: trap captain on /captain
+    if (decrypted.role === "captain") {
+      // Allow only the exact /captain path
+      if (pathname !== "/captain") {
+        return NextResponse.redirect(new URL("/captain", request.url));
+      }
+    }
+
+    const userRole = decrypted.role as keyof typeof roleAccessRules;
+
+    if (userRole === "partner" && (pathname === "/admin" || pathname === "/admin-v2") && country !== "IN") {
+      return NextResponse.rewrite(new URL("/admin-v2", request.url), {
+        request: {
+          headers: requestHeaders,
+        },
+      });
+    }
+
+    const userRules = roleAccessRules[userRole] || roleAccessRules.user;
+
+    // Special handling for inactive partners
+    if (userRole === "partner" && decrypted.status === "inactive") {
+      // For inactive partners, only allow exact matches to the allowed routes
+      const isAllowedRoute = inactivePartnerAllowedRoutes.includes(pathname);
+
+      // Special case: allow /admin but not /admin/*
+      if (
+        pathname.startsWith("/admin/") ||
+        (pathname === "/admin" && !isAllowedRoute)
+      ) {
+        return NextResponse.redirect(new URL("/admin-v2", request.url));
+      }
+
+      if (!isAllowedRoute) {
+        return NextResponse.redirect(new URL("/admin-v2", request.url));
+      }
+    } else {
+      // Normal role-based access check for active users
+      const hasAccess = userRules.allowed.some((route) =>
+        pathname.startsWith(route)
+      );
+      if (!hasAccess) {
+        return NextResponse.redirect(new URL(userRules.redirect, request.url));
+      }
+    }
+
+    // Add user info to headers
+
+    requestHeaders.set("x-user-id", decrypted.id);
+    requestHeaders.set("x-user-role", decrypted.role);
+    if (decrypted.status) {
+      requestHeaders.set("x-user-status", decrypted.status);
+    }
+    // if (country) {
+    //   requestHeaders.set("x-user-country", country);
+    // }
+
+    return NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    });
+  } catch (error) {
+    // Don't delete the cookie here — a single transient decryption failure
+    // would otherwise permanently log the user out. Just redirect; if the
+    // cookie is genuinely bad, the user can re-login.
+    console.error("Auth verification failed:", error);
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+}
+
+export const config = {
+  matcher: [
+    /*
+     * Match all request paths except for:
+     * - _next/static (static files)
+     * - _next/image (image optimization files)
+     * - favicon.ico (favicon file)
+     * - images (image files)
+     * - api/auth (auth API routes)
+     */
+    "/((?!_next/static|_next/image|favicon.ico|favicon_new.ico|images|api/auth).*)",
+  ],
+};

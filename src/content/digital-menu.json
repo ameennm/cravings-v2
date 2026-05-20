@@ -1,0 +1,134 @@
+{
+    "slug": "digital-menu",
+    "hero": {
+        "eyebrow": "Digital Menu",
+        "headline": "Your Menu, Reimagined for the Digital Age",
+        "subheadline": "A responsive, mobile-first menu that delights customers and drives orders directly to your kitchen. No apps to install, just scan and order.",
+        "primaryCta": "Create Your Menu",
+        "primaryCtaLink": "/get-started",
+        "secondaryCta": "View Live Demo",
+        "secondaryCtaLink": "https://menuthere.com/hotels/20f7e974-f19e-4c11-b6b7-4385f61f27bf",
+        "image": "/assets/mockups/digital-menu-hero-v2.png",
+        "video": "https://youtu.be/s9q0S9Dhtaw?si=M0mUT9ttpF6kex78"
+    },
+    "features": [
+        {
+            "title": "Stunning Visual Menu",
+            "description": "Showcase your food with high-quality images and detailed descriptions. Filter by Veg/Non-Veg, categories, and allergens.",
+            "list": [
+                "Rich image support",
+                "Dietary indicators (Veg/Non-Veg)",
+                "Smart search & filtering",
+                "Customizable branding themes"
+            ],
+            "image": "/assets/mockups/menu-visuals-v5.png",
+            "imagePosition": "right"
+        },
+        {
+            "title": "Showcase Your Signature Dishes",
+            "description": "Highlight your chef's specials and best-sellers at the top of the menu to influence customer choices and increase average order value.",
+            "list": [
+                "Dedicated 'Must Try' Section",
+                "High-Resolution Hero Images",
+                "Chef's Choice Badges",
+                "One click setup"
+            ],
+            "image": "/assets/mockups/signature-dishes-v3.png",
+            "imagePosition": "left"
+        },
+        {
+            "title": "Add Instant Offers",
+            "description": "Create urgency and boost conversions with time-sensitive pop-up offers that grab attention immediately.",
+            "list": [
+                "Flash Deals",
+                "Dedicated offer sessions",
+                "Customizable Discount Rules",
+                "Offer scheduling"
+            ],
+            "image": "/assets/mockups/instant-offers-v4.png",
+            "imagePosition": "right"
+        },
+        {
+            "title": "Google Review Integration",
+            "description": "Build trust and social proof by seamlessly collecting and displaying 5-star Google reviews directly within the menu.",
+            "list": [
+                "Redirect To Google Reviews",
+                "Redirecting only the best reviews",
+                "Trush building",
+                "Feedback collection"
+            ],
+            "image": "/assets/mockups/google-reviews-v3.png",
+            "imagePosition": "left"
+        },
+        {
+            "title": "Scan Analytics",
+            "description": "Gain actionable insights into customer behavior with detailed tracking of menu scans and engagement metrics.",
+            "list": [
+                "Daily Scan Volume",
+                "Peak Hour Heatmaps",
+                "Device Usage Stats"
+            ],
+            "image": "/assets/mockups/scan-analytics-v3.png",
+            "imagePosition": "right"
+        }
+    ],
+    "reviews": [
+        {
+            "author": "Sarah Jenkins",
+            "role": "Owner",
+            "company": "The Burger Joint",
+            "text": "Menuthere transformed how we handle orders during rush hour. The digital menu is a lifesaver!",
+            "avatar": "/assets/avatars/avatar-1.png"
+        },
+        {
+            "author": "David Chen",
+            "role": "General Manager",
+            "company": "Golden Dragon",
+            "text": "The best investment we made this year. Customers love scanning the code and ordering directly.",
+            "avatar": "/assets/avatars/avatar-2.png"
+        },
+        {
+            "author": "Emily Rodriguez",
+            "role": "Marketing Director",
+            "company": "Taco Fiesta",
+            "text": "Insanely easy to update. We change our specials daily and it takes seconds.",
+            "avatar": "/assets/avatars/avatar-3.png"
+        },
+        {
+            "author": "Michael Chang",
+            "role": "Operations Head",
+            "company": "Sushi Zen",
+            "text": "Inventory management is finally under control. We cut wastage by 20% in the first month.",
+            "avatar": "/assets/avatars/avatar-4.png"
+        },
+        {
+            "author": "Priya Patel",
+            "role": "Owner",
+            "company": "Curry House",
+            "text": "Marketing tools are powerful. The automated campaigns brought back so many old customers.",
+            "avatar": "/assets/avatars/avatar-5.png"
+        }
+    ],
+    "faq": [
+        {
+            "question": "Does it work on all devices?",
+            "answer": "Yes, our digital menu is a responsive web app that works perfectly on all mobile phones, tablets, and desktops without any downloads."
+        },
+        {
+            "question": "Can I customize the colors?",
+            "answer": "Absolutely. You can choose your brand colors and fonts to ensure the menu matches your restaurant's identity."
+        },
+        {
+            "question": "How do I receive orders?",
+            "answer": "Orders can be sent directly to your WhatsApp, or integrated into our POS/Kitchen display system."
+        }
+    ],
+    "cta": {
+        "title": "Ready to digitize your restaurant?",
+        "description": "Join thousands of restaurants using Menuthere to serve customers better.",
+        "buttonText": "Get Started Now",
+        "buttonLink": "/get-started",
+        "secondaryButtonText": "Book Demo",
+        "secondaryButtonLink": "https://menuthere.com/hotels/20f7e974-f19e-4c11-b6b7-4385f61f27bf"
+    }
+}

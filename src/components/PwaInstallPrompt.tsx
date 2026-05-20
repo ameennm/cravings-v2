@@ -1,17 +1,17 @@
 "use client";
 import usePWAInstallPrompt from "@/hooks/usePwaInstallPrompt";
 import React, { useEffect, useState } from "react";
-import {
-  Drawer,
-  DrawerContent,
-} from "./ui/drawer";
-import Image from "next/image";
+import { Drawer, DrawerContent } from "./ui/drawer";
+
 import { Carousel, CarouselContent, CarouselItem } from "./ui/carousel";
 import Img from "./Img";
+
+import { useDomain } from "@/providers/DomainProvider";
 
 const PwaInstallPrompt = () => {
   const { isInstallable, promptInstall } = usePWAInstallPrompt();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const appName = "Menuthere";
   const scrnShots = [
     "/scrnshots/1.png",
     "/scrnshots/2.png",
@@ -40,8 +40,8 @@ const PwaInstallPrompt = () => {
         <div className="flex items-center justify-between px-4 py-3 border-b-2 border-black/10">
           <div className="flex items-center gap-2 ">
             <Img
-              src={"/icon-64x64.png"}
-              alt="Cravings"
+              src={"/menuthere-logo-new.png"}
+              alt="Menuthere"
               width={64}
               height={64}
               className="rounded-md w-[50px] aspect-square sm:w-[80px]"
@@ -49,8 +49,12 @@ const PwaInstallPrompt = () => {
 
             {/* title and website  */}
             <div className="grid">
-              <h1 className="sm:text-xl">Cravings</h1>
-              <p className="text-sm sm:text-lg text-black/60">cravings.live</p>
+              <h1 className="sm:text-xl">Menuthere</h1>
+              <p className="text-sm sm:text-lg text-black/60">
+                {typeof window !== "undefined"
+                  ? window.location.host
+                  : "menuthere.com"}
+              </p>
             </div>
           </div>
 
@@ -66,8 +70,8 @@ const PwaInstallPrompt = () => {
         {/* contents  */}
         <div className="px-4 py-3 sm:py-5">
           <p className="text-sm text-black/60 sm:text-lg">
-            We are excited to introduce Cravings, your go-to app for finding the
-            best food offers from nearby hotels in real-time!
+            We are excited to introduce Menuthere, your go-to app for finding
+            the best food offers from nearby hotels in real-time!
           </p>
 
           {/* carousal  */}

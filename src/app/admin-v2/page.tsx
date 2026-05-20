@@ -1,0 +1,272 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
+import { AdminNavbar } from "@/components/admin-v2/AdminNavbar";
+import { AdminSidebar } from "@/components/admin-v2/AdminSidebar";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import dynamic from "next/dynamic";
+import { Loader2 } from "lucide-react";
+
+const AdminV2Dashboard = dynamic(() => import("@/components/admin-v2/AdminV2Dashboard").then(mod => mod.AdminV2Dashboard), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Analytics = dynamic(() => import("@/components/admin-v2/AdminV2Analytics").then(mod => mod.AdminV2Analytics), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Orders = dynamic(() => import("@/components/admin-v2/AdminV2Orders").then(mod => mod.AdminV2Orders), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Menu = dynamic(() => import("@/components/admin-v2/AdminV2Menu").then(mod => mod.AdminV2Menu), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Settings = dynamic(() => import("@/components/admin-v2/AdminV2Settings").then(mod => mod.AdminV2Settings), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2CaptainSettings = dynamic(() => import("@/components/admin-v2/AdminV2CaptainSettings").then(mod => mod.AdminV2CaptainSettings), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2DeliveryBoys = dynamic(() => import("@/components/admin-v2/AdminV2DeliveryBoys").then(mod => mod.AdminV2DeliveryBoys), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2QrCodes = dynamic(() => import("@/components/admin-v2/AdminV2QrCodes").then(mod => mod.AdminV2QrCodes), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Offers = dynamic(() => import("@/components/admin-v2/AdminV2Offers").then(mod => mod.AdminV2Offers), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2HelpSupport = dynamic(() => import("@/components/admin-v2/AdminV2HelpSupport").then(mod => mod.AdminV2HelpSupport), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2POS = dynamic(() => import("@/components/admin-v2/AdminV2POS").then(mod => mod.AdminV2POS), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2PurchaseInventory = dynamic(() => import("@/components/admin-v2/AdminV2PurchaseInventory").then(mod => mod.AdminV2PurchaseInventory), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Billing = dynamic(() => import("@/components/admin-v2/AdminV2Billing").then(mod => mod.AdminV2Billing), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Customers = dynamic(() => import("@/components/admin-v2/AdminV2Customers").then(mod => mod.AdminV2Customers), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Notices = dynamic(() => import("@/components/admin-v2/AdminV2Notices").then(mod => mod.AdminV2Notices), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Reviews = dynamic(() => import("@/components/admin-v2/AdminV2Reviews").then(mod => mod.AdminV2Reviews), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Website = dynamic(() => import("@/components/admin-v2/AdminV2Website").then(mod => mod.AdminV2Website), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2Notify = dynamic(() => import("@/components/admin-v2/AdminV2Notify").then(mod => mod.AdminV2Notify), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2PetpoojaIntegration = dynamic(() => import("@/components/admin-v2/AdminV2PetpoojaIntegration").then(mod => mod.AdminV2PetpoojaIntegration), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2DeliveryIntegration = dynamic(() => import("@/components/admin-v2/AdminV2DeliveryIntegration").then(mod => mod.AdminV2DeliveryIntegration), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+const AdminV2WhatsAppTemplates = dynamic(() => import("@/components/admin-v2/AdminV2WhatsAppTemplates").then(mod => mod.AdminV2WhatsAppTemplates), {
+    loading: () => <div className="h-full w-full flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-orange-600" /></div>
+});
+import { useAdminStore } from "@/store/adminStore";
+import { UpgradePlanDialog } from "@/components/admin-v2/UpgradePlanDialog";
+
+
+export default function AdminPage() {
+    const { activeView, setActiveView } = useAdminStore();
+    const searchParams = useSearchParams();
+    const [isMobileOpen, setIsMobileOpen] = useState(false);
+    const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+    const [renderedViews, setRenderedViews] = useState<string[]>([]);
+    const [isUpgradeDialogOpen, setIsUpgradeDialogOpen] = useState(false);
+
+    // Handle view query param (e.g., from Google OAuth redirect)
+    useEffect(() => {
+        const view = searchParams.get("view");
+        if (view) {
+            setActiveView(view);
+        }
+    }, [searchParams, setActiveView]);
+
+    // Track visited views to keep them mounted
+    if (!renderedViews.includes(activeView)) {
+        setRenderedViews([...renderedViews, activeView]);
+    }
+
+
+    const handleNavigate = (view: string) => {
+        setActiveView(view);
+        if (view === "POS") {
+            setIsSidebarOpen(false);
+        }
+    };
+
+    return (
+        <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
+            <div className="h-screen flex flex-col bg-orange-50 dark:bg-background overflow-hidden">
+                <AdminNavbar
+                    onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+                    isSidebarOpen={isSidebarOpen}
+                    onUpgrade={() => setIsUpgradeDialogOpen(true)}
+                />
+
+                <div className="flex flex-1 overflow-hidden">
+                    {/* Desktop Sidebar */}
+                    <aside
+                        className={`hidden lg:block border-r bg-background overflow-y-auto overflow-x-hidden transition-all duration-300 ease-in-out ${isSidebarOpen ? "w-64" : "w-0 border-none"
+                            }`}
+                    >
+                        <div className="w-64">
+                            <AdminSidebar
+                                activeView={activeView}
+                                onNavigate={handleNavigate}
+                                onUpgrade={() => setIsUpgradeDialogOpen(true)}
+                            />
+                        </div>
+                    </aside>
+
+                    {/* Mobile Sidebar (Sheet) */}
+                    <SheetContent side="left" className="p-0 w-64">
+                        <div className="py-4">
+                            <div className="px-4 mb-4 flex items-center gap-2">
+                                <img src="/menuthere-logo-new.png" alt="Menuthere" width={24} height={24} className="h-6 w-6 object-contain" />
+                                <span className="text-xl font-bold text-orange-600 dark:text-orange-400">Menuthere</span>
+                            </div>
+                            <AdminSidebar
+                                activeView={activeView}
+                                onNavigate={(view) => {
+                                    handleNavigate(view);
+                                    setIsMobileOpen(false);
+                                }}
+                                onUpgrade={() => {
+                                    setIsUpgradeDialogOpen(true);
+                                    setIsMobileOpen(false);
+                                }}
+                            />
+                        </div>
+                    </SheetContent>
+
+                    {/* Main Content */}
+                    <main className={`flex-1 overflow-y-auto ${activeView === "POS" ? "p-0 md:p-2" : "p-3 sm:p-4 md:p-6"}`}>
+                        {activeView !== "Menu" && activeView !== "Settings" && activeView !== "Captains" && activeView !== "Delivery Boys" && activeView !== "QrCodes" && activeView !== "Offers" && activeView !== "Help & Support" && activeView !== "POS" && activeView !== "Purchase & Inventory" && activeView !== "Dashboard" && activeView !== "Billing" && activeView !== "Customers" && activeView !== "Notices" && activeView !== "Reviews" && activeView !== "Website" && activeView !== "Notify" && activeView !== "Petpooja Integration" && activeView !== "Delivery Service Integration" && activeView !== "WhatsApp Templates" && (
+                            <h1 className="text-3xl font-bold mb-6">{activeView}</h1>
+                        )}
+
+                        {renderedViews.includes("Dashboard") && (
+                            <div className={activeView === "Dashboard" ? "block" : "hidden"}>
+                                <AdminV2Dashboard />
+                            </div>
+                        )}
+                        {renderedViews.includes("Analytics") && (
+                            <div className={activeView === "Analytics" ? "block" : "hidden"}>
+                                <AdminV2Analytics />
+                            </div>
+                        )}
+                        {renderedViews.includes("Orders") && (
+                            <div className={activeView === "Orders" ? "block" : "hidden"}>
+                                <AdminV2Orders />
+                            </div>
+                        )}
+                        {renderedViews.includes("Menu") && (
+                            <div className={activeView === "Menu" ? "block" : "hidden"}>
+                                <AdminV2Menu />
+                            </div>
+                        )}
+                        {renderedViews.includes("Offers") && (
+                            <div className={activeView === "Offers" ? "block" : "hidden"}>
+                                <AdminV2Offers />
+                            </div>
+                        )}
+                        {renderedViews.includes("QrCodes") && (
+                            <div className={activeView === "QrCodes" ? "block" : "hidden"}>
+                                <AdminV2QrCodes />
+                            </div>
+                        )}
+                        {renderedViews.includes("Settings") && (
+                            <div className={activeView === "Settings" ? "block" : "hidden"}>
+                                <AdminV2Settings />
+                            </div>
+                        )}
+                        {renderedViews.includes("Captains") && (
+                            <div className={activeView === "Captains" ? "block" : "hidden"}>
+                                <AdminV2CaptainSettings />
+                            </div>
+                        )}
+                        {renderedViews.includes("Delivery Boys") && (
+                            <div className={activeView === "Delivery Boys" ? "block" : "hidden"}>
+                                <AdminV2DeliveryBoys />
+                            </div>
+                        )}
+                        {renderedViews.includes("Help & Support") && (
+                            <div className={activeView === "Help & Support" ? "block" : "hidden"}>
+                                <AdminV2HelpSupport />
+                            </div>
+                        )}
+                        {renderedViews.includes("POS") && (
+                            <div className={activeView === "POS" ? "block h-full" : "hidden"}>
+                                <AdminV2POS />
+                            </div>
+                        )}
+                        {renderedViews.includes("Purchase & Inventory") && (
+                            <div className={activeView === "Purchase & Inventory" ? "block" : "hidden"}>
+                                <AdminV2PurchaseInventory />
+                            </div>
+                        )}
+                        {renderedViews.includes("Billing") && (
+                            <div className={activeView === "Billing" ? "block" : "hidden"}>
+                                <AdminV2Billing />
+                            </div>
+                        )}
+                        {renderedViews.includes("Customers") && (
+                            <div className={activeView === "Customers" ? "block" : "hidden"}>
+                                <AdminV2Customers />
+                            </div>
+                        )}
+                        {renderedViews.includes("Notices") && (
+                            <div className={activeView === "Notices" ? "block" : "hidden"}>
+                                <AdminV2Notices />
+                            </div>
+                        )}
+                        {renderedViews.includes("Reviews") && (
+                            <div className={activeView === "Reviews" ? "block" : "hidden"}>
+                                <AdminV2Reviews />
+                            </div>
+                        )}
+                        {renderedViews.includes("Website") && (
+                            <div className={activeView === "Website" ? "block" : "hidden"}>
+                                <AdminV2Website />
+                            </div>
+                        )}
+                        {renderedViews.includes("Notify") && (
+                            <div className={activeView === "Notify" ? "block" : "hidden"}>
+                                <AdminV2Notify />
+                            </div>
+                        )}
+                        {renderedViews.includes("Petpooja Integration") && (
+                            <div className={activeView === "Petpooja Integration" ? "block" : "hidden"}>
+                                <AdminV2PetpoojaIntegration />
+                            </div>
+                        )}
+                        {renderedViews.includes("Delivery Service Integration") && (
+                            <div className={activeView === "Delivery Service Integration" ? "block" : "hidden"}>
+                                <AdminV2DeliveryIntegration />
+                            </div>
+                        )}
+                        {renderedViews.includes("WhatsApp Templates") && (
+                            <div className={activeView === "WhatsApp Templates" ? "block" : "hidden"}>
+                                <AdminV2WhatsAppTemplates />
+                            </div>
+                        )}
+                    </main>
+                </div>
+            </div>
+            <UpgradePlanDialog
+                open={isUpgradeDialogOpen}
+                onOpenChange={setIsUpgradeDialogOpen}
+            />
+        </Sheet>
+    );
+}
