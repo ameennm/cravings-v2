@@ -86,6 +86,7 @@ import {
   toneDotClass,
   useCopyFlag,
   whatsappHref,
+  type StatusTone,
 } from "./shared";
 
 /**
@@ -149,6 +150,51 @@ const STEP_INDEX: Record<string, number> = {
   in_transit: 3,
   completed: 4,
 };
+
+/**
+ * `orders.delivery_provider_state`, in partner language.
+ *
+ * The pill used to print the column verbatim with underscores swapped for
+ * spaces, so it read "running", "no rider", "not started" — the bridge's own
+ * tokens, which say nothing to whoever is looking at the order. Two vocabularies
+ * land in this one column: the DISPATCH's own progress (running, searching,
+ * assigned…) and the winning provider's booking state (not_started, started,
+ * ended…), so both are mapped here.
+ *
+ * The tone matters as much as the word: `ended` is the single most common value
+ * in production and means DELIVERED, yet it was drawn amber like something still
+ * in flight.
+ */
+const PROVIDER_STATE_UI: Record<string, { label: string; tone: StatusTone }> = {
+  // The dispatch is still working through providers looking for a rider.
+  running: { label: "Searching", tone: "amber" },
+  searching: { label: "Searching", tone: "amber" },
+  unallocated: { label: "Searching", tone: "amber" },
+  pending: { label: "Waiting to dispatch", tone: "neutral" },
+  // Somebody took it.
+  assigned: { label: "Rider assigned", tone: "blue" },
+  not_started: { label: "Rider assigned", tone: "blue" },
+  dispatched: { label: "Rider assigned", tone: "blue" },
+  going_to_pickup: { label: "Heading to you", tone: "blue" },
+  arrived_at_pickup: { label: "At the restaurant", tone: "blue" },
+  picked_up: { label: "Picked up", tone: "blue" },
+  started: { label: "On the way", tone: "blue" },
+  arrived_near_customer: { label: "Near the customer", tone: "blue" },
+  // Done, one way or another.
+  ended: { label: "Delivered", tone: "green" },
+  delivered: { label: "Delivered", tone: "green" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
+  no_rider: { label: "No rider found", tone: "red" },
+  exhausted: { label: "No rider found", tone: "red" },
+  failed: { label: "Failed", tone: "red" },
+  error: { label: "Failed", tone: "red" },
+};
+
+const providerStateUI = (state: string) =>
+  PROVIDER_STATE_UI[state.toLowerCase()] ?? {
+    label: state.replace(/_/g, " "),
+    tone: "amber" as StatusTone,
+  };
 
 export function OrderDetailView({
   order,
@@ -1145,20 +1191,20 @@ export function OrderDetailView({
                         : order.delivery_provider || "Porter & Rapido"}
                     </MetaPill>
                   )}
-                  {order.delivery_provider_state && (
-                    <DotPill
-                      tone={
-                        order.delivery_provider_state === "delivered"
-                          ? "green"
-                          : order.delivery_provider_state === "cancelled"
-                            ? "red"
-                            : "amber"
-                      }
-                      className="ml-auto capitalize"
-                    >
-                      {String(order.delivery_provider_state).replace(/_/g, " ")}
-                    </DotPill>
-                  )}
+                  {order.delivery_provider_state &&
+                    (() => {
+                      const st = providerStateUI(
+                        String(order.delivery_provider_state),
+                      );
+                      // No `capitalize` here: these labels are written in
+                      // sentence case, and forcing title case turned
+                      // "At the restaurant" into "At The Restaurant".
+                      return (
+                        <DotPill tone={st.tone} className="ml-auto">
+                          {st.label}
+                        </DotPill>
+                      );
+                    })()}
                 </div>
 
                 {rider ? (
