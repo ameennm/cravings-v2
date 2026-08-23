@@ -11,6 +11,7 @@ import {
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
+  CornerDownRight,
   ExternalLink,
   GripVertical,
   ImageIcon,
@@ -31,6 +32,13 @@ import { AdminV2ItemRecommendations } from "@/components/admin-v2/AdminV2ItemRec
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { fillOneItemFromGoogle } from "@/app/actions/googleImageFallback";
 import { formatPrice } from "@/lib/constants";
+import {
+  buildCategoryTree,
+  collectCategories,
+  type CategorisedItem,
+  type CategoryNode,
+  type TreeCategory,
+} from "@/lib/categoryTree";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { runPool } from "@/lib/runPool";
 import { cn } from "@/lib/utils";
@@ -38,6 +46,7 @@ import { Partner, useAuthStore } from "@/store/authStore";
 import {
   formatDisplayName,
   useCategoryStore,
+  type Category,
 } from "@/store/categoryStore_hasura";
 import { MenuItem, useMenuStore } from "@/store/menuStore_hasura";
 import { AddCategoryView } from "./menu/AddCategoryView";
@@ -65,6 +74,27 @@ type View =
 
 type AvailabilityFilter = "all" | "available" | "unavailable";
 
+/**
+ * One expandable row on the menu screen.
+ *
+ * `children` is only ever populated on a top-level category — menus are two
+ * levels deep and `buildCategoryTree` enforces it — so a child row is just a
+ * node with none.
+ */
+interface MenuNode {
+  id: string;
+  /** The stored name; `formatDisplayName` turns it into the label. */
+  name: string;
+  /** Items filed directly on THIS category, already filtered. */
+  items: MenuItem[];
+  children: MenuNode[];
+  /** Items here and in every subcategory — what the header pill counts. */
+  count: number;
+  active: boolean;
+  /** False when the search box or the availability filter emptied it out. */
+  kept: boolean;
+}
+
 /** Persist the mutation the "Get all images" pass writes back to Hasura. */
 const SET_IMAGES = `mutation SetImages($updates: [menu_updates!]!) {
   update_menu_many(updates: $updates) { affected_rows }
@@ -79,13 +109,13 @@ export function AdminV3Menu() {
     fetchMenu,
     updateItem,
     patchImageLocal,
-    groupedItems,
     groupItems,
     deleteCategoryAndItems,
     updateCategoriesAsBatch,
     updateItemsAsBatch,
   } = useMenuStore();
-  const { categories, fetchCategories, updateCategory } = useCategoryStore();
+  const { categories, fetchCategories, fetchCategoryTree, updateCategory } =
+    useCategoryStore();
   const { userData } = useAuthStore();
   const partner = userData as Partner | undefined;
   const currency = partner?.currency || "₹";
@@ -117,13 +147,20 @@ export function AdminV3Menu() {
   const [enteredAtPanel, setEnteredAtPanel] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [filter, setFilter] = React.useState<AvailabilityFilter>("all");
+  // Category ids, not names — a subcategory and its parent are separate rows
+  // that must open and close independently.
   const [openCategories, setOpenCategories] = React.useState<string[]>([]);
+  const toggleOpenCategory = React.useCallback((id: string) => {
+    setOpenCategories((prev) =>
+      prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id],
+    );
+  }, []);
 
   /**
    * Reordering is only safe when the list on screen IS the whole list.
    *
    * Both the search box and the availability filter drop items — and whole
-   * categories — from `filtered`. Writing priority = index + 1 over a trimmed
+   * categories — from the tree. Writing priority = index + 1 over a trimmed
    * list would renumber the visible rows on top of the hidden ones and shuffle
    * them arbitrarily, so drag is locked until the view is unfiltered.
    */
@@ -151,15 +188,12 @@ export function AdminV3Menu() {
     if (!destination || destination.index === source.index) return;
 
     if (type === "v3-category") {
-      // The list only shows categories that HAVE items, so the drag order is a
-      // subset of the real one. Map names back to the store's category rows and
-      // drop any that no longer exist.
-      const visible = Object.keys(filtered)
-        .map((name) => {
-          const id = groupedItems[name]?.[0]?.category?.id;
-          return categories.find((c) => c.id === id) ?? null;
-        })
-        .filter(Boolean) as typeof categories;
+      // Only TOP-LEVEL cards drag, and only ones with something in them, so the
+      // drag order is a subset of the real one. Map the rows back to the store's
+      // category rows and drop any that no longer exist.
+      const visible = tree
+        .map((node) => allCategories.find((c) => c.id === node.id) ?? null)
+        .filter(Boolean) as typeof allCategories;
       if (visible.length < 2) return;
 
       const moved = [...visible];
@@ -173,7 +207,7 @@ export function AdminV3Menu() {
       // keep the exact slot they had.
       const visibleIds = new Set(visible.map((c) => c.id));
       let cursor = 0;
-      const payload = [...categories]
+      const payload = [...allCategories]
         .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
         .map((c) => (visibleIds.has(c.id) ? moved[cursor++] : c))
         .map((c, i) => ({ ...c, priority: i + 1 }));
@@ -188,14 +222,14 @@ export function AdminV3Menu() {
       // visible one can be dragged, and a drop into the other list is refused
       // outright: an item may only move within its own category.
       if (destination.droppableId !== source.droppableId) return;
-      // id is `v3-items-<desktop|mobile>-<categoryName>`; the name itself can
-      // contain hyphens, so strip the known prefix rather than splitting on "-".
-      const categoryName = source.droppableId.replace(
+      // id is `v3-items-<desktop|mobile>-<categoryId>`. By id, so that a
+      // subcategory's list is its own target rather than sharing its parent's.
+      const categoryId = source.droppableId.replace(
         /^v3-items-(?:desktop|mobile)-/,
         "",
       );
 
-      const list = filtered[categoryName];
+      const list = itemsByCategory.get(categoryId)?.items;
       if (!list) return;
       const next = [...list];
       const [moved] = next.splice(source.index, 1);
@@ -222,36 +256,132 @@ export function AdminV3Menu() {
     }
   }, [userData?.id, fetchMenu, fetchCategories]);
 
+  /**
+   * The category list the store holds is fetched with `getPartnerCategories`,
+   * which filters on the `menus` relationship — so a category holding no items
+   * never comes back. A PARENT normally holds none (its children do), which is
+   * why "Breakfast" was missing from this screen entirely while its "Putt Dish"
+   * sat at the top level pretending to be a category of its own.
+   *
+   * `getPartnerCategoryTree` behind `fetchCategoryTree` is the query written
+   * for exactly this. It is kept in local state rather than pushed into the
+   * store because the store's list feeds other screens that expect the
+   * has-items filter.
+   */
+  const [treeCategories, setTreeCategories] = React.useState<Category[]>([]);
+  const [treeToken, setTreeToken] = React.useState(0);
+  React.useEffect(() => {
+    if (!userData?.id) return;
+    let alive = true;
+    fetchCategoryTree(userData.id)
+      .then((list) => {
+        if (alive) setTreeCategories(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [userData?.id, fetchCategoryTree, treeToken]);
+
+  /**
+   * One list for the whole screen: the store's rows win, because a rename or an
+   * on/off toggle updates those in place, and the tree fills in the categories
+   * that query cannot see.
+   */
+  const allCategories = React.useMemo(() => {
+    const byId = new Map<string, Category>();
+    for (const c of treeCategories) byId.set(c.id, c);
+    for (const c of categories) byId.set(c.id, { ...byId.get(c.id), ...c });
+    return [...byId.values()];
+  }, [treeCategories, categories]);
+
   /* ------------------------------------------------------------ filtering */
 
-  const filtered = React.useMemo(() => {
-    if (!groupedItems) return {} as Record<string, MenuItem[]>;
-    const out: Record<string, MenuItem[]> = {};
+  /**
+   * Every category this partner has, keyed by id, with its OWN items already
+   * put through the search box and the availability filter.
+   *
+   * Keyed by id rather than by the display name `groupedItems` uses: two
+   * categories may share a name — a subcategory and its parent especially — and
+   * a name-keyed bucket silently merges them into one row.
+   *
+   * A category with nothing left after filtering gets an empty array here and
+   * is dropped later, EXCEPT when it is a parent: a parent normally owns no
+   * items of its own, and dropping it would take its subcategories off the
+   * screen with it. That is the bug this fixes — "Breakfast" never appeared and
+   * its "Putt Dish" sat at the top level pretending to be a category.
+   */
+  const itemsByCategory = React.useMemo(() => {
     const q = query.trim().toLowerCase();
 
-    Object.entries(groupedItems).forEach(([category, items]) => {
-      const categoryMatches = category.toLowerCase().includes(q);
-      const categoryId = items[0]?.category?.id;
-      const fromStore = categories.find((c) => c.id === categoryId);
-      const active = fromStore
-        ? fromStore.is_active !== false
-        : items[0]?.category?.is_active !== false;
+    // Items filed on each category, in priority order — the order groupItems()
+    // puts them in, reproduced here because that map is keyed by name.
+    const own = new Map<string, MenuItem[]>();
+    for (const item of menu) {
+      const id = item.category?.id;
+      if (!id) continue;
+      const list = own.get(id);
+      if (list) list.push(item);
+      else own.set(id, [item]);
+    }
+    for (const list of own.values()) {
+      list.sort((a, b) => (a.priority || 0) - (b.priority || 0));
+    }
+
+    const out = new Map<string, { items: MenuItem[]; active: boolean; kept: boolean }>();
+    const seen = new Set<string>();
+
+    // A subcategory answers to its parent's name too. Matching a category has
+    // always pulled in everything filed under it; for a parent, the things
+    // filed under it are its subcategories, so searching "Breakfast" has to
+    // bring "Putt Dish" with it rather than leaving an empty card behind.
+    const parentNameOf = new Map<string, string>();
+    for (const c of allCategories) {
+      if (!c.parent_id) continue;
+      const parent = allCategories.find((x) => x.id === c.parent_id);
+      if (parent) parentNameOf.set(c.id, parent.name);
+    }
+    // Both spellings: the row is LABELLED "Kerala Classics And Beverages" but
+    // stored as "kerala_classics_and_beverages", and typing what you can see
+    // used to match nothing.
+    const spellingMatches = (name: string) =>
+      name.toLowerCase().includes(q) ||
+      formatDisplayName(name).toLowerCase().includes(q);
+
+    const consider = (
+      id: string,
+      rawName: string,
+      isActive: boolean,
+      items: MenuItem[],
+    ) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const parentName = parentNameOf.get(id);
+      const nameMatches =
+        spellingMatches(rawName) || (!!parentName && spellingMatches(parentName));
 
       // An inactive category is off as a whole, so its items are never "available".
-      if (!active) {
-        if (filter === "available") return;
-        const matching = items.filter(
-          (i) => categoryMatches || i.name.toLowerCase().includes(q),
-        );
-        if (!q || categoryMatches || matching.length > 0) {
-          out[category] = q ? matching : items;
+      if (!isActive) {
+        if (filter === "available") {
+          out.set(id, { items: [], active: false, kept: false });
+          return;
         }
+        const matching = items.filter(
+          (i) => nameMatches || i.name.toLowerCase().includes(q),
+        );
+        // `items.length > 0`: an EMPTY category has never been listed on this
+        // screen and still is not. The old code got that for free by walking
+        // the item groups; this one walks the category list, so it has to say
+        // so. A parent with no items of its own is rescued by its children when
+        // the tree is assembled.
+        const kept =
+          items.length > 0 && (!q || nameMatches || matching.length > 0);
+        out.set(id, { items: q ? matching : items, active: false, kept });
         return;
       }
 
       const rows = items.filter((item) => {
-        const matchesSearch =
-          categoryMatches || item.name.toLowerCase().includes(q);
+        const matchesSearch = nameMatches || item.name.toLowerCase().includes(q);
         const matchesFilter =
           filter === "all" ||
           (filter === "available" && item.is_available !== false) ||
@@ -259,16 +389,73 @@ export function AdminV3Menu() {
         return matchesSearch && matchesFilter;
       });
 
-      if (filter !== "all" && rows.length === 0) return;
-      if (!q || categoryMatches || rows.length > 0) out[category] = rows;
-    });
-    return out;
-  }, [groupedItems, query, filter, categories]);
+      const kept =
+        items.length > 0 &&
+        (filter === "all" || rows.length > 0) &&
+        (!q || nameMatches || rows.length > 0);
+      out.set(id, { items: rows, active: true, kept });
+    };
 
-  // Searching should reveal what it matched rather than leaving every section shut.
+    // The store's category list is the definitive one — it carries parent_id
+    // and includes categories that hold no items.
+    for (const c of allCategories) {
+      consider(c.id, c.name, c.is_active !== false, own.get(c.id) || []);
+    }
+    // Anything an item points at that the category list hasn't loaded yet, so a
+    // slow /category fetch can't blank the menu.
+    for (const [id, items] of own) {
+      const c = items[0]?.category;
+      if (c) consider(id, c.name, c.is_active !== false, items);
+    }
+    return out;
+  }, [menu, allCategories, query, filter]);
+
+  /**
+   * The two-level shape the screen draws: top-level cards, each with its
+   * subcategories nested inside.
+   *
+   * `buildCategoryTree` is the same helper the customer storefront uses, so the
+   * dashboard and the menu the customer sees agree on what is nested under
+   * what, including its guards against a category being its own parent.
+   */
+  const tree = React.useMemo<MenuNode[]>(() => {
+    const source: TreeCategory[] = allCategories.length
+      ? allCategories
+      : collectCategories(menu as unknown as CategorisedItem[]);
+
+    const nodeFor = (n: CategoryNode): MenuNode => {
+      const entry = itemsByCategory.get(n.id);
+      const children = n.children.map(nodeFor).filter((c) => c.kept);
+      const items = entry?.items ?? [];
+      return {
+        id: n.id,
+        name: n.name,
+        items,
+        children,
+        // A parent counts everything beneath it, or a collapsed "Breakfast"
+        // would read "0 items" while holding a subcategory full of them.
+        count: items.length + children.reduce((a, c) => a + c.count, 0),
+        active: entry?.active ?? true,
+        // Empty categories stay hidden exactly as before — unless they are a
+        // parent with something left underneath.
+        kept: (entry?.kept ?? false) || children.length > 0,
+      };
+    };
+
+    return buildCategoryTree(source).map(nodeFor).filter((n) => n.kept);
+  }, [allCategories, menu, itemsByCategory]);
+
+  // Searching should reveal what it matched rather than leaving every section
+  // shut — including the parent of a subcategory that matched.
   React.useEffect(() => {
-    if (query.trim()) setOpenCategories(Object.keys(filtered));
-  }, [query, filtered]);
+    if (!query.trim()) return;
+    const ids: string[] = [];
+    for (const node of tree) {
+      ids.push(node.id);
+      for (const child of node.children) ids.push(child.id);
+    }
+    setOpenCategories(ids);
+  }, [query, tree]);
 
   /* ------------------------------------------------------------ mutations */
 
@@ -287,7 +474,7 @@ export function AdminV3Menu() {
   };
 
   const toggleCategory = async (categoryId: string, items: MenuItem[]) => {
-    const fromStore = categories.find((c) => c.id === categoryId);
+    const fromStore = allCategories.find((c) => c.id === categoryId);
     const current = fromStore
       ? fromStore.is_active !== false
       : items[0]?.category?.is_active !== false;
@@ -305,6 +492,9 @@ export function AdminV3Menu() {
         });
       }
       toast.success(`Category ${!current ? "enabled" : "disabled"}`);
+      // A parent that owns no items lives only in the local tree list, which
+      // updateCategory cannot patch in place — so re-read it.
+      setTreeToken((n) => n + 1);
     } catch (error) {
       console.error("Failed to update category:", error);
       toast.error("Failed to update category");
@@ -313,10 +503,12 @@ export function AdminV3Menu() {
 
   const saveRename = async () => {
     if (!renaming) return;
-    const items = Object.values(groupedItems).find(
-      (list) => list[0]?.category.id === renaming.id,
-    );
-    const current = items?.[0]?.category;
+    // The store's list first: a PARENT category usually owns no items at all,
+    // so looking it up through the item list found nothing and the rename was
+    // dropped on the floor.
+    const current =
+      allCategories.find((c) => c.id === renaming.id) ??
+      menu.find((i) => i.category?.id === renaming.id)?.category;
     if (!current) {
       setRenaming(null);
       return;
@@ -330,6 +522,7 @@ export function AdminV3Menu() {
       });
       toast.success("Category updated");
       setRenaming(null);
+      setTreeToken((n) => n + 1);
     } catch (error) {
       console.error(error);
       toast.error("Failed to update category");
@@ -522,6 +715,430 @@ export function AdminV3Menu() {
 
   /* -------------------------------------------------------------- render */
 
+
+  /**
+   * The rows inside an expanded category: a table from md up, cards below it.
+   *
+   * Lifted out of the category card so a SUBCATEGORY renders items exactly the
+   * way its parent does — the alternative was a second copy of 260 lines of
+   * table, drag handles and toggles that would drift apart on the first change.
+   */
+  const renderItemList = (node: MenuNode) => {
+    const items = node.items;
+    if (items.length === 0) {
+      return (
+
+  <div className="border-t border-zinc-200 px-4 py-8 text-center text-[13px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+    No {filter !== "all" ? filter : ""} items
+    in this category.
+  </div>
+      );
+    }
+    return (
+
+            <>
+              {/* Table — from md up, scrolling inside its own box so the
+  page itself never scrolls sideways. */}
+              <div className="hidden overflow-x-auto border-t border-zinc-200 dark:border-zinc-800 md:block">
+                <div className="min-w-[784px]">
+                  <div
+                    className={cn(
+                      "grid items-center bg-zinc-50 dark:bg-zinc-950",
+                      TABLE_COLS,
+                    )}
+                  >
+                    {[
+                      "Image",
+                      "Name",
+                      "Price",
+                      "Description",
+                      "Available",
+                    ].map((h) => (
+                      <div
+                        key={h}
+                        className="whitespace-nowrap px-3.5 py-2.5 text-[12.5px] font-medium leading-none text-zinc-500 dark:text-zinc-400"
+                      >
+                        {h}
+                      </div>
+                    ))}
+                    <div className="whitespace-nowrap px-3.5 py-2.5 text-right text-[12.5px] font-medium leading-none text-zinc-500 dark:text-zinc-400">
+                      Action
+                    </div>
+                  </div>
+
+                  <Droppable
+                    droppableId={`v3-items-desktop-${node.id}`}
+                    type="v3-item"
+                  >
+                    {(dropItems) => (
+                      <div
+                        ref={dropItems.innerRef}
+                        {...dropItems.droppableProps}
+                      >
+                        {items.map(
+                          (item, itemIndex) => (
+                            <Draggable
+                              key={item.id}
+                              draggableId={`v3-item-desktop-${item.id}`}
+                              index={itemIndex}
+                              isDragDisabled={
+                                reorderLocked
+                              }
+                            >
+                              {(idrag, isnap) => (
+                                <div
+                                  ref={idrag.innerRef}
+                                  {...idrag.draggableProps}
+                                  id={`v3-menu-item-${item.id}`}
+                                  className={cn(
+                                    "grid items-center border-t border-zinc-100 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50",
+                                    TABLE_COLS,
+                                    isnap.isDragging &&
+                                      "rounded-lg bg-white shadow-lg ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700",
+                                  )}
+                                >
+                                  <div className="flex items-center gap-1.5 py-2.5 pl-2 pr-3.5">
+                                    <span
+                                      {...idrag.dragHandleProps}
+                                      title={
+                                        reorderLocked
+                                          ? reorderLockHint
+                                          : "Drag to reorder items"
+                                      }
+                                      aria-label="Drag to reorder items"
+                                      className={cn(
+                                        "flex shrink-0 text-zinc-300 transition-colors dark:text-zinc-600",
+                                        reorderLocked
+                                          ? "cursor-not-allowed opacity-40"
+                                          : "cursor-grab hover:text-zinc-500 active:cursor-grabbing dark:hover:text-zinc-400",
+                                      )}
+                                    >
+                                      <GripVertical
+                                        size={15}
+                                        strokeWidth={
+                                          1.6
+                                        }
+                                      />
+                                    </span>
+                                    {thumb(
+                                      item,
+                                      "h-10 w-10",
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 px-3.5 py-2.5">
+                                    <div
+                                      translate="no"
+                                      className="notranslate truncate text-[13.5px] font-medium leading-tight text-zinc-950 dark:text-zinc-50"
+                                    >
+                                      {item.name}
+                                    </div>
+                                    {item.variants &&
+                                      item.variants
+                                        .length > 0 && (
+                                        <div className="mt-0.5 text-[11.5px] font-normal leading-tight text-zinc-500 dark:text-zinc-400">
+                                          {
+                                            item
+                                              .variants
+                                              .length
+                                          }{" "}
+                                          variants
+                                        </div>
+                                      )}
+                                  </div>
+                                  <div className="flex items-baseline gap-1.5 whitespace-nowrap px-3.5 py-2.5">
+                                    {priceCell(item)}
+                                  </div>
+                                  <div
+                                    translate="no"
+                                    title={
+                                      item.description
+                                    }
+                                    className="notranslate min-w-0 truncate px-3.5 py-2.5 text-[12.5px] font-normal leading-tight text-zinc-500 dark:text-zinc-400"
+                                  >
+                                    {item.description ||
+                                      "—"}
+                                  </div>
+                                  <div className="px-3.5 py-2.5">
+                                    <V3Toggle
+                                      size="sm"
+                                      checked={
+                                        item.is_available !==
+                                        false
+                                      }
+                                      label={`Turn ${item.name} ${item.is_available !== false ? "off" : "on"}`}
+                                      onChange={() =>
+                                        toggleItem(item)
+                                      }
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-end gap-0.5 px-3.5 py-2.5">
+                                    {rowActions(item)}
+                                  </div>
+                                </div>
+                              )}
+                            </Draggable>
+                          ),
+                        )}
+                        {dropItems.placeholder}
+                      </div>
+                    )}
+                  </Droppable>
+                </div>
+              </div>
+
+              {/* Card list — phones and small tablets. */}
+              <Droppable
+                droppableId={`v3-items-mobile-${node.id}`}
+                type="v3-item"
+              >
+                {(dropItems) => (
+                  <div
+                    ref={dropItems.innerRef}
+                    {...dropItems.droppableProps}
+                    className="flex flex-col gap-2.5 border-t border-zinc-200 p-3 dark:border-zinc-800 md:hidden"
+                  >
+                    {items.map((item, itemIndex) => (
+                      <Draggable
+                        key={item.id}
+                        draggableId={`v3-item-mobile-${item.id}`}
+                        index={itemIndex}
+                        isDragDisabled={reorderLocked}
+                      >
+                        {(idrag, isnap) => (
+                          <div
+                            ref={idrag.innerRef}
+                            {...idrag.draggableProps}
+                            className={cn(
+                              "flex gap-2 rounded-lg border border-zinc-200 p-3 dark:border-zinc-700",
+                              isnap.isDragging &&
+                                "bg-white shadow-lg dark:bg-zinc-900",
+                            )}
+                          >
+                            {/* Press-and-hold on this handle starts the drag;
+        the rest of the card keeps its normal scroll. */}
+                            <span
+                              {...idrag.dragHandleProps}
+                              title={
+                                reorderLocked
+                                  ? reorderLockHint
+                                  : "Drag to reorder items"
+                              }
+                              aria-label="Drag to reorder items"
+                              className={cn(
+                                "-ml-1 flex shrink-0 items-center text-zinc-300 dark:text-zinc-600",
+                                reorderLocked
+                                  ? "cursor-not-allowed opacity-40"
+                                  : "cursor-grab active:cursor-grabbing",
+                              )}
+                            >
+                              <GripVertical
+                                size={15}
+                                strokeWidth={1.6}
+                              />
+                            </span>
+                            {thumb(item, "h-11 w-11")}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-baseline gap-2">
+                                <div
+                                  translate="no"
+                                  className="notranslate min-w-0 truncate text-[13.5px] font-medium leading-tight text-zinc-950 dark:text-zinc-50"
+                                >
+                                  {item.name}
+                                </div>
+                                <div className="ml-auto flex shrink-0 items-baseline gap-1">
+                                  {priceCell(item)}
+                                </div>
+                              </div>
+                              <div
+                                translate="no"
+                                className="notranslate mt-1 line-clamp-2 text-xs font-normal leading-[1.45] text-zinc-500 dark:text-zinc-400"
+                              >
+                                {item.description ||
+                                  "—"}
+                              </div>
+                              <div className="mt-2.5 flex items-center gap-2">
+                                {item.variants &&
+                                  item.variants.length >
+                                    0 && (
+                                    <CountPill className="text-[11px]">
+                                      {
+                                        item.variants
+                                          .length
+                                      }{" "}
+                                      variants
+                                    </CountPill>
+                                  )}
+                                <div className="ml-auto flex items-center gap-1.5">
+                                  <V3Toggle
+                                    size="sm"
+                                    checked={
+                                      item.is_available !==
+                                      false
+                                    }
+                                    label={`Turn ${item.name} ${item.is_available !== false ? "off" : "on"}`}
+                                    onChange={() =>
+                                      toggleItem(item)
+                                    }
+                                  />
+                                  {rowActions(item)}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </Draggable>
+                    ))}
+                    {dropItems.placeholder}
+                  </div>
+                )}
+              </Droppable>
+            </>
+    );
+  };
+
+  /**
+   * A subcategory, drawn INSIDE its parent's card.
+   *
+   * Deliberately a quieter row than a top-level category — indented, smaller
+   * label, no drag handle — so the nesting reads at a glance rather than
+   * looking like two categories that happen to sit next to each other. It
+   * expands to the same item list its parent would show.
+   *
+   * Reordering subcategories is done from Change Priority; there is no handle
+   * here because a nested drag list inside a dragging card is a different
+   * problem from the one this screen already solves.
+   */
+  const renderSubcategory = (child: MenuNode) => {
+    const open = openCategories.includes(child.id);
+    const isRenaming = renaming?.id === child.id;
+    const label = formatDisplayName(child.name);
+
+    return (
+      <div
+        key={child.id}
+        className="border-b border-zinc-100 last:border-b-0 dark:border-zinc-800"
+      >
+        <div
+          /* Same rule as the category header: the whole row expands, except
+             where something else is already wired to the click. */
+          onClick={(e) => {
+            if (isRenaming) return;
+            const el = e.target as HTMLElement;
+            if (el.closest("button, input")) return;
+            toggleOpenCategory(child.id);
+          }}
+          className={cn(
+            "flex flex-wrap items-center gap-2 gap-y-2 bg-zinc-50/60 py-2.5 pl-9 pr-4 dark:bg-zinc-900/40",
+            !isRenaming && "cursor-pointer",
+          )}
+        >
+          <CornerDownRight
+            size={14}
+            strokeWidth={1.7}
+            className="-ml-4 shrink-0 text-zinc-300 dark:text-zinc-600"
+          />
+
+          {isRenaming ? (
+            <div className="flex min-w-0 flex-[1_1_200px] items-center gap-2">
+              <V3Input
+                autoFocus
+                translate="no"
+                className="h-8 max-w-[220px]"
+                value={renaming!.name}
+                onChange={(e) =>
+                  setRenaming({ id: renaming!.id, name: e.target.value })
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") saveRename();
+                  if (e.key === "Escape") setRenaming(null);
+                }}
+              />
+              <ChipButton className="h-8" onClick={saveRename}>
+                Save
+              </ChipButton>
+              <GhostIconButton
+                title="Cancel rename"
+                onClick={() => setRenaming(null)}
+              >
+                <X size={15} strokeWidth={2} />
+              </GhostIconButton>
+            </div>
+          ) : (
+            <>
+              <span
+                translate="no"
+                className="notranslate min-w-0 max-w-full truncate text-[13.5px] font-semibold leading-tight tracking-[-0.01em] text-zinc-800 dark:text-zinc-100"
+              >
+                {label}
+              </span>
+              {!isPetpooja && (
+                <span className="flex items-center gap-0.5">
+                  <GhostIconButton
+                    title="Rename subcategory"
+                    onClick={() => setRenaming({ id: child.id, name: label })}
+                  >
+                    <Pencil size={14} strokeWidth={1.7} />
+                  </GhostIconButton>
+                  <GhostIconButton
+                    tone="danger"
+                    title="Delete subcategory"
+                    onClick={async () => {
+                      if (
+                        await confirmDialog({
+                          title: "Delete this subcategory?",
+                          description:
+                            "This will permanently delete the subcategory and all its items.",
+                          confirmText: "Delete subcategory",
+                          destructive: true,
+                        })
+                      ) {
+                        deleteCategoryAndItems(child.id).finally(() =>
+                          setTreeToken((n) => n + 1),
+                        );
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} strokeWidth={1.7} />
+                  </GhostIconButton>
+                </span>
+              )}
+              <CountPill>
+                {child.count} {child.count === 1 ? "item" : "items"}
+              </CountPill>
+            </>
+          )}
+
+          <div className="ml-auto flex items-center gap-2.5">
+            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              {child.active ? "On" : "Off"}
+            </span>
+            <V3Toggle
+              size="sm"
+              checked={child.active}
+              label={`Turn ${label} ${child.active ? "off" : "on"}`}
+              onChange={() => toggleCategory(child.id, child.items)}
+            />
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={open ? "Collapse subcategory" : "Expand subcategory"}
+              onClick={() => toggleOpenCategory(child.id)}
+              className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md border border-zinc-200 text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              {open ? (
+                <ChevronUp size={14} strokeWidth={2} />
+              ) : (
+                <ChevronDown size={14} strokeWidth={2} />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {open && renderItemList(child)}
+      </div>
+    );
+  };
+
   const priceCell = (item: MenuItem) => {
     const hasVariants = !!item.variants && item.variants.length > 0;
     const value = hasVariants
@@ -693,7 +1310,7 @@ export function AdminV3Menu() {
       {/* Categories */}
       <DragDropContext onDragEnd={onDragEnd}>
         <div className="flex flex-col gap-2.5">
-          {Object.keys(filtered).length === 0 ? (
+          {tree.length === 0 ? (
             <FormCard className="px-4 py-14 text-center">
               <p className="text-[13.5px] font-medium text-zinc-500 dark:text-zinc-400">
                 {menu.length === 0
@@ -714,30 +1331,20 @@ export function AdminV3Menu() {
                   {...dropCats.droppableProps}
                   className="flex flex-col gap-2.5"
                 >
-                  {Object.entries(filtered).map(
-                    ([category, items], catIndex) => {
-                      const categoryId =
-                        groupedItems[category]?.[0]?.category?.id;
-                      const fromStore = categories.find(
-                        (c) => c.id === categoryId,
-                      );
-                      const active = fromStore
-                        ? fromStore.is_active !== false
-                        : items[0]?.category?.is_active !== false;
-                      const open = openCategories.includes(category);
-                      const isRenaming =
-                        !!categoryId && renaming?.id === categoryId;
-                      const toggleOpen = () =>
-                        setOpenCategories((prev) =>
-                          prev.includes(category)
-                            ? prev.filter((c) => c !== category)
-                            : [...prev, category],
-                        );
+                  {tree.map(
+                    (node, catIndex) => {
+                      const category = node.name;
+                      const categoryId = node.id;
+                      const items = node.items;
+                      const active = node.active;
+                      const open = openCategories.includes(node.id);
+                      const isRenaming = renaming?.id === node.id;
+                      const toggleOpen = () => toggleOpenCategory(node.id);
 
                       return (
                         <Draggable
-                          key={category}
-                          draggableId={`v3-cat-${category}`}
+                          key={node.id}
+                          draggableId={`v3-cat-${node.id}`}
                           index={catIndex}
                           // Renaming puts an input in the card; dragging it at the same
                           // time would fight that input for the pointer.
@@ -871,6 +1478,8 @@ export function AdminV3Menu() {
                                               ) {
                                                 deleteCategoryAndItems(
                                                   categoryId,
+                                                ).finally(() =>
+                                                  setTreeToken((n) => n + 1),
                                                 );
                                               }
                                             }}
@@ -883,8 +1492,17 @@ export function AdminV3Menu() {
                                         </span>
                                       )}
                                       <CountPill>
-                                        {items.length} items
+                                        {node.count}{" "}
+                                        {node.count === 1 ? "item" : "items"}
                                       </CountPill>
+                                      {node.children.length > 0 && (
+                                        <CountPill>
+                                          {node.children.length}{" "}
+                                          {node.children.length === 1
+                                            ? "subcategory"
+                                            : "subcategories"}
+                                        </CountPill>
+                                      )}
                                     </>
                                   )}
 
@@ -925,269 +1543,23 @@ export function AdminV3Menu() {
                                 </div>
 
                                 {open &&
-                                  (items.length === 0 ? (
-                                    <div className="border-t border-zinc-200 px-4 py-8 text-center text-[13px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-                                      No {filter !== "all" ? filter : ""} items
-                                      in this category.
-                                    </div>
-                                  ) : (
+                                  (node.children.length > 0 ? (
                                     <>
-                                      {/* Table — from md up, scrolling inside its own box so the
-                          page itself never scrolls sideways. */}
-                                      <div className="hidden overflow-x-auto border-t border-zinc-200 dark:border-zinc-800 md:block">
-                                        <div className="min-w-[784px]">
-                                          <div
-                                            className={cn(
-                                              "grid items-center bg-zinc-50 dark:bg-zinc-950",
-                                              TABLE_COLS,
-                                            )}
-                                          >
-                                            {[
-                                              "Image",
-                                              "Name",
-                                              "Price",
-                                              "Description",
-                                              "Available",
-                                            ].map((h) => (
-                                              <div
-                                                key={h}
-                                                className="whitespace-nowrap px-3.5 py-2.5 text-[12.5px] font-medium leading-none text-zinc-500 dark:text-zinc-400"
-                                              >
-                                                {h}
-                                              </div>
-                                            ))}
-                                            <div className="whitespace-nowrap px-3.5 py-2.5 text-right text-[12.5px] font-medium leading-none text-zinc-500 dark:text-zinc-400">
-                                              Action
-                                            </div>
-                                          </div>
-
-                                          <Droppable
-                                            droppableId={`v3-items-desktop-${category}`}
-                                            type="v3-item"
-                                          >
-                                            {(dropItems) => (
-                                              <div
-                                                ref={dropItems.innerRef}
-                                                {...dropItems.droppableProps}
-                                              >
-                                                {items.map(
-                                                  (item, itemIndex) => (
-                                                    <Draggable
-                                                      key={item.id}
-                                                      draggableId={`v3-item-desktop-${item.id}`}
-                                                      index={itemIndex}
-                                                      isDragDisabled={
-                                                        reorderLocked
-                                                      }
-                                                    >
-                                                      {(idrag, isnap) => (
-                                                        <div
-                                                          ref={idrag.innerRef}
-                                                          {...idrag.draggableProps}
-                                                          id={`v3-menu-item-${item.id}`}
-                                                          className={cn(
-                                                            "grid items-center border-t border-zinc-100 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50",
-                                                            TABLE_COLS,
-                                                            isnap.isDragging &&
-                                                              "rounded-lg bg-white shadow-lg ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700",
-                                                          )}
-                                                        >
-                                                          <div className="flex items-center gap-1.5 py-2.5 pl-2 pr-3.5">
-                                                            <span
-                                                              {...idrag.dragHandleProps}
-                                                              title={
-                                                                reorderLocked
-                                                                  ? reorderLockHint
-                                                                  : "Drag to reorder items"
-                                                              }
-                                                              aria-label="Drag to reorder items"
-                                                              className={cn(
-                                                                "flex shrink-0 text-zinc-300 transition-colors dark:text-zinc-600",
-                                                                reorderLocked
-                                                                  ? "cursor-not-allowed opacity-40"
-                                                                  : "cursor-grab hover:text-zinc-500 active:cursor-grabbing dark:hover:text-zinc-400",
-                                                              )}
-                                                            >
-                                                              <GripVertical
-                                                                size={15}
-                                                                strokeWidth={
-                                                                  1.6
-                                                                }
-                                                              />
-                                                            </span>
-                                                            {thumb(
-                                                              item,
-                                                              "h-10 w-10",
-                                                            )}
-                                                          </div>
-                                                          <div className="min-w-0 px-3.5 py-2.5">
-                                                            <div
-                                                              translate="no"
-                                                              className="notranslate truncate text-[13.5px] font-medium leading-tight text-zinc-950 dark:text-zinc-50"
-                                                            >
-                                                              {item.name}
-                                                            </div>
-                                                            {item.variants &&
-                                                              item.variants
-                                                                .length > 0 && (
-                                                                <div className="mt-0.5 text-[11.5px] font-normal leading-tight text-zinc-500 dark:text-zinc-400">
-                                                                  {
-                                                                    item
-                                                                      .variants
-                                                                      .length
-                                                                  }{" "}
-                                                                  variants
-                                                                </div>
-                                                              )}
-                                                          </div>
-                                                          <div className="flex items-baseline gap-1.5 whitespace-nowrap px-3.5 py-2.5">
-                                                            {priceCell(item)}
-                                                          </div>
-                                                          <div
-                                                            translate="no"
-                                                            title={
-                                                              item.description
-                                                            }
-                                                            className="notranslate min-w-0 truncate px-3.5 py-2.5 text-[12.5px] font-normal leading-tight text-zinc-500 dark:text-zinc-400"
-                                                          >
-                                                            {item.description ||
-                                                              "—"}
-                                                          </div>
-                                                          <div className="px-3.5 py-2.5">
-                                                            <V3Toggle
-                                                              size="sm"
-                                                              checked={
-                                                                item.is_available !==
-                                                                false
-                                                              }
-                                                              label={`Turn ${item.name} ${item.is_available !== false ? "off" : "on"}`}
-                                                              onChange={() =>
-                                                                toggleItem(item)
-                                                              }
-                                                            />
-                                                          </div>
-                                                          <div className="flex items-center justify-end gap-0.5 px-3.5 py-2.5">
-                                                            {rowActions(item)}
-                                                          </div>
-                                                        </div>
-                                                      )}
-                                                    </Draggable>
-                                                  ),
-                                                )}
-                                                {dropItems.placeholder}
-                                              </div>
-                                            )}
-                                          </Droppable>
-                                        </div>
-                                      </div>
-
-                                      {/* Card list — phones and small tablets. */}
-                                      <Droppable
-                                        droppableId={`v3-items-mobile-${category}`}
-                                        type="v3-item"
-                                      >
-                                        {(dropItems) => (
-                                          <div
-                                            ref={dropItems.innerRef}
-                                            {...dropItems.droppableProps}
-                                            className="flex flex-col gap-2.5 border-t border-zinc-200 p-3 dark:border-zinc-800 md:hidden"
-                                          >
-                                            {items.map((item, itemIndex) => (
-                                              <Draggable
-                                                key={item.id}
-                                                draggableId={`v3-item-mobile-${item.id}`}
-                                                index={itemIndex}
-                                                isDragDisabled={reorderLocked}
-                                              >
-                                                {(idrag, isnap) => (
-                                                  <div
-                                                    ref={idrag.innerRef}
-                                                    {...idrag.draggableProps}
-                                                    className={cn(
-                                                      "flex gap-2 rounded-lg border border-zinc-200 p-3 dark:border-zinc-700",
-                                                      isnap.isDragging &&
-                                                        "bg-white shadow-lg dark:bg-zinc-900",
-                                                    )}
-                                                  >
-                                                    {/* Press-and-hold on this handle starts the drag;
-                                the rest of the card keeps its normal scroll. */}
-                                                    <span
-                                                      {...idrag.dragHandleProps}
-                                                      title={
-                                                        reorderLocked
-                                                          ? reorderLockHint
-                                                          : "Drag to reorder items"
-                                                      }
-                                                      aria-label="Drag to reorder items"
-                                                      className={cn(
-                                                        "-ml-1 flex shrink-0 items-center text-zinc-300 dark:text-zinc-600",
-                                                        reorderLocked
-                                                          ? "cursor-not-allowed opacity-40"
-                                                          : "cursor-grab active:cursor-grabbing",
-                                                      )}
-                                                    >
-                                                      <GripVertical
-                                                        size={15}
-                                                        strokeWidth={1.6}
-                                                      />
-                                                    </span>
-                                                    {thumb(item, "h-11 w-11")}
-                                                    <div className="min-w-0 flex-1">
-                                                      <div className="flex items-baseline gap-2">
-                                                        <div
-                                                          translate="no"
-                                                          className="notranslate min-w-0 truncate text-[13.5px] font-medium leading-tight text-zinc-950 dark:text-zinc-50"
-                                                        >
-                                                          {item.name}
-                                                        </div>
-                                                        <div className="ml-auto flex shrink-0 items-baseline gap-1">
-                                                          {priceCell(item)}
-                                                        </div>
-                                                      </div>
-                                                      <div
-                                                        translate="no"
-                                                        className="notranslate mt-1 line-clamp-2 text-xs font-normal leading-[1.45] text-zinc-500 dark:text-zinc-400"
-                                                      >
-                                                        {item.description ||
-                                                          "—"}
-                                                      </div>
-                                                      <div className="mt-2.5 flex items-center gap-2">
-                                                        {item.variants &&
-                                                          item.variants.length >
-                                                            0 && (
-                                                            <CountPill className="text-[11px]">
-                                                              {
-                                                                item.variants
-                                                                  .length
-                                                              }{" "}
-                                                              variants
-                                                            </CountPill>
-                                                          )}
-                                                        <div className="ml-auto flex items-center gap-1.5">
-                                                          <V3Toggle
-                                                            size="sm"
-                                                            checked={
-                                                              item.is_available !==
-                                                              false
-                                                            }
-                                                            label={`Turn ${item.name} ${item.is_available !== false ? "off" : "on"}`}
-                                                            onChange={() =>
-                                                              toggleItem(item)
-                                                            }
-                                                          />
-                                                          {rowActions(item)}
-                                                        </div>
-                                                      </div>
-                                                    </div>
-                                                  </div>
-                                                )}
-                                              </Draggable>
-                                            ))}
-                                            {dropItems.placeholder}
-                                          </div>
+                                      {/* Items filed on the PARENT itself still
+                                          show, above its subcategories — one
+                                          partner files seven items directly on
+                                          a category that also has a child, and
+                                          they would otherwise vanish. */}
+                                      {node.items.length > 0 &&
+                                        renderItemList(node)}
+                                      <div className="border-t border-zinc-200 dark:border-zinc-800">
+                                        {node.children.map((child) =>
+                                          renderSubcategory(child),
                                         )}
-                                      </Droppable>
+                                      </div>
                                     </>
+                                  ) : (
+                                    renderItemList(node)
                                   ))}
                               </FormCard>
                             </div>

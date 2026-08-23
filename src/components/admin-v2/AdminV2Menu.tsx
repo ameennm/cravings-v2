@@ -42,6 +42,7 @@ import {
   ImagePlus,
   Loader2,
   Crown,
+  CornerDownRight,
   ExternalLink,
   Sparkles,
 } from "lucide-react";
@@ -57,11 +58,37 @@ import { toast } from "sonner";
 import {
   formatDisplayName,
   useCategoryStore,
+  type Category,
 } from "@/store/categoryStore_hasura";
+import {
+  buildCategoryTree,
+  collectCategories,
+  type CategorisedItem,
+  type CategoryNode,
+  type TreeCategory,
+} from "@/lib/categoryTree";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { fillOneItemFromGoogle } from "@/app/actions/googleImageFallback";
 import { runPool } from "@/lib/runPool";
 import { isFreePlan as checkIsFreePlan } from "@/lib/getPlanLimits";
+
+/**
+ * One accordion row — a category, or one of its subcategories.
+ *
+ * Menus are two levels deep (`buildCategoryTree` enforces it), so `children` is
+ * only ever populated on a top-level category.
+ */
+interface MenuNode {
+  id: string;
+  name: string;
+  /** Items filed directly on THIS category, already filtered. */
+  items: MenuItem[];
+  children: MenuNode[];
+  /** Items here and in every subcategory — what the header pill counts. */
+  count: number;
+  active: boolean;
+  kept: boolean;
+}
 
 export function AdminV2Menu() {
   const {
@@ -69,7 +96,6 @@ export function AdminV2Menu() {
     fetchMenu,
     updateItem,
     patchImageLocal,
-    groupedItems,
     groupItems,
     deleteCategoryAndItems,
   } = useMenuStore();
@@ -79,7 +105,9 @@ export function AdminV2Menu() {
     "all" | "available" | "unavailable"
   >("all");
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [recommendingItemId, setRecommendingItemId] = useState<string | null>(null);
+  const [recommendingItemId, setRecommendingItemId] = useState<string | null>(
+    null,
+  );
   const [lastEditedItemId, setLastEditedItemId] = useState<string | null>(null);
   const [isPriorityMode, setIsPriorityMode] = useState(false);
   const [isAvailabilityMode, setIsAvailabilityMode] = useState(false);
@@ -107,7 +135,8 @@ export function AdminV2Menu() {
   }, [searchParams, router, pathname]);
   const [isAddingItem, setIsAddingItem] = useState(false);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
-  const { updateCategory, categories, fetchCategories } = useCategoryStore();
+  const { updateCategory, categories, fetchCategories, fetchCategoryTree } =
+    useCategoryStore();
   const [editingCategory, setEditingCategory] = useState<{
     id: string;
     name: string;
@@ -150,40 +179,120 @@ export function AdminV2Menu() {
     }
   }, [userData, fetchMenu, fetchCategories]);
 
-  const filteredGroupedItems = useMemo(() => {
-    if (!groupedItems) return {};
+  /**
+   * The category list the store holds comes from `getPartnerCategories`, which
+   * filters on the `menus` relationship — so a category with no items of its
+   * own never comes back. A PARENT normally has none (its children hold them),
+   * which is why a parent category was missing from this screen entirely while
+   * its subcategories sat at the top level pretending to be categories.
+   *
+   * `getPartnerCategoryTree` behind `fetchCategoryTree` is the query written
+   * for exactly that. Kept in local state rather than pushed into the store,
+   * because the store's list feeds other screens that expect the has-items
+   * filter.
+   */
+  const [treeCategories, setTreeCategories] = useState<Category[]>([]);
+  const [treeToken, setTreeToken] = useState(0);
+  useEffect(() => {
+    if (!userData?.id) return;
+    let alive = true;
+    fetchCategoryTree(userData.id)
+      .then((list) => {
+        if (alive) setTreeCategories(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [userData?.id, fetchCategoryTree, treeToken]);
 
-    const filtered: Record<string, MenuItem[]> = {};
-    const query = searchQuery.toLowerCase();
-    Object.entries(groupedItems).forEach(([category, items]) => {
-      const categoryMatchesSearch = category.toLowerCase().includes(query);
-      const categoryId = items[0]?.category?.id;
-      const categoryFromStore = categories.find((c) => c.id === categoryId);
-      const isCategoryActive = categoryFromStore
-        ? categoryFromStore.is_active !== false
-        : items[0]?.category?.is_active !== false;
+  /** One list: the store's rows win (mutations patch those in place), the tree
+   *  fills in the categories that query cannot see. */
+  const allCategories = useMemo(() => {
+    const byId = new Map<string, Category>();
+    for (const c of treeCategories) byId.set(c.id, c);
+    for (const c of categories) byId.set(c.id, { ...byId.get(c.id), ...c });
+    return [...byId.values()];
+  }, [treeCategories, categories]);
 
-      // Inactive category: show with all items when filter is "all" or "unavailable"
-      if (!isCategoryActive) {
-        if (availabilityFilter === "available") return;
-        const matchingItems = items.filter(
-          (item) =>
-            categoryMatchesSearch || item.name.toLowerCase().includes(query),
-        );
-        const categoryMatchesQuery =
-          !searchQuery.trim() ||
-          categoryMatchesSearch ||
-          matchingItems.length > 0;
-        if (categoryMatchesQuery) {
-          filtered[category] = searchQuery.trim() ? matchingItems : items;
+  /**
+   * Every category, keyed by ID, with its own items already put through the
+   * search box and the availability filter.
+   *
+   * By id rather than by the display name `groupedItems` uses: two categories
+   * may share a name — a subcategory and its parent especially — and a
+   * name-keyed bucket silently merges them into a single row.
+   */
+  const itemsByCategory = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    const own = new Map<string, MenuItem[]>();
+    for (const item of menu) {
+      const id = item.category?.id;
+      if (!id) continue;
+      const list = own.get(id);
+      if (list) list.push(item);
+      else own.set(id, [item]);
+    }
+    for (const list of own.values()) {
+      list.sort((a, b) => (a.priority || 0) - (b.priority || 0));
+    }
+
+    const out = new Map<
+      string,
+      { items: MenuItem[]; active: boolean; kept: boolean }
+    >();
+    const seen = new Set<string>();
+
+    // A subcategory answers to its parent's name too: matching a category has
+    // always pulled in everything filed under it, and what is filed under a
+    // parent is its subcategories.
+    const parentNameOf = new Map<string, string>();
+    for (const c of allCategories) {
+      if (!c.parent_id) continue;
+      const parent = allCategories.find((x) => x.id === c.parent_id);
+      if (parent) parentNameOf.set(c.id, parent.name);
+    }
+    // Both spellings — the row is LABELLED "Kerala Classics And Beverages" but
+    // stored as "kerala_classics_and_beverages".
+    const spellingMatches = (name: string) =>
+      name.toLowerCase().includes(q) ||
+      formatDisplayName(name).toLowerCase().includes(q);
+
+    const consider = (
+      id: string,
+      rawName: string,
+      isActive: boolean,
+      items: MenuItem[],
+    ) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const parentName = parentNameOf.get(id);
+      const nameMatches =
+        spellingMatches(rawName) ||
+        (!!parentName && spellingMatches(parentName));
+
+      // Inactive category: off as a whole, so its items are never "available".
+      if (!isActive) {
+        if (availabilityFilter === "available") {
+          out.set(id, { items: [], active: false, kept: false });
+          return;
         }
+        const matching = items.filter(
+          (item) => nameMatches || item.name.toLowerCase().includes(q),
+        );
+        // `items.length > 0`: an EMPTY category has never been listed here and
+        // still is not. A parent with no items of its own is rescued by its
+        // children when the tree is assembled.
+        const kept =
+          items.length > 0 && (!q || nameMatches || matching.length > 0);
+        out.set(id, { items: q ? matching : items, active: false, kept });
         return;
       }
 
-      // Active category: filter items by individual availability
-      const filteredCategoryItems = items.filter((item) => {
+      const rows = items.filter((item) => {
         const matchesSearch =
-          categoryMatchesSearch || item.name.toLowerCase().includes(query);
+          nameMatches || item.name.toLowerCase().includes(q);
         const matchesAvailability =
           availabilityFilter === "all" ||
           (availabilityFilter === "available" && item.is_available) ||
@@ -191,37 +300,86 @@ export function AdminV2Menu() {
         return matchesSearch && matchesAvailability;
       });
 
-      if (availabilityFilter !== "all" && filteredCategoryItems.length === 0)
-        return;
+      const kept =
+        items.length > 0 &&
+        (availabilityFilter === "all" || rows.length > 0) &&
+        (!q || nameMatches || rows.length > 0);
+      out.set(id, { items: rows, active: true, kept });
+    };
 
-      const categoryMatchesQuery =
-        !searchQuery.trim() ||
-        categoryMatchesSearch ||
-        filteredCategoryItems.length > 0;
-      if (categoryMatchesQuery) {
-        filtered[category] = filteredCategoryItems;
-      }
-    });
-    return filtered;
-  }, [groupedItems, searchQuery, availabilityFilter, categories]);
-
-  // Auto-expand matching accordion sections when searching
-  useEffect(() => {
-    if (searchQuery.trim()) {
-      setActiveAccordionItems(Object.keys(filteredGroupedItems));
+    for (const c of allCategories) {
+      consider(c.id, c.name, c.is_active !== false, own.get(c.id) || []);
     }
-  }, [searchQuery, filteredGroupedItems]);
+    // Anything an item points at that the category lists have not loaded yet,
+    // so a slow fetch cannot blank the menu.
+    for (const [id, items] of own) {
+      const c = items[0]?.category;
+      if (c) consider(id, c.name, c.is_active !== false, items);
+    }
+    return out;
+  }, [menu, allCategories, searchQuery, availabilityFilter]);
+
+  /**
+   * The two-level shape the accordion draws. `buildCategoryTree` is the same
+   * helper the customer storefront uses, so the dashboard and the menu the
+   * customer sees agree on what nests under what.
+   */
+  const tree = useMemo<MenuNode[]>(() => {
+    const source: TreeCategory[] = allCategories.length
+      ? allCategories
+      : collectCategories(menu as unknown as CategorisedItem[]);
+
+    const nodeFor = (n: CategoryNode): MenuNode => {
+      const entry = itemsByCategory.get(n.id);
+      const children = n.children.map(nodeFor).filter((c) => c.kept);
+      const items = entry?.items ?? [];
+      return {
+        id: n.id,
+        name: n.name,
+        items,
+        children,
+        // A parent counts everything beneath it, or it would read "0 items"
+        // while holding a subcategory full of them.
+        count: items.length + children.reduce((a, c) => a + c.count, 0),
+        active: entry?.active ?? true,
+        kept: (entry?.kept ?? false) || children.length > 0,
+      };
+    };
+
+    return buildCategoryTree(source)
+      .map(nodeFor)
+      .filter((n) => n.kept);
+  }, [allCategories, menu, itemsByCategory]);
+
+  // Auto-expand what the search matched, subcategories included.
+  useEffect(() => {
+    if (!searchQuery.trim()) return;
+    const ids: string[] = [];
+    for (const node of tree) {
+      ids.push(node.id);
+      for (const child of node.children) ids.push(child.id);
+    }
+    setActiveAccordionItems(ids);
+  }, [searchQuery, tree]);
 
   useEffect(() => {
     if (lastEditedItemId) {
-      // Find the category of the edited item
-      const categoryToOpen = Object.entries(filteredGroupedItems).find(
-        ([_, items]) => items.some((item) => item.id === lastEditedItemId),
-      )?.[0];
-
-      if (categoryToOpen && !activeAccordionItems.includes(categoryToOpen)) {
-        setActiveAccordionItems((prev) => [...prev, categoryToOpen]);
+      // Open everything between the top level and the edited item: for an item
+      // in a SUBcategory that is the subcategory AND its parent, or the row
+      // stays hidden inside a collapsed card and the scroll finds nothing.
+      const toOpen: string[] = [];
+      for (const node of tree) {
+        if (node.items.some((i) => i.id === lastEditedItemId))
+          toOpen.push(node.id);
+        for (const child of node.children) {
+          if (child.items.some((i) => i.id === lastEditedItemId)) {
+            toOpen.push(node.id, child.id);
+          }
+        }
       }
+      const missing = toOpen.filter((id) => !activeAccordionItems.includes(id));
+      if (missing.length)
+        setActiveAccordionItems((prev) => [...prev, ...missing]);
 
       // Give a small timeout to ensure the DOM is updated and the accordion is expanded
       const timer = setTimeout(() => {
@@ -238,7 +396,7 @@ export function AdminV2Menu() {
       }, 300); // 300ms delay to allow for re-rendering and expansion
       return () => clearTimeout(timer);
     }
-  }, [lastEditedItemId, filteredGroupedItems, activeAccordionItems]);
+  }, [lastEditedItemId, tree, activeAccordionItems]);
 
   // Simple item on/off (is_available). Turning ON also clears any pending
   // scheduled auto-reactivation. Goes through the shared menu store, so the
@@ -262,7 +420,7 @@ export function AdminV2Menu() {
     categoryId: string,
     items: MenuItem[],
   ) => {
-    const categoryFromStore = categories.find((c) => c.id === categoryId);
+    const categoryFromStore = allCategories.find((c) => c.id === categoryId);
     const currentActive = categoryFromStore
       ? categoryFromStore.is_active !== false
       : items[0]?.category?.is_active !== false;
@@ -281,6 +439,9 @@ export function AdminV2Menu() {
         });
       }
       toast.success(`Category ${nextActive ? "enabled" : "disabled"}`);
+      // A parent that owns no items lives only in the local tree list, which
+      // updateCategory cannot patch in place — so re-read it.
+      setTreeToken((n) => n + 1);
     } catch (error) {
       console.error("Failed to update category:", error);
       toast.error("Failed to update category");
@@ -324,18 +485,28 @@ export function AdminV2Menu() {
         { names: uniqueNames },
       );
       const urlByName = new Map<string, string>();
-      for (const row of (item_images as { item_name: string; image_url: string }[]) || []) {
+      for (const row of (item_images as {
+        item_name: string;
+        image_url: string;
+      }[]) || []) {
         const key = (row.item_name || "").trim().toLowerCase();
-        if (key && row.image_url && !urlByName.has(key)) urlByName.set(key, row.image_url);
+        if (key && row.image_url && !urlByName.has(key))
+          urlByName.set(key, row.image_url);
       }
 
       const matchedIds = new Set<string>();
-      const bankUpdates: { where: { id: { _eq: string } }; _set: { image_url: string } }[] = [];
+      const bankUpdates: {
+        where: { id: { _eq: string } };
+        _set: { image_url: string };
+      }[] = [];
       const bankByUrl = new Map<string, string[]>();
       for (const item of itemsWithoutImages) {
         const url = urlByName.get((item.name || "").trim().toLowerCase());
         if (url && item.id) {
-          bankUpdates.push({ where: { id: { _eq: item.id } }, _set: { image_url: url } });
+          bankUpdates.push({
+            where: { id: { _eq: item.id } },
+            _set: { image_url: url },
+          });
           matchedIds.add(item.id);
           const arr = bankByUrl.get(url) || [];
           arr.push(item.id);
@@ -351,12 +522,18 @@ export function AdminV2Menu() {
 
       // 2. Misses → fetch from Google ONE BY ONE (bounded concurrency); persist +
       //    reflect each image the moment it returns.
-      const missGroups = new Map<string, { ids: string[]; category_name?: string }>();
+      const missGroups = new Map<
+        string,
+        { ids: string[]; category_name?: string }
+      >();
       for (const m of itemsWithoutImages) {
         if (!m.id || matchedIds.has(m.id)) continue;
         const name = (m.name || "").trim();
         if (!name) continue;
-        const g = missGroups.get(name) || { ids: [], category_name: m.category?.name };
+        const g = missGroups.get(name) || {
+          ids: [],
+          category_name: m.category?.name,
+        };
         g.ids.push(m.id);
         missGroups.set(name, g);
       }
@@ -413,19 +590,149 @@ export function AdminV2Menu() {
     }
   };
 
+  /**
+   * The item table inside an expanded row.
+   *
+   * Lifted out of the accordion so a SUBcategory renders its items exactly the
+   * way a top-level category does, instead of a second copy of the table
+   * drifting out of step with this one.
+   */
+  const renderItemTable = (node: MenuNode) => {
+    const items = node.items;
+    return (
+      <>
+        {items.length === 0 ? (
+          <div className="text-center py-6 text-sm text-muted-foreground">
+            No {availabilityFilter !== "all" ? availabilityFilter : ""} items in
+            this category.
+          </div>
+        ) : (
+          <div className="rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/50">
+                  <TableHead className="w-[80px]">Image</TableHead>
+                  <TableHead className="w-[200px]">Name</TableHead>
+                  <TableHead className="w-[120px]">Price</TableHead>
+                  <TableHead className="hidden md:table-cell">
+                    Description
+                  </TableHead>
+                  <TableHead className="w-[100px] text-center">
+                    Available
+                  </TableHead>
+                  <TableHead className="w-[110px] text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((item) => (
+                  <TableRow key={item.id} id={`menu-item-${item.id}`}>
+                    <TableCell>
+                      <div className="h-12 w-12 rounded-md overflow-hidden bg-muted">
+                        {item.image_url ? (
+                          <Img
+                            src={item.image_url}
+                            alt={item.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="h-full w-full flex items-center justify-center text-xs text-muted-foreground">
+                            No Img
+                          </div>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-medium">
+                      <div>{item.name}</div>
+                      {item.variants && item.variants.length > 0 && (
+                        <div className="text-xs text-muted-foreground mt-1">
+                          {item.variants.length} variants
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="font-medium">
+                        {(userData as Partner)?.currency || "₹"}
+                        {item.variants && item.variants.length > 0 ? (
+                          <span>
+                            {formatPrice(
+                              Math.min(...item.variants.map((v) => v.price)),
+                              userData?.id,
+                            )}
+                            <span className="text-xs font-normal text-muted-foreground ml-1">
+                              onwards
+                            </span>
+                          </span>
+                        ) : (
+                          formatPrice(item.price, userData?.id)
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell max-w-[300px]">
+                      <p
+                        className="truncate text-sm text-muted-foreground"
+                        title={item.description}
+                      >
+                        {item.description || "-"}
+                      </p>
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <div className="flex justify-center">
+                        <Switch
+                          checked={item.is_available !== false}
+                          onCheckedChange={() => handleAvailabilityToggle(item)}
+                          aria-label={`Turn ${item.name} ${item.is_available !== false ? "off" : "on"}`}
+                        />
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-0.5">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="relative"
+                          title="Manage recommendations"
+                          onClick={() => setRecommendingItemId(item.id!)}
+                        >
+                          <Sparkles className="h-4 w-4" />
+                          {(item.recommendations?.length ?? 0) > 0 && (
+                            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white">
+                              {item.recommendations!.length}
+                            </span>
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Edit item"
+                          onClick={() => setEditingItemId(item.id!)}
+                        >
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </>
+    );
+  };
+
   const handleSaveCategory = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!editingCategory) return;
 
     try {
-      // Find an item in this category to get the current priority and is_active status
-      const categoryItems = Object.values(groupedItems).find(
-        (items) => items[0]?.category.id === editingCategory.id,
-      );
+      // The category list first: a PARENT usually owns no items at all, so
+      // looking it up through the item list found nothing and the rename was
+      // silently dropped.
+      const currentCategory =
+        allCategories.find((c) => c.id === editingCategory.id) ??
+        menu.find((i) => i.category?.id === editingCategory.id)?.category;
 
-      if (!categoryItems || categoryItems.length === 0) return;
-
-      const currentCategory = categoryItems[0].category;
+      if (!currentCategory) return;
 
       await updateCategory({
         id: editingCategory.id,
@@ -436,6 +743,7 @@ export function AdminV2Menu() {
 
       toast.success("Category updated");
       setEditingCategory(null);
+      setTreeToken((n) => n + 1);
       // Refresh menu to reflect changes if needed, though updateCategory handles local update
     } catch (error) {
       console.error(error);
@@ -536,135 +844,123 @@ export function AdminV2Menu() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setIsAvailabilityMode(true)}
-            >
-              <Power className="h-4 w-4 mr-2" />
-              Manage Availability
-              {isFreePlan && (
-                <Crown className="h-3.5 w-3.5 ml-1 text-yellow-500" />
-              )}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setIsPriorityMode(true)}
-            >
-              <ArrowUpDown className="h-4 w-4 mr-2" />
-              Change Priority
-              {isFreePlan && (
-                <Crown className="h-3.5 w-3.5 ml-1 text-yellow-500" />
-              )}
-            </Button>
-            {!isPetpooja && (
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => setIsAddingItem(true)}
-                >
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Item
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => setIsAddingCategory(true)}
-                >
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Category
-                </Button>
-              </>
+          <Button variant="outline" onClick={() => setIsAvailabilityMode(true)}>
+            <Power className="h-4 w-4 mr-2" />
+            Manage Availability
+            {isFreePlan && (
+              <Crown className="h-3.5 w-3.5 ml-1 text-yellow-500" />
             )}
-            {partner?.username && (
+          </Button>
+          <Button variant="outline" onClick={() => setIsPriorityMode(true)}>
+            <ArrowUpDown className="h-4 w-4 mr-2" />
+            Change Priority
+            {isFreePlan && (
+              <Crown className="h-3.5 w-3.5 ml-1 text-yellow-500" />
+            )}
+          </Button>
+          {!isPetpooja && (
+            <>
+              <Button variant="outline" onClick={() => setIsAddingItem(true)}>
+                <Plus className="h-4 w-4 mr-2" />
+                Add Item
+              </Button>
               <Button
                 variant="outline"
-                onClick={() => window.open(`/${partner.username}`, "_blank")}
+                onClick={() => setIsAddingCategory(true)}
               >
-                <ExternalLink className="h-4 w-4 mr-2" />
-                View Menu
+                <Plus className="h-4 w-4 mr-2" />
+                Add Category
               </Button>
-            )}
-            {isGoogleLinked && (
-              <Button
-                onClick={async () => {
-                  const lastSync = localStorage.getItem(
-                    `google_sync_${userData?.id}`,
-                  );
-                  const today = new Date().toDateString();
-                  if (lastSync === today) {
-                    toast.info("You can only sync to Google once per day.");
-                    return;
+            </>
+          )}
+          {partner?.username && (
+            <Button
+              variant="outline"
+              onClick={() => window.open(`/${partner.username}`, "_blank")}
+            >
+              <ExternalLink className="h-4 w-4 mr-2" />
+              View Menu
+            </Button>
+          )}
+          {isGoogleLinked && (
+            <Button
+              onClick={async () => {
+                const lastSync = localStorage.getItem(
+                  `google_sync_${userData?.id}`,
+                );
+                const today = new Date().toDateString();
+                if (lastSync === today) {
+                  toast.info("You can only sync to Google once per day.");
+                  return;
+                }
+
+                if (
+                  !(await confirmDialog({
+                    title: "Sync menu to Google?",
+                    description: "This can be done once per day.",
+                    confirmText: "Sync",
+                  }))
+                )
+                  return;
+
+                const toastId = toast.loading("Syncing to Google...");
+                try {
+                  const res = await fetch("/api/google-business/menu/push", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      partnerId: userData?.id,
+                      locationId: "auto",
+                    }),
+                  });
+                  const data = await res.json();
+
+                  if (data.success) {
+                    localStorage.setItem(`google_sync_${userData?.id}`, today);
+                    toast.success("Menu synced to Google successfully!");
+                  } else {
+                    toast.error("Sync failed: " + data.error);
                   }
-
-                  if (
-                    !(await confirmDialog({
-                      title: "Sync menu to Google?",
-                      description: "This can be done once per day.",
-                      confirmText: "Sync",
-                    }))
-                  )
-                    return;
-
-                  const toastId = toast.loading("Syncing to Google...");
-                  try {
-                    const res = await fetch("/api/google-business/menu/push", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        partnerId: userData?.id,
-                        locationId: "auto",
-                      }),
-                    });
-                    const data = await res.json();
-
-                    if (data.success) {
-                      localStorage.setItem(
-                        `google_sync_${userData?.id}`,
-                        today,
-                      );
-                      toast.success("Menu synced to Google successfully!");
-                    } else {
-                      toast.error("Sync failed: " + data.error);
-                    }
-                  } catch (e) {
-                    toast.error("Sync failed");
-                  } finally {
-                    toast.dismiss(toastId);
-                  }
-                }}
-                className="bg-blue-600 hover:bg-blue-700 text-white"
-              >
-                <img
-                  src="https://www.gstatic.com/images/branding/product/1x/google_my_business_48dp.png"
-                  alt="GMB"
-                  className="w-4 h-4 mr-2"
-                />
-                Sync to Google
-              </Button>
-            )}
-            {
-              <Button
-                variant="outline"
-                onClick={handleGetAllImages}
-                disabled={isFetchingImages}
-              >
-                {isFetchingImages ? (
-                  <>
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    {imagesFetchedCount}/{totalItemsToFetch}
-                  </>
-                ) : (
-                  <>
-                    <ImagePlus className="h-4 w-4 mr-2" />
-                    Get all images
-                  </>
-                )}
-              </Button>
-            }
+                } catch (e) {
+                  toast.error("Sync failed");
+                } finally {
+                  toast.dismiss(toastId);
+                }
+              }}
+              className="bg-blue-600 hover:bg-blue-700 text-white"
+            >
+              <img
+                src="https://www.gstatic.com/images/branding/product/1x/google_my_business_48dp.png"
+                alt="GMB"
+                className="w-4 h-4 mr-2"
+              />
+              Sync to Google
+            </Button>
+          )}
+          {
+            <Button
+              variant="outline"
+              onClick={handleGetAllImages}
+              disabled={isFetchingImages}
+            >
+              {isFetchingImages ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  {imagesFetchedCount}/{totalItemsToFetch}
+                </>
+              ) : (
+                <>
+                  <ImagePlus className="h-4 w-4 mr-2" />
+                  Get all images
+                </>
+              )}
+            </Button>
+          }
         </div>
       </div>
 
       <div className="space-y-4">
-        {Object.keys(filteredGroupedItems).length === 0 ? (
+        {tree.length === 0 ? (
           <div className="text-center py-12 text-muted-foreground">
             No menu items found.
           </div>
@@ -675,18 +971,15 @@ export function AdminV2Menu() {
             value={activeAccordionItems}
             onValueChange={setActiveAccordionItems}
           >
-            {Object.entries(filteredGroupedItems).map(([category, items]) => {
-              const categoryId = groupedItems[category]?.[0]?.category?.id;
-              const categoryFromStore = categories.find(
-                (c) => c.id === categoryId,
-              );
-              const isCategoryActive = categoryFromStore
-                ? categoryFromStore.is_active !== false
-                : items[0]?.category?.is_active !== false;
+            {tree.map((node) => {
+              const category = node.name;
+              const categoryId = node.id;
+              const items = node.items;
+              const isCategoryActive = node.active;
               return (
                 <AccordionItem
-                  key={category}
-                  value={category}
+                  key={node.id}
+                  value={node.id}
                   className="border rounded-lg bg-card px-4"
                 >
                   <AccordionTrigger
@@ -789,7 +1082,11 @@ export function AdminV2Menu() {
                                         destructive: true,
                                       })
                                     ) {
-                                      deleteCategoryAndItems(categoryId!);
+                                      deleteCategoryAndItems(
+                                        categoryId!,
+                                      ).finally(() =>
+                                        setTreeToken((n) => n + 1),
+                                      );
                                     }
                                   }}
                                 >
@@ -799,141 +1096,180 @@ export function AdminV2Menu() {
                             )}
                           </div>
                           <span className="text-sm font-normal text-muted-foreground bg-muted px-2 py-0.5 rounded-full ml-auto sm:ml-0">
-                            {items.length} items
+                            {node.count} {node.count === 1 ? "item" : "items"}
                           </span>
+                          {node.children.length > 0 && (
+                            <span className="hidden sm:inline text-sm font-normal text-muted-foreground bg-muted px-2 py-0.5 rounded-full">
+                              {node.children.length}{" "}
+                              {node.children.length === 1
+                                ? "subcategory"
+                                : "subcategories"}
+                            </span>
+                          )}
                         </>
                       )}
                     </div>
                   </AccordionTrigger>
                   <AccordionContent className="pt-2 pb-4">
-                    {items.length === 0 ? (
-                      <div className="text-center py-6 text-sm text-muted-foreground">
-                        No{" "}
-                        {availabilityFilter !== "all" ? availabilityFilter : ""}{" "}
-                        items in this category.
-                      </div>
-                    ) : (
-                      <div className="rounded-md border">
-                        <Table>
-                          <TableHeader>
-                            <TableRow className="bg-muted/50">
-                              <TableHead className="w-[80px]">Image</TableHead>
-                              <TableHead className="w-[200px]">Name</TableHead>
-                              <TableHead className="w-[120px]">Price</TableHead>
-                              <TableHead className="hidden md:table-cell">
-                                Description
-                              </TableHead>
-                              <TableHead className="w-[100px] text-center">
-                                Available
-                              </TableHead>
-                              <TableHead className="w-[110px] text-right">
-                                Action
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {items.map((item) => (
-                              <TableRow
-                                key={item.id}
-                                id={`menu-item-${item.id}`}
-                              >
-                                <TableCell>
-                                  <div className="h-12 w-12 rounded-md overflow-hidden bg-muted">
-                                    {item.image_url ? (
-                                      <Img
-                                        src={item.image_url}
-                                        alt={item.name}
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      <div className="h-full w-full flex items-center justify-center text-xs text-muted-foreground">
-                                        No Img
-                                      </div>
-                                    )}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="font-medium">
-                                  <div>{item.name}</div>
-                                  {item.variants &&
-                                    item.variants.length > 0 && (
-                                      <div className="text-xs text-muted-foreground mt-1">
-                                        {item.variants.length} variants
-                                      </div>
-                                    )}
-                                </TableCell>
-                                <TableCell>
-                                  <div className="font-medium">
-                                    {(userData as Partner)?.currency || "₹"}
-                                    {item.variants &&
-                                    item.variants.length > 0 ? (
-                                      <span>
-                                        {formatPrice(
-                                          Math.min(
-                                            ...item.variants.map(
-                                              (v) => v.price,
-                                            ),
-                                          ),
-                                          userData?.id,
-                                        )}
-                                        <span className="text-xs font-normal text-muted-foreground ml-1">
-                                          onwards
-                                        </span>
-                                      </span>
-                                    ) : (
-                                      formatPrice(item.price, userData?.id)
-                                    )}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="hidden md:table-cell max-w-[300px]">
-                                  <p
-                                    className="truncate text-sm text-muted-foreground"
-                                    title={item.description}
-                                  >
-                                    {item.description || "-"}
-                                  </p>
-                                </TableCell>
-                                <TableCell className="text-center">
-                                  <div className="flex justify-center">
+                    {node.children.length > 0 ? (
+                      <div className="space-y-3">
+                        {/* Items filed on the PARENT itself still show, above
+                            its subcategories — one partner files seven items
+                            directly on a category that also has a child, and
+                            they would otherwise disappear. */}
+                        {node.items.length > 0 && renderItemTable(node)}
+                        <Accordion
+                          type="multiple"
+                          className="space-y-2"
+                          value={activeAccordionItems.filter((v) =>
+                            node.children.some((c) => c.id === v),
+                          )}
+                          /* Merges into the shared open-set instead of
+                             replacing it: this accordion only knows about its
+                             own children, so assigning its value straight to
+                             the state would close every other card. */
+                          onValueChange={(vals: string[]) =>
+                            setActiveAccordionItems((prev) => [
+                              ...prev.filter(
+                                (v) => !node.children.some((c) => c.id === v),
+                              ),
+                              ...vals,
+                            ])
+                          }
+                        >
+                          {node.children.map((child) => (
+                            <AccordionItem
+                              key={child.id}
+                              value={child.id}
+                              className="border rounded-md bg-muted/30 px-3"
+                            >
+                              <AccordionTrigger
+                                className="hover:no-underline py-3 group"
+                                extraAction={
+                                  <div className="flex items-center gap-2">
+                                    <span className="hidden sm:inline text-xs font-normal text-muted-foreground">
+                                      {child.active ? "On" : "Off"}
+                                    </span>
                                     <Switch
-                                      checked={item.is_available !== false}
+                                      checked={child.active}
                                       onCheckedChange={() =>
-                                        handleAvailabilityToggle(item)
+                                        handleCategoryActiveToggle(
+                                          child.id,
+                                          child.items,
+                                        )
                                       }
-                                      aria-label={`Turn ${item.name} ${item.is_available !== false ? "off" : "on"}`}
+                                      aria-label={`Turn ${formatDisplayName(child.name)} ${child.active ? "off" : "on"}`}
                                     />
                                   </div>
-                                </TableCell>
-                                <TableCell className="text-right">
-                                  <div className="flex items-center justify-end gap-0.5">
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="relative"
-                                      title="Manage recommendations"
-                                      onClick={() => setRecommendingItemId(item.id!)}
+                                }
+                              >
+                                <div className="flex items-center gap-2 overflow-hidden flex-1">
+                                  <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                  {editingCategory?.id === child.id ? (
+                                    <div
+                                      className="flex items-center gap-2 flex-1"
+                                      onClick={(e) => e.stopPropagation()}
                                     >
-                                      <Sparkles className="h-4 w-4" />
-                                      {(item.recommendations?.length ?? 0) > 0 && (
-                                        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white">
-                                          {item.recommendations!.length}
-                                        </span>
+                                      <Input
+                                        value={editingCategory.name}
+                                        onChange={(e) =>
+                                          setEditingCategory({
+                                            ...editingCategory,
+                                            name: e.target.value,
+                                          })
+                                        }
+                                        className="h-8 w-full max-w-[200px]"
+                                        autoFocus
+                                      />
+                                      <Button
+                                        size="icon"
+                                        variant="ghost"
+                                        className="h-8 w-8 text-green-600 hover:text-green-700 hover:bg-green-100"
+                                        onClick={handleSaveCategory}
+                                      >
+                                        <Check className="h-4 w-4" />
+                                      </Button>
+                                      <Button
+                                        size="icon"
+                                        variant="ghost"
+                                        className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-100"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setEditingCategory(null);
+                                        }}
+                                      >
+                                        <X className="h-4 w-4" />
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <h3 className="text-sm sm:text-base font-medium capitalize truncate">
+                                        {formatDisplayName(child.name)}
+                                      </h3>
+                                      {!isPetpooja && (
+                                        <>
+                                          <Button
+                                            size="icon"
+                                            variant="ghost"
+                                            className="h-6 w-6"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setEditingCategory({
+                                                id: child.id,
+                                                name: formatDisplayName(
+                                                  child.name,
+                                                ),
+                                              });
+                                            }}
+                                          >
+                                            <Edit className="h-3 w-3" />
+                                          </Button>
+                                          <Button
+                                            size="icon"
+                                            variant="ghost"
+                                            className="h-6 w-6 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                            onClick={async (e) => {
+                                              e.stopPropagation();
+                                              if (
+                                                await confirmDialog({
+                                                  title:
+                                                    "Delete this subcategory?",
+                                                  description:
+                                                    "This will permanently delete the subcategory and all its items.",
+                                                  confirmText:
+                                                    "Delete subcategory",
+                                                  destructive: true,
+                                                })
+                                              ) {
+                                                deleteCategoryAndItems(
+                                                  child.id,
+                                                ).finally(() =>
+                                                  setTreeToken((n) => n + 1),
+                                                );
+                                              }
+                                            }}
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </Button>
+                                        </>
                                       )}
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      title="Edit item"
-                                      onClick={() => setEditingItemId(item.id!)}
-                                    >
-                                      <Edit className="h-4 w-4" />
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
+                                      <span className="text-xs font-normal text-muted-foreground bg-muted px-2 py-0.5 rounded-full ml-auto sm:ml-0">
+                                        {child.count}{" "}
+                                        {child.count === 1 ? "item" : "items"}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </AccordionTrigger>
+                              <AccordionContent className="pt-1 pb-3">
+                                {renderItemTable(child)}
+                              </AccordionContent>
+                            </AccordionItem>
+                          ))}
+                        </Accordion>
                       </div>
+                    ) : (
+                      renderItemTable(node)
                     )}
                   </AccordionContent>
                 </AccordionItem>
