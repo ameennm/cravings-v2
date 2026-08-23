@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Search } from "lucide-react";
 
 import { setProviderGroups } from "@/app/actions/deliveryConnect";
 
@@ -16,11 +16,16 @@ import {
   type SelfCourierRules,
 } from "@/lib/selfCourier";
 
+import { formatDisplayName } from "@/store/categoryStore_hasura";
+import { useMenuStore } from "@/store/menuStore_hasura";
+
 import {
   Chip,
+  EmptyBox,
   FieldRow,
   Note,
   NumberField,
+  Segmented,
   SegmentedField,
   SettingsCard,
   ToggleRow,
@@ -40,6 +45,8 @@ interface OrderingDraft {
 
   parcel_charge: number;
   parcel_charge_type: "fixed" | "variable" | "itemwise";
+  /** Per-item packaging amounts, keyed by menu id. Only "itemwise" reads them. */
+  parcel_charge_items: Record<string, number>;
   /** delivery_rules.round_off — a charge-line setting, so it lives with them. */
   round_off: boolean;
 
@@ -78,6 +85,26 @@ interface OrderingDraft {
   provider_groups: Record<"porter" | "rapido", string>;
 }
 
+/**
+ * The stored per-item charges, cleaned up and key-sorted.
+ *
+ * Sorted because the section's dirty flag is a JSON.stringify of the draft, and
+ * JSON.stringify is key-order sensitive: without a canonical order, adding an
+ * override and then removing it again would leave Save lit over an identical
+ * object. Non-numeric and negative values are dropped rather than shown — they
+ * can only have come from a hand-edited row, and `computeParcelCharge` would
+ * turn them into NaN on someone's bill.
+ */
+function readItemCharges(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const key of Object.keys(raw as Record<string, unknown>).sort()) {
+    const n = Number((raw as Record<string, unknown>)[key]);
+    if (Number.isFinite(n) && n >= 0) out[key] = n;
+  }
+  return out;
+}
+
 function read(partner: any): OrderingDraft {
   const types = parseOrderTypesEnabled(partner?.order_types_enabled);
   const r = (partner?.delivery_rules || {}) as any;
@@ -89,6 +116,7 @@ function read(partner: any): OrderingDraft {
 
     parcel_charge: num(r.parcel_charge, 0),
     parcel_charge_type: (r.parcel_charge_type as any) || "fixed",
+    parcel_charge_items: readItemCharges(r.parcel_charge_items),
     round_off: !!r.round_off,
 
     prebooking_enabled: !!pre.prebooking_enabled,
@@ -148,6 +176,7 @@ function build(d: OrderingDraft, partner: any): Record<string, unknown> {
       ...existing,
       parcel_charge: d.parcel_charge,
       parcel_charge_type: d.parcel_charge_type,
+      parcel_charge_items: d.parcel_charge_items,
       round_off: d.round_off,
       need_user_name: d.need_user_name,
       need_address_details: d.need_address_details,
@@ -337,7 +366,13 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
         </FieldRow>
         <SegmentedField
           label="Charged"
-          hint="Per-item override amounts set in the classic dashboard are kept."
+          hint={
+            draft.parcel_charge_type === "fixed"
+              ? `One ${currency}${draft.parcel_charge} charge per order, whatever is in it.`
+              : draft.parcel_charge_type === "variable"
+                ? `${currency}${draft.parcel_charge} for every item in the order.`
+                : `${currency}${draft.parcel_charge} an item, except where you set a different amount below.`
+          }
           value={draft.parcel_charge_type}
           onChange={(v) => patch({ parcel_charge_type: v })}
           options={[
@@ -346,6 +381,16 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
             { value: "itemwise", label: "Per item, with overrides" },
           ]}
         />
+        {/* Only "itemwise" reads these amounts (computeParcelCharge), so the
+            list belongs to the mode rather than sitting under the default. */}
+        {draft.parcel_charge_type === "itemwise" && (
+          <ItemChargeOverrides
+            charges={draft.parcel_charge_items}
+            defaultCharge={draft.parcel_charge}
+            currency={currency}
+            onChange={(parcel_charge_items) => patch({ parcel_charge_items })}
+          />
+        )}
         {/* Moved off Payments → Tax: it is a charge line on the bill, so it
             belongs with the other charges rather than with the tax rate. */}
         <ToggleRow
@@ -742,5 +787,298 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
       </SettingsCard>
 
     </>
+  );
+}
+
+/* ------------------------------------------------ per-item packaging charges */
+
+const CHARGE_INPUT_CLASS =
+  "h-8 w-[74px] rounded-md border border-zinc-200 bg-white pl-[22px] pr-2 text-right text-[13px] leading-none tabular-nums text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500";
+
+/** One item's row. Memoised because a partner with a 500-item menu re-renders
+ *  every row on each keystroke otherwise, and the field is a number input. */
+const ChargeRow = React.memo(function ChargeRow({
+  id,
+  name,
+  category,
+  charge,
+  defaultCharge,
+  currency,
+  onChange,
+}: {
+  id: string;
+  name: string;
+  category: string;
+  /** undefined = this item follows the default. */
+  charge: number | undefined;
+  defaultCharge: number;
+  currency: string;
+  onChange: (id: string, raw: string) => void;
+}) {
+  const overridden = charge !== undefined;
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-3 rounded-md px-2 py-1.5",
+        overridden && "bg-zinc-100 dark:bg-zinc-800/70",
+      )}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium leading-none text-zinc-950 dark:text-zinc-50">
+          {name}
+        </span>
+        {category ? (
+          <span className="mt-1 block truncate text-[11.5px] leading-none text-zinc-400 dark:text-zinc-500">
+            {category}
+          </span>
+        ) : null}
+      </span>
+      <span className="relative shrink-0">
+        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[12px] leading-none text-zinc-400 dark:text-zinc-500">
+          {currency}
+        </span>
+        <input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          aria-label={`Packaging charge for ${name}`}
+          placeholder={String(defaultCharge)}
+          value={overridden ? String(charge) : ""}
+          onChange={(e) => onChange(id, e.target.value)}
+          className={CHARGE_INPUT_CLASS}
+        />
+      </span>
+    </div>
+  );
+});
+
+/**
+ * The per-item packaging charges admin-v2 shows under "Item-wise".
+ *
+ * Its own component deliberately: the menu fetch and the search box are hooks,
+ * and the section above returns a different tree per tab — a hook written there
+ * would run only on the tab it was added for, so the hook count changes the
+ * moment you switch tabs (React #310). As a child element it mounts and
+ * unmounts with the mode instead.
+ *
+ * An amount is stored only where it DIFFERS from the default: emptying a box,
+ * or typing the default back into it, drops the entry rather than saving a copy
+ * of the default. That way the saved object holds only what the partner
+ * actually singled out, and raising the default later still moves every other
+ * item with it.
+ */
+function ItemChargeOverrides({
+  charges,
+  defaultCharge,
+  currency,
+  onChange,
+}: {
+  charges: Record<string, number>;
+  defaultCharge: number;
+  currency: string;
+  onChange: (next: Record<string, number>) => void;
+}) {
+  const items = useMenuStore((s) => s.items);
+  const fetchMenu = useMenuStore((s) => s.fetchMenu);
+  const [query, setQuery] = React.useState("");
+  const [onlyOverridden, setOnlyOverridden] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+
+  // Fetched on mount rather than with the section: most visits to Charges never
+  // switch to this mode, and the store caches per partner, so opening it a
+  // second time costs nothing.
+  const asked = React.useRef(false);
+  React.useEffect(() => {
+    if (asked.current || items.length > 0) return;
+    asked.current = true;
+    setLoading(true);
+    void fetchMenu()
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [items.length, fetchMenu]);
+
+  // This handler goes to every memoised row, so it has to keep ONE identity
+  // across edits or the memo buys nothing. Both of the things it needs change
+  // on each keystroke — the amounts, and the parent's inline onChange — so it
+  // reads them through refs instead of closing over them. Only defaultCharge is
+  // a real dependency, and that changes once, when the field above is edited.
+  const chargesRef = React.useRef(charges);
+  chargesRef.current = charges;
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
+  const setCharge = React.useCallback(
+    (id: string, raw: string) => {
+      const next = { ...chargesRef.current };
+      const n = Number(raw);
+      // Empty, unparseable, or simply the default → this item has no override.
+      if (raw.trim() === "" || !Number.isFinite(n) || n === defaultCharge) {
+        delete next[id];
+      } else {
+        next[id] = Math.max(0, n);
+      }
+      onChangeRef.current(next);
+    },
+    [defaultCharge],
+  );
+
+  /**
+   * Which items the "Priced" filter shows — snapshotted when it is switched on,
+   * not tracked live. Emptying a box removes that item's override, and a row
+   * that disappears from under the cursor the moment you clear it leaves no way
+   * to type the corrected amount.
+   */
+  const [pricedIds, setPricedIds] = React.useState<Set<string>>(() => new Set());
+  React.useEffect(() => {
+    if (onlyOverridden) setPricedIds(new Set(Object.keys(chargesRef.current)));
+  }, [onlyOverridden, items]);
+
+  const rows = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items
+      .filter((it) => {
+        const id = it.id || "";
+        if (!id) return false;
+        if (onlyOverridden && !pricedIds.has(id)) return false;
+        if (!q) return true;
+        const category = it.category?.name || "";
+        return (
+          it.name.toLowerCase().includes(q) ||
+          formatDisplayName(category).toLowerCase().includes(q)
+        );
+      })
+      .map((it) => ({
+        id: it.id as string,
+        name: it.name,
+        category: it.category?.name ? formatDisplayName(it.category.name) : "",
+      }));
+  }, [items, query, onlyOverridden, pricedIds]);
+
+  const overrideCount = Object.keys(charges).length;
+
+  /**
+   * Overrides whose menu item is gone. They are invisible but still counted, so
+   * without this the header claims more priced items than the list can show —
+   * two partners in production carry 32 and 24 of them.
+   *
+   * Only computed once the menu has actually arrived: mid-fetch the list is
+   * empty and every single override would look orphaned.
+   */
+  const orphans = React.useMemo(() => {
+    if (loading || items.length === 0) return [];
+    const live = new Set(items.map((it) => it.id).filter(Boolean) as string[]);
+    return Object.keys(charges).filter((id) => !live.has(id));
+  }, [charges, items, loading]);
+
+  const dropOrphans = () => {
+    const next = { ...charges };
+    for (const id of orphans) delete next[id];
+    onChange(next);
+  };
+
+  return (
+    <div className="rounded-lg border border-zinc-200 dark:border-zinc-700">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-zinc-100 px-3 py-2.5 dark:border-zinc-800">
+        <span className="flex-1 text-[12.5px] font-medium leading-none text-zinc-700 dark:text-zinc-300">
+          Charge some items differently
+        </span>
+        {overrideCount > 0 ? (
+          <>
+            <Chip>{overrideCount} set</Chip>
+            <button
+              type="button"
+              onClick={() => onChange({})}
+              className="text-[12px] font-medium leading-none text-zinc-500 underline-offset-[3px] transition-colors hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-200"
+            >
+              Clear all
+            </button>
+          </>
+        ) : null}
+      </div>
+
+      <div className="flex flex-col gap-2.5 px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex h-9 min-w-0 flex-[1_1_180px] items-center gap-2.5 rounded-md border border-zinc-200 bg-white px-3 dark:border-zinc-700 dark:bg-zinc-800">
+            <Search size={15} strokeWidth={1.8} className="shrink-0 text-zinc-400" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search items…"
+              className="min-w-0 flex-1 border-0 bg-transparent text-[13px] font-normal leading-none text-zinc-950 outline-none placeholder:text-zinc-400 dark:text-zinc-50 dark:placeholder:text-zinc-500"
+            />
+          </div>
+          {/* Worth its space: the partners who use this mode have up to 546
+              items, and finding the ones they priced by scrolling is hopeless. */}
+          <Segmented
+            value={onlyOverridden ? "set" : "all"}
+            onChange={(v) => setOnlyOverridden(v === "set")}
+            options={[
+              { value: "all", label: "All" },
+              { value: "set", label: "Priced" },
+            ]}
+          />
+        </div>
+
+        {loading ? (
+          <div className="px-2 py-6 text-center text-[12.5px] text-zinc-400 dark:text-zinc-500">
+            Loading your menu…
+          </div>
+        ) : rows.length === 0 ? (
+          <EmptyBox
+            title={
+              items.length === 0
+                ? "No menu items yet"
+                : onlyOverridden && !query
+                  ? "Nothing priced separately yet"
+                  : "No items match that search"
+            }
+            hint={
+              items.length === 0
+                ? "Add items to your menu and they will show up here."
+                : onlyOverridden && !query
+                  ? "Switch to All, then type an amount against the items you want to charge differently."
+                  : undefined
+            }
+          />
+        ) : (
+          <div className="max-h-[320px] overflow-y-auto">
+            {rows.map((row) => (
+              <ChargeRow
+                key={row.id}
+                id={row.id}
+                name={row.name}
+                category={row.category}
+                charge={charges[row.id]}
+                defaultCharge={defaultCharge}
+                currency={currency}
+                onChange={setCharge}
+              />
+            ))}
+          </div>
+        )}
+
+        <p className="text-[12px] leading-[1.5] text-zinc-400 dark:text-zinc-500">
+          Left blank, an item is charged the {currency}
+          {defaultCharge} above.
+        </p>
+
+        {orphans.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-900 dark:bg-amber-950/40">
+            <span className="flex-1 text-[12px] leading-[1.5] text-amber-800 dark:text-amber-300">
+              {orphans.length} {orphans.length === 1 ? "amount belongs" : "amounts belong"} to
+              items that were deleted, so {orphans.length === 1 ? "it is" : "they are"} never
+              charged.
+            </span>
+            <button
+              type="button"
+              onClick={dropOrphans}
+              className="shrink-0 text-[12px] font-semibold leading-none text-amber-800 underline-offset-[3px] hover:underline dark:text-amber-300"
+            >
+              Remove {orphans.length === 1 ? "it" : "them"}
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }
