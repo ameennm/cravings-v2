@@ -44,6 +44,7 @@ import { displayChargeName } from "@/lib/chargeLabel";
 import { getDiscountAmount } from "@/lib/discountUtils";
 import { getFeatures } from "@/lib/getFeatures";
 import { getOrderTypeLabel, getPaymentDisplayLabel } from "@/lib/orderLabels";
+import { markOrderDispatching } from "@/lib/dispatchState";
 import { isRealDeliveryOrder, usesOwnDeliveryBoys } from "@/lib/ownDriverDispatch";
 import { useHasOwnDrivers } from "@/hooks/useHasOwnDrivers";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -493,6 +494,16 @@ export function OrderDetailView({
         : await dispatchDeliveryPool(order.id);
       if (res.ok) {
         setBooked(true);
+        // Both halves of the stale-state fix. The order row upstream already
+        // says a hunt is running, so mirror it locally — otherwise the red
+        // "No rider found" pill from the attempt that just failed keeps sitting
+        // above this very button — and re-arm the poll, which had stopped the
+        // moment that attempt went terminal.
+        markOrderDispatching(
+          order.id,
+          features.porter_bridge.enabled ? "running" : "searching",
+        );
+        watchBriefly();
         toast.success("Rider dispatch requested");
       } else {
         toast.error(res.message || "Couldn't book a rider");
@@ -853,10 +864,15 @@ export function OrderDetailView({
               // font-medium overrides the primary variant's font-bold so it sits at
               // the same weight as the Pending / Print / Edit controls beside it.
               className="h-[34px] px-3 text-[13px] font-medium"
-              title={`Move this order to ${next.label}`}
+              title={`Move this order to ${statusMeta(next.status).label}`}
               onClick={() => onChangeStatus(next.status)}
             >
-              Next Status
+              {/* Names the status it moves to rather than saying "Next Status",
+                  which made you work out what next was before daring to press
+                  it. Deliberately statusMeta and not nextStep's own label: this
+                  button sits beside the status dropdown, and the two now use
+                  the same word for the same status. */}
+              Mark {statusMeta(next.status).label}
               <ArrowRight size={14} strokeWidth={2} />
             </AdminV3Button>
           )}

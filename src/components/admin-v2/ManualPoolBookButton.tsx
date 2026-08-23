@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Bike, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { dispatchDeliveryPool } from "@/app/actions/deliveryPoolDispatch";
+import { markOrderDispatching } from "@/lib/dispatchState";
 
 /**
  * Manual "book a ride" for the Menuthere delivery pool.
@@ -23,10 +24,14 @@ import { dispatchDeliveryPool } from "@/app/actions/deliveryPoolDispatch";
 export default function ManualPoolBookButton({
   orderId,
   alreadyDispatched = false,
+  onBooked,
 }: {
   orderId: string;
   /** A pool ride has been requested for this order at least once. */
   alreadyDispatched?: boolean;
+  /** Fired only on a successful dispatch, so the panel above can re-poll
+   *  instead of sitting on the previous attempt's failure. */
+  onBooked?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -34,7 +39,13 @@ export default function ManualPoolBookButton({
     setBusy(true);
     try {
       const r = await dispatchDeliveryPool(orderId);
-      if (r.ok) toast.success("Ride requested from the delivery pool");
+      if (r.ok) {
+        // The pool writes "searching" upstream; mirror it so the previous
+        // attempt's "No rider" stops being shown next to this button.
+        markOrderDispatching(orderId, "searching");
+        onBooked?.();
+        toast.success("Ride requested from the delivery pool");
+      }
       // The action never throws — it returns a reason, and the reasons are
       // actionable ("partner geo_location missing", "order delivery_location
       // missing"), so surface them instead of a generic failure.

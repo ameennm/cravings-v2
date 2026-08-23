@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -265,6 +265,11 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
     const prebookCfg = parsePrebookingSettings((userData as any)?.prebooking_settings);
     const { updateOrderStatus, updateOrderPaymentMethod } = useOrderStore();
     const { setOrders: setPagedOrders, orders: pagedOrders } = useOrderSubscriptionStore();
+
+    /** Bumped when a manual rider booking succeeds, so DispatchProgressPanel
+     *  re-polls the NEW dispatch instead of staying on the failed one. */
+    const [dispatchToken, setDispatchToken] = useState(0);
+    const onRiderBooked = useCallback(() => setDispatchToken((t) => t + 1), []);
     const [paymentModalOpen, setPaymentModalOpen] = React.useState(false);
     // Which documents to print once the payment chooser is answered — the
     // chooser can be opened by Bill or by KOT + Bill.
@@ -733,6 +738,7 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                             alreadyDispatched={
                                 !!(order as any).delivery_provider_meta?.dispatchId
                             }
+                            onBooked={onRiderBooked}
                         />
                     )}
 
@@ -750,6 +756,7 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                             alreadyDispatched={
                                 (order as any).delivery_provider === "menuthere_pool"
                             }
+                            onBooked={onRiderBooked}
                         />
                     )}
 
@@ -1082,7 +1089,7 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                 Shows for any order dispatched through the bridge (has a dispatchId). */}
             {(order.delivery_provider_meta as { dispatchId?: string } | null)?.dispatchId &&
                 getFeatures((userData as Partner)?.feature_flags || null).porter_bridge.enabled && (
-                <DispatchProgressPanel orderId={order.id} />
+                <DispatchProgressPanel orderId={order.id} reloadToken={dispatchToken} />
             )}
 
             {/* Assigned rider (provider-agnostic): name, phone, vehicle, track —

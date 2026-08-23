@@ -148,7 +148,22 @@ function RiderHistoryBlock({
   );
 }
 
-export default function DispatchProgressPanel({ orderId }: { orderId: string }) {
+export default function DispatchProgressPanel({
+  orderId,
+  reloadToken = 0,
+}: {
+  orderId: string;
+  /**
+   * Bumped by the parent whenever a manual "Book again" succeeds.
+   *
+   * The poll loop stops as soon as the dispatch reaches a terminal status, and
+   * "Book rider now" lives in a SIBLING component — so booking again left this
+   * panel frozen on the failed attempt, still showing "No third-party rider
+   * available right now" over a hunt that had already restarted. There was no
+   * way for the button to reach the panel; this is it.
+   */
+  reloadToken?: number;
+}) {
   const [p, setP] = useState<Progress | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [cancelled, setCancelled] = useState(false);
@@ -169,6 +184,21 @@ export default function DispatchProgressPanel({ orderId }: { orderId: string }) 
    * request returns, so the UI has to keep looking for a short while to converge.
    */
   const settleUntilRef = useRef(0);
+
+  // A fresh dispatch is running the instant the parent tells us it booked, so
+  // clear the previous attempt's terminal state rather than waiting a round
+  // trip to stop showing it. The poll immediately after corrects whatever this
+  // guesses wrong.
+  const firstToken = useRef(reloadToken);
+  useEffect(() => {
+    if (reloadToken === firstToken.current) return;
+    firstToken.current = reloadToken;
+    setCancelled(false);
+    setCancelError(null);
+    setP((prev) => (prev ? { ...prev, status: "running" } : prev));
+    settleUntilRef.current = Date.now() + 45_000;
+    setReloadKey((k) => k + 1);
+  }, [reloadToken]);
 
   useEffect(() => {
     let active = true;

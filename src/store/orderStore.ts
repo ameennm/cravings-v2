@@ -648,6 +648,11 @@ export interface Order {
     | "rto_initiated"
     | "rto_delivered"
     | "booking"
+    // Written by the delivery-bridge / pool dispatch paths the moment a hunt
+    // starts. They were missing here even though the column has always carried
+    // them, so nothing could set the field without a cast.
+    | "running"
+    | "searching"
     | null;
   delivery_provider_meta?: {
     trackUrl?: string;

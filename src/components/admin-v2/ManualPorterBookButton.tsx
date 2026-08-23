@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Bike, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { dispatchViaDeliveryBridge } from "@/app/actions/porterBridge";
+import { markOrderDispatching } from "@/lib/dispatchState";
 
 /**
  * Manual "Book rider now" for porter_bridge partners. Books the order through
@@ -25,10 +26,14 @@ import { dispatchViaDeliveryBridge } from "@/app/actions/porterBridge";
 export default function ManualPorterBookButton({
   orderId,
   alreadyDispatched = false,
+  onBooked,
 }: {
   orderId: string;
   /** A dispatch has been attempted for this order at least once. */
   alreadyDispatched?: boolean;
+  /** Fired only on a successful dispatch, so the panel above can re-poll
+   *  instead of sitting on the previous attempt's failure. */
+  onBooked?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -36,8 +41,13 @@ export default function ManualPorterBookButton({
     setBusy(true);
     try {
       const r = await dispatchViaDeliveryBridge(orderId);
-      if (r.ok) toast.success("Rider dispatch requested");
-      else toast.error(r.message || "Failed to book rider");
+      if (r.ok) {
+        // The order row already says "running" upstream; mirror it so the
+        // "No rider" warning clears on click rather than on the next push.
+        markOrderDispatching(orderId, "running");
+        onBooked?.();
+        toast.success("Rider dispatch requested");
+      } else toast.error(r.message || "Failed to book rider");
     } catch {
       toast.error("Failed to book rider");
     } finally {
