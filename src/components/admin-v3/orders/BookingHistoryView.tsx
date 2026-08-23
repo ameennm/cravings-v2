@@ -49,6 +49,11 @@ const STATUS_UI: Record<
   cancelled: { label: "Cancelled", tone: "outline" },
   failed: { label: "Failed", tone: "amber" },
   searching: { label: "Searching", tone: "amber" },
+  // Porter's own word for "looking for a rider". Left out of this map it fell
+  // through to the raw-string fallback and the partner read "unallocated",
+  // which says nothing about what is happening to their order. Same label
+  // admin-v2's booking history has always used.
+  unallocated: { label: "Searching", tone: "amber" },
 };
 
 const statusOf = (s: string) =>
