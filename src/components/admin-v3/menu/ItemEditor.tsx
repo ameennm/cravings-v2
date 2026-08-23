@@ -61,7 +61,7 @@ const SECTIONS: { key: Section; label: string }[] = [
   { key: "media", label: "Image & Tags" },
   { key: "details", label: "Details" },
   { key: "pricing", label: "Pricing" },
-  { key: "visibility", label: "Visibility" },
+  { key: "visibility", label: "Availability" },
   { key: "variants", label: "Variants" },
   { key: "custom", label: "Customizations" },
 ];
@@ -750,8 +750,8 @@ export function ItemEditor({
           {effectiveSection === "visibility" && (
             <FormCard className="flex flex-col gap-4 p-[18px]">
               <FormCardHead
-                title="Visibility"
-                description="Where this item appears, and how it is promoted."
+                title="Availability"
+                description="Where this item appears, whether it can be ordered, and when."
               />
               <div className="rounded-lg border border-zinc-200 dark:border-zinc-700">
                 <ToggleRow

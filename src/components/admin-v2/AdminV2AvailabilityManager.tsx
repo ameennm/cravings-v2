@@ -441,7 +441,7 @@ export function AdminV2AvailabilityManager({ onBack }: AdminV2AvailabilityManage
                                                 onClick={() => setExpandedCategory(isCatExpanded ? null : category.id)}
                                                 className="text-xs text-primary hover:underline flex items-center gap-1"
                                             >
-                                                {isCatExpanded ? <>Hide <ChevronUp className="h-3 w-3" /></> : <>Edit visibility <ChevronDown className="h-3 w-3" /></>}
+                                                {isCatExpanded ? <>Hide <ChevronUp className="h-3 w-3" /></> : <>Edit availability <ChevronDown className="h-3 w-3" /></>}
                                             </button>
                                         </div>
                                         {isCatExpanded && (

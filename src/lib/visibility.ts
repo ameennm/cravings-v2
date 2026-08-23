@@ -155,7 +155,7 @@ export type ItemDisplayState = "visible" | "hidden" | "unavailable";
 //     dropped ("hidden") when the partner enables hide-unavailable.
 //   - SCHEDULE (category / item visibility_config out of window, or an explicit
 //     "hidden" default): an intentional "don't show this now" instruction — the
-//     editor labels it "Visible on these days". Always dropped ("hidden"),
+//     editor labels it "Available on these days". Always dropped ("hidden"),
 //     regardless of the hide-unavailable flag.
 // Order of precedence:
 //   1. category.is_active === false   → availability (flag-governed)
