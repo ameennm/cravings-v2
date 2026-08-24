@@ -108,6 +108,15 @@ const UPDATE_QR_DETAILS_MUTATION = `
   }
 `;
 
+/*
+ * ONE root field per subscription — Hasura rejects any subscription that selects
+ * more than one with "subscriptions must select one top level field", and a
+ * rejected subscription never delivers a first payload at all. Combining the
+ * rows with their count (and the summary with its busiest table) is what made
+ * this page create tables happily and then show none of them: the insert was
+ * fine, the read was never running. admin-v2 has always split them for the same
+ * reason; these are the same queries, one root field each.
+ */
 const LIST_SUBSCRIPTION = `
   subscription GetPartnerQrsData($limit: Int!, $offset: Int!, $where: qr_codes_bool_exp!) {
     qr_codes(order_by: {table_number: asc_nulls_last, created_at: desc}, limit: $limit, offset: $offset, where: $where) {
@@ -122,6 +131,11 @@ const LIST_SUBSCRIPTION = `
       partner { store_name }
       created_at
     }
+  }
+`;
+
+const LIST_COUNT_SUBSCRIPTION = `
+  subscription GetPartnerQrsCount($where: qr_codes_bool_exp!) {
     qr_codes_aggregate(where: $where) {
       aggregate { count }
     }
@@ -136,7 +150,12 @@ const SUMMARY_SUBSCRIPTION = `
         sum { no_of_scans }
       }
     }
-    top: qr_codes(where: $where, order_by: {no_of_scans: desc_nulls_last}, limit: 1) {
+  }
+`;
+
+const SUMMARY_TOP_SUBSCRIPTION = `
+  subscription GetPartnerQrTop($where: qr_codes_bool_exp!) {
+    qr_codes(where: $where, order_by: {no_of_scans: desc_nulls_last}, limit: 1) {
       id
       table_number
       table_name
@@ -345,8 +364,6 @@ export function AdminV3QrCodes() {
       onNext: (data) => {
         const rows = data?.data?.qr_codes;
         if (rows) setQrs(rows as QrCode[]);
-        const count = data?.data?.qr_codes_aggregate?.aggregate?.count;
-        if (typeof count === "number") setFilteredCount(count);
         setLoading(false);
       },
       onError: (err) => {
@@ -355,10 +372,25 @@ export function AdminV3QrCodes() {
       },
     });
 
+    // The count rides its own subscription for the one-root-field rule, not
+    // because it is wanted separately.
+    const unsubCount = subscribeToHasura({
+      query: LIST_COUNT_SUBSCRIPTION,
+      variables: { where: listWhere },
+      onNext: (data) => {
+        const count = data?.data?.qr_codes_aggregate?.aggregate?.count;
+        if (typeof count === "number") setFilteredCount(count);
+      },
+      onError: (err) => console.error("QR count subscription error:", err),
+    });
+
+    const stop = (u: unknown) => {
+      if (typeof u === "function") (u as () => void)();
+      else if (u && typeof (u as any).dispose === "function") (u as any).dispose();
+    };
     return () => {
-      if (typeof unsub === "function") unsub();
-      else if (unsub && typeof (unsub as any).dispose === "function")
-        (unsub as any).dispose();
+      stop(unsub);
+      stop(unsubCount);
     };
   }, [partnerId, page, listWhere]);
 
@@ -375,16 +407,27 @@ export function AdminV3QrCodes() {
           setTotalTables(agg.count ?? 0);
           setTotalScans(agg.sum?.no_of_scans ?? 0);
         }
-        const top = data?.data?.top?.[0] as SummaryTop | undefined;
-        setBusiest(top && (top.no_of_scans ?? 0) > 0 ? top : null);
       },
       onError: (err) => console.error("QR summary subscription error:", err),
     });
 
+    const unsubTop = subscribeToHasura({
+      query: SUMMARY_TOP_SUBSCRIPTION,
+      variables: { where },
+      onNext: (data) => {
+        const top = data?.data?.qr_codes?.[0] as SummaryTop | undefined;
+        setBusiest(top && (top.no_of_scans ?? 0) > 0 ? top : null);
+      },
+      onError: (err) => console.error("QR busiest subscription error:", err),
+    });
+
+    const stop = (u: unknown) => {
+      if (typeof u === "function") (u as () => void)();
+      else if (u && typeof (u as any).dispose === "function") (u as any).dispose();
+    };
     return () => {
-      if (typeof unsub === "function") unsub();
-      else if (unsub && typeof (unsub as any).dispose === "function")
-        (unsub as any).dispose();
+      stop(unsub);
+      stop(unsubTop);
     };
   }, [partnerId]);
 
