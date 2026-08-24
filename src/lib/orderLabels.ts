@@ -56,7 +56,7 @@ export const getOrderTypeLabel = (o?: OrderLike | null): string => {
   return isPosOrder(o) ? `POS: ${sub}` : sub;
 };
 
-/** Human label for a POS payment method (cash / upi / card), or "Not selected". */
+/** Human label for a POS payment method (cash / upi / card), or "Not set". */
 export const posMethodLabel = (method?: string | null): string => {
   switch ((method ?? "").toLowerCase()) {
     case "cash":
@@ -66,7 +66,8 @@ export const posMethodLabel = (method?: string | null): string => {
     case "card":
       return "Card";
     default:
-      return "Not selected";
+      // Kept short so it doesn't overflow the payment badge in the orders list.
+      return "Not set";
   }
 };
 
