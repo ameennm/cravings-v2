@@ -37,6 +37,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/dispatch-pickup",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/porter-low-balance",
       "schedule": "*/30 * * * *"
     },

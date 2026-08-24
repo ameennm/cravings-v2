@@ -675,6 +675,44 @@ const PERSIST_DISPATCH_MUTATION = `
   }
 `;
 
+/**
+ * Bridge booking statuses that mean the rider has collected the order.
+ *
+ * NOT exported: this file is "use server", where every export must be an async
+ * function or the build fails with "Server Actions must be async functions."
+ */
+const PICKED_UP_BOOKING_STATES = new Set(["started", "picked_up", "out_for_delivery"]);
+
+const M_OUT_FOR_DELIVERY = `
+  mutation MarkOutForDelivery($id: uuid!, $from: [String!]!) {
+    update_orders(
+      where: { id: { _eq: $id }, status: { _in: $from } }
+      _set: { status: "dispatched" }
+    ) { affected_rows }
+  }
+`;
+
+/**
+ * Move an order to "dispatched" because its rider picked the food up.
+ *
+ * The `status _in` guard is what makes this safe to call on every poll: it only
+ * ever moves an order FORWARD out of a pre-dispatch status, so a repeated call
+ * is a no-op and an order already completed or cancelled can never be dragged
+ * backwards. "pending" is excluded on purpose — a rider collecting an order the
+ * restaurant has not accepted is not a state worth propagating.
+ */
+async function markOutForDelivery(orderId: string): Promise<void> {
+  try {
+    await fetchFromHasura(M_OUT_FOR_DELIVERY, {
+      id: orderId,
+      from: ["accepted", "preparing", "food_ready", "ready"],
+    });
+  } catch (e) {
+    // Never fail a tracking poll over this — the next poll tries again.
+    console.error(`[porter] out-for-delivery advance failed order=${orderId}:`, e);
+  }
+}
+
 async function persistDispatch(
   orderId: string,
   provider: string,
@@ -1240,6 +1278,36 @@ export async function getDispatchProgress(orderId: string): Promise<Result> {
       null,
       { dispatchId, dispatchStatus: d.status, terminalAt: new Date().toISOString() },
     );
+  }
+
+  // ── The rider has the food ────────────────────────────────────────────────
+  //
+  // Until now only TERMINAL booking statuses were written back, so "started" —
+  // the bridge's word for a trip that has begun, i.e. the rider collected the
+  // order — lived only inside whichever admin panel happened to be polling. The
+  // order row never learned it, and neither did the customer.
+  //
+  // Persisting it advances the ORDER to "dispatched", which is what tells the
+  // customer: the WhatsApp "dispatched" flow is triggered by orders.status, and
+  // by this point the same reconcile above has already stored the rider's name,
+  // phone and track link, so the message carries them.
+  //
+  // This is deliberately the same rule the delivery pool has always used
+  // (POOL_TO_ORDER_STATUS: picked_up -> dispatched) — a Porter/Rapido order now
+  // reaches "out for delivery" the same way a pool order does, rather than only
+  // when a partner happens to press "Mark Dispatched".
+  const pickedUp = bookingStatus != null && PICKED_UP_BOOKING_STATES.has(bookingStatus);
+  if (pickedUp) {
+    if (bookingStatus !== storedState) {
+      await persistDispatch(
+        orderId,
+        d.booking?.provider ?? won ?? "dispatch",
+        bookingStatus,
+        null,
+        { dispatchId, dispatchStatus: d.status, pickedUpAt: new Date().toISOString() },
+      );
+    }
+    await markOutForDelivery(orderId);
   }
 
   // The whole dispatch exhausted every provider (or errored) without assigning a
