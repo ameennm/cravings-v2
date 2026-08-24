@@ -19,6 +19,7 @@ import PlaceOrderModal from "./placeOrder/PlaceOrderModal";
 import PlaceOrderModalV2 from "./placeOrder/PlaceOrderModalV2";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { taxLabel } from "@/lib/taxLabel";
+import { displayChargeName } from "@/lib/chargeLabel";
 import { getTakeawayAdjustment, takeawayUnitAdjustment } from "@/lib/takeawayPricing";
 import { computeParcelCharge } from "@/lib/parcelCharge";
 import { resolveDeliveryBenefit } from "@/lib/freeDelivery";
@@ -38,6 +39,11 @@ import {
 import { getPhoneDigitsForCountry } from "@/lib/countryPhoneMap";
 import { useWhatsAppOtp } from "@/hooks/useWhatsAppOtp";
 import { OtpInput } from "@/components/ui/otp-input";
+import {
+  readBillSnapshot,
+  snapshotItemLines,
+  snapshotBillingLines,
+} from "@/lib/orderBillSnapshot";
 
 export const getGstAmount = (price: number, gstPercentage: number) => {
   return (price * gstPercentage) / 100;
@@ -693,15 +699,40 @@ const OrderDrawer = ({
       .filter(Boolean)
       .join("\n");
 
+    // The stored bill wins over anything recomputed here.
+    //
+    // Everything above this line derives the money from the partner's CURRENT
+    // delivery_rules, which answers "what would this cost now", not "what was
+    // this order charged". For a partner priced off a live third-party fare the
+    // two are simply different numbers: Madhuban billed a ₹96 Porter quote and
+    // this message announced ₹68 with a total ₹28 short. placeOrder now freezes
+    // the bill onto the order, so the message restates it instead of guessing.
+    //
+    // The recomputed lines remain the fallback, and are all an order placed
+    // before bill_snapshot existed has.
+    const snapshot = readBillSnapshot(
+      (useOrderStore.getState().order as any)?.bill_snapshot,
+    );
+    const finalItemsList = snapshot ? snapshotItemLines(snapshot) : itemsList;
+    const finalBillingLines = snapshot
+      ? snapshotBillingLines(snapshot, {
+          taxLabel: taxLabel(
+            hotelData?.country,
+            (hotelData as any)?.delivery_rules,
+          ),
+          chargeLabel: displayChargeName,
+        })
+      : billingLines;
+
     const whatsappMsg = [
       headerLine,
       "",
       infoLines,
       "",
       "*📋 Order Items:*",
-      itemsList,
+      finalItemsList,
       "",
-      billingLines,
+      finalBillingLines,
       orderNote ? `\n*📝 Note:* ${orderNote}` : "",
     ]
       .filter((line) => line !== undefined)

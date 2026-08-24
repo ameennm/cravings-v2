@@ -59,3 +59,6 @@ tasks.md
 # gitlinks with no .gitmodules entry, so every Vercel build warned
 # "Failed to fetch one or more git submodules" while trying to resolve them.
 /.claude/worktrees/
+
+# local tutorial/demo video builds — never pushed
+/tutorial videos/

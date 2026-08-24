@@ -68,7 +68,7 @@ import { hasInvoiceNo } from "@/lib/invoiceNumber";
 
 export function AdminV2AllOrders() {
   const {
-    fetchOrderOfPartner,
+    fetchPartnerOrdersPage,
     deleteOrder,
     updateOrderStatus,
     updateOrderPaymentMethod,
@@ -97,15 +97,42 @@ export function AdminV2AllOrders() {
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const [actionDescription, setActionDescription] = useState("");
 
+  /**
+   * One page, filtered and counted by the database.
+   *
+   * This screen used to download the partner's ENTIRE history and then filter,
+   * sort and slice ten rows out of it in the browser. For a partner with a
+   * couple of thousand orders that response was big enough to be truncated in
+   * transit and the screen showed "Failed to load orders" outright; even when
+   * it worked it took ~20s to render ten rows. The search box, the filters and
+   * the sort are now part of the query.
+   */
+  const [totalOrders, setTotalOrders] = useState(0);
+  // The search box drives a query, so it waits for a pause in typing rather
+  // than firing a request per keystroke.
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 350);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
   useEffect(() => {
     const loadOrders = async () => {
       if (userData?.id) {
         setLoading(true);
         setError(null);
         try {
-          const partnerOrders = await fetchOrderOfPartner(userData.id);
-          if (partnerOrders) {
-            setOrders(partnerOrders);
+          const page = await fetchPartnerOrdersPage(userData.id, {
+            limit: ITEMS_PER_PAGE,
+            offset: (currentPage - 1) * ITEMS_PER_PAGE,
+            search: debouncedSearch,
+            status: filter,
+            orderType,
+            sortBy,
+          });
+          if (page) {
+            setOrders(page.orders);
+            setTotalOrders(page.total);
           } else {
             setError("Failed to load orders");
           }
@@ -120,11 +147,19 @@ export function AdminV2AllOrders() {
     };
 
     loadOrders();
-  }, [userData?.id, fetchOrderOfPartner]);
+  }, [
+    userData?.id,
+    fetchPartnerOrdersPage,
+    currentPage,
+    debouncedSearch,
+    filter,
+    orderType,
+    sortBy,
+  ]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filter, sortBy, searchQuery, orderType]);
+  }, [filter, sortBy, debouncedSearch, orderType]);
 
   const handleDeleteOrder = async (order: Order) => {
     if (order.status === "completed") {
@@ -317,70 +352,17 @@ export function AdminV2AllOrders() {
     }
   };
 
-  const getFilteredAndSortedOrders = () => {
-    let result = [...orders];
 
-    // Filter by order type
-    if (orderType !== "all") {
-      result = result.filter((order) => {
-        if (orderType === "delivery") return order.type === "delivery";
-        if (orderType === "table") return order.type === "table_order";
-        if (orderType === "pos") return order.type === "pos";
-        return true;
-      });
-    }
-
-    // Filter by status
-    if (filter !== "all") {
-      result = result.filter((order) => order.status === filter);
-    }
-
-    // Filter by search query
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      result = result.filter((order) => {
-        return (
-          order.id.toLowerCase().includes(query) ||
-          (order.user?.phone?.toLowerCase().includes(query) ?? false) ||
-          order.items.some((item) => item.name.toLowerCase().includes(query)) ||
-          order.phone?.includes(query) ||
-          (order.tableNumber?.toString().includes(query) ?? false)
-        );
-      });
-    }
-
-    // Sort results
-    result.sort((a, b) => {
-      const dateA = new Date(a.createdAt).getTime();
-      const dateB = new Date(b.createdAt).getTime();
-
-      switch (sortBy) {
-        case "newest":
-          return dateB - dateA;
-        case "oldest":
-          return dateA - dateB;
-        case "highest":
-          return b.totalPrice - a.totalPrice;
-        case "lowest":
-          return a.totalPrice - b.totalPrice;
-        default:
-          return dateB - dateA;
-      }
-    });
-
-    return result;
-  };
-
-  const filteredOrders = getFilteredAndSortedOrders();
+  // Already filtered, sorted and paged by Postgres.
+  const filteredOrders = orders;
   // Show the Growjet booking column for any partner whose feature_flags string
   // includes growjet_delivery (access=true), regardless of enabled state.
   const partnerFeatures = getFeatures((userData as Partner)?.feature_flags || null);
   const showGrowjetColumn = partnerFeatures.growjet_delivery.access;
-  const totalPages = Math.ceil(filteredOrders.length / ITEMS_PER_PAGE);
-  const paginatedOrders = filteredOrders.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE,
-  );
+  // Sized from the server's count of everything matching the current filters,
+  // not from the handful of rows in memory.
+  const totalPages = Math.max(1, Math.ceil(totalOrders / ITEMS_PER_PAGE));
+  const paginatedOrders = filteredOrders;
 
   if (editingOrderId && editingOrder) {
     return (

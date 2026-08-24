@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/select";
 import useOrderStore from "@/store/orderStore";
 import { useOrderSubscriptionStore } from "@/store/orderSubscriptionStore";
+import { outageSentence, useProviderOutages } from "@/lib/deliveryConnection";
 import { getOrderLoyaltyInfo } from "@/app/actions/loyalty";
 import { toast } from "sonner";
 import { Printer, Edit, MapPin, Phone, MessageCircle } from "lucide-react";
@@ -271,6 +272,20 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
      *  re-polls the NEW dispatch instead of staying on the failed one. */
     const [dispatchToken, setDispatchToken] = useState(0);
     const onRiderBooked = useCallback(() => setDispatchToken((t) => t + 1), []);
+
+    /** Porter/Rapido logins this partner had and has since lost. Only asked for
+     *  on a live bridge delivery — a finished order can't be dispatched again,
+     *  and a partner without the bridge has no login to lose. */
+    const bridgeEnabled = getFeatures((userData as Partner)?.feature_flags || null)
+        .porter_bridge.enabled;
+    const providerOutages = useProviderOutages(
+        (userData as Partner)?.id,
+        !!order &&
+            isRealDeliveryOrder(order) &&
+            bridgeEnabled &&
+            order.status !== "completed" &&
+            order.status !== "cancelled",
+    );
     const [paymentModalOpen, setPaymentModalOpen] = React.useState(false);
     // Which documents to print once the payment chooser is answered — the
     // chooser can be opened by Bill or by KOT + Bill.
@@ -722,6 +737,25 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                     !(order as any).delivery_provider_state && (
                         <PorterDispatchCountdown dueAt={order.porter_dispatch_due_at} />
                     )}
+
+                {/* A dead Porter/Rapido login is invisible outside the settings
+                    screen, so the first sign of it used to be orders quietly
+                    failing to find a rider. Sits above the booking button
+                    because it explains why pressing it will not help. */}
+                {providerOutages.length > 0 && (
+                    <div className="flex items-start gap-3 self-start rounded-lg border-2 border-amber-400 bg-amber-50 p-3.5">
+                        <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+                        <div>
+                            <p className="font-semibold text-amber-900">
+                                {outageSentence(providerOutages)}
+                            </p>
+                            <p className="mt-1 text-xs text-amber-800">
+                                Dispatch can&rsquo;t book a rider until you sign in again —
+                                reconnect it in Settings › Delivery.
+                            </p>
+                        </div>
+                    </div>
+                )}
 
                 {/* Manual porter-bridge booking. No longer hidden once a
                     dispatch exists: delivery_provider_state describes the

@@ -59,6 +59,7 @@ export const createOrderMutation = `
     $status: String,
     $gst_included: numeric,
     $extra_charges: jsonb,
+    $bill_snapshot: jsonb,
     $orderedby: String,
     $delivery_location: geography,
     $captain_id: uuid,
@@ -83,6 +84,7 @@ export const createOrderMutation = `
       delivery_address: $delivery_address
       gst_included: $gst_included
       extra_charges: $extra_charges
+      bill_snapshot: $bill_snapshot
       orderedby: $orderedby
       delivery_location: $delivery_location
       captain_id: $captain_id
@@ -124,6 +126,7 @@ export const createOrderWithItemsMutation = `
     $status: String,
     $gst_included: numeric,
     $extra_charges: jsonb,
+    $bill_snapshot: jsonb,
     $orderedby: String,
     $delivery_location: geography,
     $captain_id: uuid,
@@ -155,6 +158,7 @@ export const createOrderWithItemsMutation = `
       delivery_address: $delivery_address
       gst_included: $gst_included
       extra_charges: $extra_charges
+      bill_snapshot: $bill_snapshot
       orderedby: $orderedby
       delivery_location: $delivery_location
       captain_id: $captain_id
@@ -215,6 +219,7 @@ export const createPendingOrderWithItemsMutation = `
     $status: String,
     $gst_included: numeric,
     $extra_charges: jsonb,
+    $bill_snapshot: jsonb,
     $orderedby: String,
     $delivery_location: geography,
     $captain_id: uuid,
@@ -250,6 +255,7 @@ export const createPendingOrderWithItemsMutation = `
       delivery_address: $delivery_address
       gst_included: $gst_included
       extra_charges: $extra_charges
+      bill_snapshot: $bill_snapshot
       orderedby: $orderedby
       delivery_location: $delivery_location
       captain_id: $captain_id

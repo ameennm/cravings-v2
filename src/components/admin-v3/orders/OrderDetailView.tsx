@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bike,
@@ -45,6 +46,11 @@ import { displayChargeName } from "@/lib/chargeLabel";
 import { getDiscountAmount } from "@/lib/discountUtils";
 import { getFeatures } from "@/lib/getFeatures";
 import { getOrderTypeLabel, getPaymentDisplayLabel } from "@/lib/orderLabels";
+import {
+  outageSentence,
+  useProviderOutages,
+} from "@/lib/deliveryConnection";
+import { useV3Navigate } from "../useV3Navigate";
 import { markOrderDispatching } from "@/lib/dispatchState";
 import { isRealDeliveryOrder, usesOwnDeliveryBoys } from "@/lib/ownDriverDispatch";
 import { useHasOwnDrivers } from "@/hooks/useHasOwnDrivers";
@@ -143,6 +149,11 @@ type Rider = {
   trackUrl?: string | null;
 };
 
+/** Settings › Ordering › Porter & Rapido, opened straight on Accounts — the
+ *  page that signs a login back in. Same target the Porter & Rapido screen's
+ *  own "Connect account" uses. */
+const BRIDGE_ACCOUNTS_LINK = "sg=ordering&ss=bridge&bridge=accounts";
+
 const STEP_INDEX: Record<string, number> = {
   pending: 0,
   accepted: 1,
@@ -226,6 +237,7 @@ export function OrderDetailView({
   const { userData } = useAuthStore();
   const partner = userData as Partner | undefined;
   const currency = partner?.currency || "₹";
+  const navigate = useV3Navigate();
 
   // The single-click advance. Deliberately the SAME nextStep() the dashboard's
   // live-order cards use, so the two surfaces can never disagree about what
@@ -478,6 +490,21 @@ export function OrderDetailView({
     (features.porter_bridge.enabled || features.delivery_pool.enabled) &&
     !!order.delivery_location?.coordinates;
 
+  /**
+   * Porter/Rapido logins this partner had and has since lost.
+   *
+   * Only asked for on a LIVE bridge delivery: a completed order cannot be
+   * dispatched again, so a dead login is no longer this order's problem, and a
+   * partner without the bridge has no login to lose.
+   */
+  const providerOutages = useProviderOutages(
+    partner?.id,
+    isDelivery &&
+      features.porter_bridge.enabled &&
+      order.status !== "completed" &&
+      order.status !== "cancelled",
+  );
+
   /** Something to show, or something to do. Otherwise the card is a heading
    *  over a sentence restating what the timeline already says. */
   const showDeliveryCard =
@@ -485,7 +512,8 @@ export function OrderDetailView({
     !!progress?.dispatchId ||
     bookings.length > 0 ||
     canBookRider ||
-    canAssignOwnRider;
+    canAssignOwnRider ||
+    providerOutages.length > 0;
 
   const bookRider = async () => {
     setBooking(true);
@@ -1223,6 +1251,35 @@ export function OrderDetailView({
                       );
                     })()}
                 </div>
+
+                {/* A dead Porter/Rapido login is invisible everywhere except the
+                    settings screen, so the first sign of it used to be orders
+                    quietly failing to find a rider. Sits above the rider block
+                    because it explains why there may not be one. */}
+                {providerOutages.length > 0 && (
+                  <div className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/40">
+                    <AlertTriangle
+                      size={15}
+                      strokeWidth={2}
+                      className="mt-px shrink-0 text-amber-600 dark:text-amber-400"
+                    />
+                    <div className="min-w-0 flex-[1_1_220px]">
+                      <div className="text-[12.5px] font-semibold leading-none text-amber-900 dark:text-amber-300">
+                        {outageSentence(providerOutages)}
+                      </div>
+                      <div className="mt-1 text-[12px] font-normal leading-[1.5] text-amber-800 dark:text-amber-400/90">
+                        Dispatch can&rsquo;t book a rider until you sign in again.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate("Settings", BRIDGE_ACCOUNTS_LINK)}
+                      className="shrink-0 rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-[12px] font-semibold leading-none text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300 dark:hover:bg-amber-900/50"
+                    >
+                      Reconnect
+                    </button>
+                  </div>
+                )}
 
                 {rider ? (
                   <>

@@ -80,6 +80,12 @@ import { quoteShiprocketCharge } from "@/app/actions/shiprocketQuote";
 import { clearSessionOrderType } from "@/lib/onboardingSession";
 import { hybridCarrierFor } from "@/lib/hybridDelivery";
 import { isStoreOpen, storeHoursFromSettings } from "@/lib/storeHours";
+import {
+  readBillSnapshot,
+  snapshotItemLines,
+  snapshotBillingLines,
+} from "@/lib/orderBillSnapshot";
+import { displayChargeName } from "@/lib/chargeLabel";
 
 const DELIVERY_AGENT_PRICE_MARKUP = 10;
 
@@ -3644,15 +3650,30 @@ const PlaceOrderModal = ({
       `*Time:* ${nowTime}`,
     ].filter(Boolean).join("\n");
 
+    // Restate the stored bill rather than the recomputed one — see
+    // src/lib/orderBillSnapshot.ts. The lines above derive from the partner's
+    // CURRENT pricing, which is not what a past order was charged whenever a
+    // live third-party fare or an edited rate is involved.
+    const snapshot = readBillSnapshot(
+      (useOrderStore.getState().order as any)?.bill_snapshot,
+    );
+    const finalItemsList = snapshot ? snapshotItemLines(snapshot) : itemsList;
+    const finalBillingLines = snapshot
+      ? snapshotBillingLines(snapshot, {
+          taxLabel: taxLabel(hotelData?.country, (hotelData as any)?.delivery_rules),
+          chargeLabel: displayChargeName,
+        })
+      : billingLines;
+
     const whatsappMsg = [
       headerLine,
       "",
       infoLines,
       "",
       "*📋 Order Items:*",
-      itemsList,
+      finalItemsList,
       "",
-      billingLines,
+      finalBillingLines,
       orderNote ? `\n*📝 Note:* ${orderNote}` : "",
     ].filter((line) => line !== undefined).join("\n");
 

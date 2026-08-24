@@ -690,6 +690,11 @@ export interface Order {
     location_updated_at?: string;
   };
   tableName?: string | null;
+  /** The bill exactly as charged, frozen at checkout (orders.bill_snapshot).
+   *  Read by anything that restates the order's money — see
+   *  src/lib/orderBillSnapshot.ts. Optional: orders placed before the column
+   *  existed have none, and callers fall back. */
+  bill_snapshot?: unknown;
   extraCharges?:
   | {
     name: string;
@@ -826,6 +831,21 @@ interface OrderState {
   ) => Promise<Order | null>;
   getCurrentOrder: () => HotelOrderState;
   fetchOrderOfPartner: (partnerId: string) => Promise<Order[] | null>;
+  /** One filtered, sorted page of history + the total matching that filter. */
+  fetchPartnerOrdersPage: (
+    partnerId: string,
+    opts?: {
+      limit?: number;
+      offset?: number;
+      search?: string;
+      /** An order status, or "all". */
+      status?: string;
+      /** "all" | "delivery" | "table" | "pos" */
+      orderType?: string;
+      /** "newest" | "oldest" | "highest" | "lowest" */
+      sortBy?: string;
+    },
+  ) => Promise<{ orders: Order[]; total: number } | null>;
   setOpenAuthModal: (open: boolean) => void;
   genOrderId: () => string;
   setUserAddress: (address: string) => void;
@@ -876,6 +896,185 @@ interface OrderState {
   ) => Promise<void>;
   setPartnerOrders: (orders: Order[]) => void;
 }
+
+/**
+ * The columns every order-history screen needs, and the mapper that turns a row
+ * into an `Order`.
+ *
+ * Shared by the paged fetch and the bulk one ON PURPOSE. These two used to be
+ * separate copies of the same query, and a field added to one but not the other
+ * is the exact bug that has bitten All Orders repeatedly — the screen reads
+ * something the query never selected and shows a blank where the live feed
+ * shows a value.
+ */
+const ORDER_PAGE_FIELDS = `
+                id
+                total_price
+                created_at
+                table_number
+                qr_id
+                type
+                delivery_address
+                delivery_location
+                status
+                payment_method
+                order_channel
+                status_history
+                partner_id
+                gst_included
+                display_id
+                extra_charges
+                discounts
+                phone
+                user_id
+                orderedby
+                captain_id
+                source
+                is_paid
+                # Same class of bug as the prebooking fields below: OrderDetails
+                # renders the customer's Order Note and the Cashfree ID, but they
+                # were never selected here, so in "Show All Orders" they were
+                # always undefined and both rows silently vanished — while the
+                # live Orders screen (a different subscription) showed them.
+                notes
+                cashfree_payment_id
+                # Same again: OrderDetails renders a "Cancelled · by X" banner
+                # with the reason, so without these a cancelled order always read
+                # "No reason provided" here while the live screen showed it.
+                cancel_reason
+                cancelled_by
+                # Prebooking fields. The mapper below already reads these, and
+                # AdminV2AllOrders renders a Prebooked/Table badge from them —
+                # without them selected here they were always null, so that badge
+                # never appeared in "Show All Orders".
+                scheduled_date
+                scheduled_time
+                scheduled_time_to
+                booking_persons
+                qr_code{
+                  table_name
+                }
+                table_name
+                growjet_order_number
+                # Same bug class as every comment above, 4th instance: the mapper
+                # below reads delivery_boy / delivery_boy_id / assigned_at /
+                # delivered_at, but they were never selected here — so in "Show
+                # All Orders" an order delivered by the partner's OWN rider had
+                # no rider at all, while the live Orders screen showed them.
+                delivery_boy_id
+                assigned_at
+                delivered_at
+                delivery_boy {
+                  id
+                  name
+                  phone
+                  current_lat
+                  current_lng
+                  location_updated_at
+                }
+                delivery_agent
+                delivery_provider
+                delivery_provider_order_id
+                delivery_provider_state
+                delivery_provider_meta
+                delivery_provider_last_event_at
+                porter_dispatch_due_at
+                captainid {
+                  id
+                  name
+                  email
+                }
+                user {
+                  full_name
+                  phone
+                  email
+                }
+                order_items {
+                  quantity
+                  item
+                  menu {
+                    id
+                    price
+                    category {
+                      id
+                      name
+                    }
+                    stocks {
+                      stock_quantity
+                      id
+                    }
+                  }
+                }`;
+
+const mapOrderRow = (order: any): any => {
+            // Ensure captain data is properly structured
+            const captainData = order.captainid
+              ? {
+                id: order.captainid.id,
+                name: order.captainid.name,
+                email: order.captainid.email,
+              }
+              : null;
+
+            return {
+              id: order.id,
+              totalPrice: order.total_price,
+              createdAt: order.created_at,
+              tableNumber: order.table_number,
+              qrId: order.qr_id,
+              status: order.status,
+              type: order.type,
+              scheduled_date: order.scheduled_date ?? null,
+              scheduled_time: order.scheduled_time ?? null,
+              scheduled_time_to: order.scheduled_time_to ?? null,
+              booking_persons: order.booking_persons ?? null,
+              order_channel: order.order_channel ?? null,
+              payment_method: order.payment_method,
+              phone: order.phone,
+              deliveryAddress: order.delivery_address,
+              partnerId: order.partner_id,
+              delivery_location: order.delivery_location,
+              gstIncluded: order.gst_included,
+              extraCharges: order.extra_charges || [],
+              discounts: order.discounts || [],
+              delivery_charge: order.delivery_charge,
+              status_history: order.status_history,
+              userId: order.user_id,
+              display_id: order.display_id,
+              user: order.user,
+              orderedby: order.orderedby,
+              captain_id: order.captain_id,
+              source: order.source ?? null,
+              is_paid: order.is_paid || false,
+              notes: order.notes ?? null,
+              cashfree_payment_id: order.cashfree_payment_id ?? null,
+              cancel_reason: order.cancel_reason ?? null,
+              cancelled_by: order.cancelled_by ?? null,
+              tableName: order.qr_code?.table_name || order.table_name || null,
+              captain: captainData, // Use the properly structured captain data
+              delivery_boy_id: order.delivery_boy_id,
+              assigned_at: order.assigned_at,
+              delivered_at: order.delivered_at,
+              delivery_boy: order.delivery_boy,
+              growjet_order_number: order.growjet_order_number,
+              delivery_agent: order.delivery_agent,
+              delivery_provider: order.delivery_provider,
+              delivery_provider_order_id: order.delivery_provider_order_id,
+              delivery_provider_state: order.delivery_provider_state,
+              delivery_provider_meta: order.delivery_provider_meta,
+              delivery_provider_last_event_at: order.delivery_provider_last_event_at,
+              porter_dispatch_due_at: order.porter_dispatch_due_at ?? null,
+              items: order.order_items.map((i: any) => ({
+                id: i.menu?.id,
+                quantity: i.quantity,
+                name: i.item?.name || "Unknown",
+                price: i.item?.price || i.menu?.price || 0,
+                category: i.menu?.category,
+                stocks: i.menu?.stocks,
+                is_freebie: i.item?.is_freebie || false,
+              })),
+            };
+          };
 
 const useOrderStore = create(
   persist<OrderState>(
@@ -2276,6 +2475,42 @@ const useOrderStore = create(
             }
           }
 
+          // The bill exactly as the customer saw it, frozen at checkout.
+          //
+          // Everything downstream that needs to RESTATE this order — the WhatsApp
+          // order text most of all — used to recompute it from the partner's
+          // current settings, and drifted the moment those settings meant
+          // something different at send time than at order time. Madhuban charged
+          // ₹96 delivery (a live Porter fare, because porter_pricing_mode is
+          // "porter") while the WhatsApp message recomputed ₹68 from their own
+          // rate card and reported a total ₹28 short. Third-party pricing, a
+          // changed rate, a changed GST rate or a changed parcel charge all
+          // produce the same class of bug.
+          //
+          // Stored on the order so a restatement is a READ, never a calculation.
+          // These are the same variables the totals above are built from, so the
+          // snapshot cannot disagree with total_price by construction.
+          const billSnapshot = {
+            currency: hotelData?.currency || "₹",
+            subtotal,
+            gst: {
+              percentage: hotelData?.gst_percentage ?? 0,
+              amount: gstIncluded || 0,
+            },
+            // Delivery / parcel / round-off / QR — whatever actually applied,
+            // with the amounts that were actually charged.
+            charges: exCharges.map((c) => ({ name: c.name, amount: c.amount })),
+            discountSavings,
+            grandTotal,
+            items: effectiveItems.map((it: any) => ({
+              name: it.name,
+              category: it.category?.name ?? null,
+              quantity: it.quantity,
+              price: it.price,
+            })),
+            capturedAt: createdAt,
+          };
+
           // Drafts (online orders inserted before the payment lands) draw from
           // their own "D1, D2, …" sequence. Most are never paid, and a real
           // invoice number burned on an abandoned draft leaves a permanent gap
@@ -2363,6 +2598,7 @@ const useOrderStore = create(
               },
               gstIncluded,
               extraCharges: exCharges,
+              bill_snapshot: billSnapshot,
               type,
               deliveryAddress:
                 type === "delivery" && !isTakeaway ? state.userAddress : null,
@@ -2400,6 +2636,7 @@ const useOrderStore = create(
               payment_status: "pending",
               gst_included: gstIncluded || 0,
               extra_charges: exCharges,
+              bill_snapshot: billSnapshot,
               delivery_location:
                 type === "delivery" && !isTakeaway
                   ? {
@@ -2559,6 +2796,7 @@ const useOrderStore = create(
               totalPrice: grandTotal,
               gst_included: gstIncluded,
               extra_charges: exCharges.length > 0 ? exCharges : null,
+              bill_snapshot: billSnapshot,
               createdAt,
               tableNumber: tableNumber || null,
               qrId: validQrId,
@@ -2701,6 +2939,7 @@ const useOrderStore = create(
             },
             gstIncluded,
             extraCharges: exCharges,
+            bill_snapshot: billSnapshot,
             discounts: asDiscountList(discounts) as any,
           };
 
@@ -2798,123 +3037,140 @@ const useOrderStore = create(
         }
       },
 
-      fetchOrderOfPartner: async (partnerId: string) => {
+      /**
+       * ONE page of a partner's order history, filtered and counted by Postgres.
+       *
+       * `fetchOrderOfPartner` below loads history in parallel chunks so the
+       * screens can filter in the browser. That works, but it still drags every
+       * order across the wire to show ten of them — 1,290 orders and ~20s for
+       * Frusette, and a hard cap for anyone larger. This does the opposite: the
+       * search box, the status and type filters and the sort all become part of
+       * the SQL, so a page is a page whatever the partner's history looks like.
+       *
+       * `total` is the count matching the same filters, so the pager can size
+       * itself without another round trip.
+       */
+      fetchPartnerOrdersPage: async (partnerId, opts) => {
+        const {
+          limit = 10,
+          offset = 0,
+          search = "",
+          status = "all",
+          orderType = "all",
+          sortBy = "newest",
+        } = opts || {};
+
+        // Built as _and so the base guards can never be overwritten by a filter
+        // that happens to touch the same column — a status filter used to
+        // replace the `_nin` that hides drafts and expired orders.
+        const and: Record<string, unknown>[] = [
+          { partner_id: { _eq: partnerId } },
+          { deletion_status: { _eq: 0 } },
+          { status: { _nin: ["pending_payment", "expired"] } },
+        ];
+        if (status !== "all") and.push({ status: { _eq: status } });
+        if (orderType === "delivery") and.push({ type: { _eq: "delivery" } });
+        else if (orderType === "table") and.push({ type: { _eq: "table_order" } });
+        else if (orderType === "pos") and.push({ type: { _eq: "pos" } });
+
+        const q = search.trim();
+        if (q) {
+          const like = `%${q}%`;
+          const or: Record<string, unknown>[] = [
+            { phone: { _ilike: like } },
+            { user: { phone: { _ilike: like } } },
+            { display_id: { _ilike: like } },
+            // The browser searched the item SNAPSHOT on the order line; that is
+            // a jsonb column with no index, so the server searches the menu name
+            // it was taken from. Same answer for anything still on the menu.
+            { order_items: { menu: { name: { _ilike: like } } } },
+          ];
+          // table_number is an integer — only worth asking when the query is one.
+          const n = Number(q);
+          if (Number.isInteger(n)) or.push({ table_number: { _eq: n } });
+          and.push({ _or: or });
+        }
+
+        const order_by =
+          sortBy === "oldest"
+            ? { created_at: "asc" }
+            : sortBy === "highest"
+              ? { total_price: "desc" }
+              : sortBy === "lowest"
+                ? { total_price: "asc" }
+                : { created_at: "desc" };
+
         try {
-          // First fetch the orders with captain data included
+          const res = await fetchFromHasura(
+            `query PartnerOrdersPage(
+               $where: orders_bool_exp!, $order_by: [orders_order_by!],
+               $limit: Int!, $offset: Int!
+             ) {
+              orders_aggregate(where: $where) { aggregate { count } }
+              orders(where: $where, order_by: $order_by, limit: $limit, offset: $offset) {
+                ${ORDER_PAGE_FIELDS}
+              }
+            }`,
+            { where: { _and: and }, order_by: [order_by], limit, offset },
+          );
+          if (res.errors) {
+            throw new Error(res.errors[0]?.message || "Failed to fetch orders");
+          }
+          return {
+            orders: (res.orders ?? []).map(mapOrderRow) as Order[],
+            total: res.orders_aggregate?.aggregate?.count ?? 0,
+          };
+        } catch (error) {
+          console.error("Error fetching orders page:", error);
+          toast.error("Failed to load orders");
+          return null;
+        }
+      },
+
+      fetchOrderOfPartner: async (partnerId: string) => {
+        /**
+         * Fetched a page at a time, and never all of it.
+         *
+         * The nginx in front of Hasura truncates a large UNCOMPRESSED response
+         * body — it sends a Content-Length it then fails to deliver, so the
+         * browser aborts with ERR_CONTENT_LENGTH_MISMATCH and this whole call
+         * rejects with "Failed to fetch". This query used to ask for every order
+         * a partner had ever taken, each one dragging its items' description,
+         * image_url and availability flags that the mapper below throws away, so
+         * it sailed past that limit and the All Orders screen died outright.
+         * Frusette (1,290 orders) hit it; moosas has 11,466.
+         *
+         * 40 rows of the trimmed selection measures ~82KB. The failure boundary
+         * is not a clean byte count — 172KB came through while 130KB did not —
+         * so this leaves a wide margin rather than creeping up to it. Pages are
+         * joined
+         * here so every caller still receives one plain array and needs no
+         * changes: admin-v2 All Orders, admin-v3 history, the captain tab and
+         * the legacy admin screen are all fixed by this alone.
+         */
+        const PAGE_SIZE = 40;
+        /** Ceiling on how far back one load reaches; the date filter goes older. */
+        const MAX_ORDERS = 1300;
+        /** Pages are fetched in parallel batches — 33 sequential round trips took
+         *  49s for a 1,290-order partner, which is its own kind of broken. */
+        const CONCURRENCY = 6;
+        try {
+          const rows: any[] = [];
+
+          const fetchPage = async (offset: number): Promise<any[]> => {
           const ordersResponse = await fetchFromHasura(
-            `query GetPartnerOrders($partnerId: uuid!) {
+            `query GetPartnerOrders($partnerId: uuid!, $limit: Int!, $offset: Int!) {
               orders(
                 where: { partner_id: { _eq: $partnerId }, deletion_status: { _eq: 0 }, status: { _nin: ["pending_payment", "expired"] } }
                 order_by: { created_at: desc }
+                limit: $limit
+                offset: $offset
               ) {
-                id
-                total_price
-                created_at
-                table_number
-                qr_id
-                type
-                delivery_address
-                delivery_location
-                status
-                payment_method
-                order_channel
-                status_history
-                partner_id
-                gst_included
-                display_id
-                extra_charges
-                discounts
-                phone
-                user_id
-                orderedby
-                captain_id
-                source
-                is_paid
-                # Same class of bug as the prebooking fields below: OrderDetails
-                # renders the customer's Order Note and the Cashfree ID, but they
-                # were never selected here, so in "Show All Orders" they were
-                # always undefined and both rows silently vanished — while the
-                # live Orders screen (a different subscription) showed them.
-                notes
-                cashfree_payment_id
-                # Same again: OrderDetails renders a "Cancelled · by X" banner
-                # with the reason, so without these a cancelled order always read
-                # "No reason provided" here while the live screen showed it.
-                cancel_reason
-                cancelled_by
-                # Prebooking fields. The mapper below already reads these, and
-                # AdminV2AllOrders renders a Prebooked/Table badge from them —
-                # without them selected here they were always null, so that badge
-                # never appeared in "Show All Orders".
-                scheduled_date
-                scheduled_time
-                scheduled_time_to
-                booking_persons
-                qr_code{
-                  table_name
-                }
-                table_name
-                growjet_order_number
-                # Same bug class as every comment above, 4th instance: the mapper
-                # below reads delivery_boy / delivery_boy_id / assigned_at /
-                # delivered_at, but they were never selected here — so in "Show
-                # All Orders" an order delivered by the partner's OWN rider had
-                # no rider at all, while the live Orders screen showed them.
-                delivery_boy_id
-                assigned_at
-                delivered_at
-                delivery_boy {
-                  id
-                  name
-                  phone
-                  current_lat
-                  current_lng
-                  location_updated_at
-                }
-                delivery_agent
-                delivery_provider
-                delivery_provider_order_id
-                delivery_provider_state
-                delivery_provider_meta
-                delivery_provider_last_event_at
-                porter_dispatch_due_at
-                captainid {
-                  id
-                  name
-                  email
-                }
-                user {
-                  full_name
-                  phone
-                  email
-                }
-                order_items {
-                  id
-                  quantity
-                  item
-                  menu {
-                    id
-                    name
-                    price
-                    category {
-                      id
-                      name
-                      priority
-                    }
-                    description
-                    image_url
-                    is_top
-                    is_available
-                    priority
-                    stocks {
-                      stock_quantity
-                      id
-                    }
-                  }
-                }
+                ${ORDER_PAGE_FIELDS}
+              
               }
             }`,
-            { partnerId }
+            { partnerId, limit: PAGE_SIZE, offset }
           );
 
           if (ordersResponse.errors) {
@@ -2923,75 +3179,31 @@ const useOrderStore = create(
             );
           }
 
-          return ordersResponse.orders.map((order: any) => {
-            // Ensure captain data is properly structured
-            const captainData = order.captainid
-              ? {
-                id: order.captainid.id,
-                name: order.captainid.name,
-                email: order.captainid.email,
-              }
-              : null;
+          return (ordersResponse.orders ?? []) as any[];
+          };
 
-            return {
-              id: order.id,
-              totalPrice: order.total_price,
-              createdAt: order.created_at,
-              tableNumber: order.table_number,
-              qrId: order.qr_id,
-              status: order.status,
-              type: order.type,
-              scheduled_date: order.scheduled_date ?? null,
-              scheduled_time: order.scheduled_time ?? null,
-              scheduled_time_to: order.scheduled_time_to ?? null,
-              booking_persons: order.booking_persons ?? null,
-              order_channel: order.order_channel ?? null,
-              payment_method: order.payment_method,
-              phone: order.phone,
-              deliveryAddress: order.delivery_address,
-              partnerId: order.partner_id,
-              delivery_location: order.delivery_location,
-              gstIncluded: order.gst_included,
-              extraCharges: order.extra_charges || [],
-              discounts: order.discounts || [],
-              delivery_charge: order.delivery_charge,
-              status_history: order.status_history,
-              userId: order.user_id,
-              display_id: order.display_id,
-              user: order.user,
-              orderedby: order.orderedby,
-              captain_id: order.captain_id,
-              source: order.source ?? null,
-              is_paid: order.is_paid || false,
-              notes: order.notes ?? null,
-              cashfree_payment_id: order.cashfree_payment_id ?? null,
-              cancel_reason: order.cancel_reason ?? null,
-              cancelled_by: order.cancelled_by ?? null,
-              tableName: order.qr_code?.table_name || order.table_name || null,
-              captain: captainData, // Use the properly structured captain data
-              delivery_boy_id: order.delivery_boy_id,
-              assigned_at: order.assigned_at,
-              delivered_at: order.delivered_at,
-              delivery_boy: order.delivery_boy,
-              growjet_order_number: order.growjet_order_number,
-              delivery_agent: order.delivery_agent,
-              delivery_provider: order.delivery_provider,
-              delivery_provider_order_id: order.delivery_provider_order_id,
-              delivery_provider_state: order.delivery_provider_state,
-              delivery_provider_meta: order.delivery_provider_meta,
-              delivery_provider_last_event_at: order.delivery_provider_last_event_at,
-              porter_dispatch_due_at: order.porter_dispatch_due_at ?? null,
-              items: order.order_items.map((i: any) => ({
-                id: i.menu?.id,
-                quantity: i.quantity,
-                name: i.item?.name || "Unknown",
-                price: i.item?.price || i.menu?.price || 0,
-                category: i.menu?.category,
-                stocks: i.menu?.stocks,
-                is_freebie: i.item?.is_freebie || false,
-              })),
-            };
-          });
+          let batch = 0;
+          let reachedEnd = false;
+          while (!reachedEnd && rows.length < MAX_ORDERS) {
+            const pages = await Promise.all(
+              Array.from({ length: CONCURRENCY }, (_, k) =>
+                fetchPage((batch + k) * PAGE_SIZE),
+              ),
+            );
+            // Promise.all preserves order, so newest-first ordering survives.
+            for (const page of pages) {
+              rows.push(...page);
+              // A short page is the end of the list. Later pages in the same
+              // batch come back empty and add nothing.
+              if (page.length < PAGE_SIZE) reachedEnd = true;
+            }
+            batch += CONCURRENCY;
+          }
+
+          // `: any` deliberately — this mapper's shape was never checked against
+          // Order before (the response was untyped), and tightening it here would
+          // be a separate change from the pagination fix.
+          return rows.map(mapOrderRow);
         } catch (error) {
           console.error("Error fetching orders:", error);
           toast.error("Failed to load orders");

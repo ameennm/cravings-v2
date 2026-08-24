@@ -125,16 +125,7 @@ export function TagBadge({
 
 /* ------------------------------------------------------------ status pills */
 
-export type StatusTone =
-  | "green"
-  | "amber"
-  | "blue"
-  | "red"
-  | "neutral"
-  | "indigo"
-  | "orange"
-  | "purple"
-  | "sky";
+export type StatusTone = "green" | "amber" | "blue" | "red" | "neutral";
 
 const TONE_PILL: Record<StatusTone, string> = {
   green:
@@ -148,15 +139,6 @@ const TONE_PILL: Record<StatusTone, string> = {
   red: "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-400",
   neutral:
     "border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
-  // Distinct tones so every live-stage status reads differently: preparing,
-  // food-ready, dispatched and on-the-way used to all collapse into green.
-  indigo:
-    "border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-400",
-  orange:
-    "border-orange-200 bg-orange-100 text-orange-700 dark:border-orange-900 dark:bg-orange-950 dark:text-orange-400",
-  purple:
-    "border-purple-200 bg-purple-100 text-purple-700 dark:border-purple-900 dark:bg-purple-950 dark:text-purple-400",
-  sky: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-400",
 };
 
 /** Saturated dots read the same on both grounds — left alone in dark mode. */
@@ -166,10 +148,6 @@ const TONE_DOT: Record<StatusTone, string> = {
   blue: "bg-blue-600",
   red: "bg-red-500",
   neutral: "bg-zinc-400",
-  indigo: "bg-indigo-500",
-  orange: "bg-orange-500",
-  purple: "bg-purple-500",
-  sky: "bg-sky-500",
 };
 
 /** Status capsule with the design's 6px leading dot. */
@@ -204,10 +182,10 @@ export const tonePillClass = (tone: StatusTone) => TONE_PILL[tone];
 export const STATUS_META: Record<string, { label: string; tone: StatusTone }> = {
   pending: { label: "Pending", tone: "amber" },
   accepted: { label: "Accepted", tone: "blue" },
-  preparing: { label: "Preparing", tone: "indigo" },
-  food_ready: { label: "Food Ready", tone: "orange" },
-  dispatched: { label: "Dispatched", tone: "purple" },
-  in_transit: { label: "On the way", tone: "sky" },
+  preparing: { label: "Preparing", tone: "amber" },
+  food_ready: { label: "Food Ready", tone: "green" },
+  dispatched: { label: "Dispatched", tone: "green" },
+  in_transit: { label: "On the way", tone: "green" },
   completed: { label: "Completed", tone: "green" },
   cancelled: { label: "Cancelled", tone: "red" },
   pending_payment: { label: "Draft", tone: "neutral" },

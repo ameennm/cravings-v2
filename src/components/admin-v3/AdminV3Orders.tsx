@@ -39,7 +39,7 @@ import { PaymentMethodChooseV2 } from "@/components/admin-v2/PaymentMethodChoose
 import { expireCfOrder } from "@/app/actions/cfOrders";
 import { useHasOwnDrivers } from "@/hooks/useHasOwnDrivers";
 import { hasInvoiceNo, isDraftInvoiceNo } from "@/lib/invoiceNumber";
-import { getOrderTypeLabel, getPaymentDisplayLabel, getOrderSubType, isPosOrder } from "@/lib/orderLabels";
+import { getOrderTypeLabel, getPaymentDisplayLabel } from "@/lib/orderLabels";
 import {
   isCancelledOrderFrozen,
   isCompletedOrderLockEnabled,
@@ -78,7 +78,7 @@ import {
  * AdminV2EditOrder, and reuses their data layer wholesale: the same paged live
  * subscription (orderSubscriptionStore, fed by OrderSubscriptionManager in the
  * layout), the same draft and prebooking subscriptions, the same
- * fetchOrderOfPartner for history, and the same store mutations.
+ * fetchPartnerOrdersPage for history, and the same store mutations.
  *
  * The one structural change is that v2's four *separate* screens are four modes
  * of one screen here: the "Show All Orders" history is a SOURCE toggle rather
@@ -130,18 +130,11 @@ const getPrebookUrgency = (
   return { label: `DUE IN ${Math.max(1, Math.round(diff / 60000))} MIN`, tone: "soon" };
 };
 
-// Every order type a partner can take, matching the labels getOrderTypeLabel
-// produces. Takeaway is a delivery-typed order with no address, and each of the
-// three sub-types has a POS ("POS: …") counterpart — none of which the old
-// {delivery, table, pos} list could target.
 const TYPE_FILTERS = [
   { value: "all", label: "All Types" },
   { value: "delivery", label: "Delivery" },
-  { value: "takeaway", label: "Takeaway" },
-  { value: "dine_in", label: "Dine-in" },
-  { value: "pos_delivery", label: "POS: Delivery" },
-  { value: "pos_takeaway", label: "POS: Takeaway" },
-  { value: "pos_dine_in", label: "POS: Dine-in" },
+  { value: "table", label: "Table" },
+  { value: "pos", label: "POS" },
 ];
 
 const SORTS = [
@@ -177,7 +170,7 @@ export function AdminV3Orders() {
     updateOrderPaymentMethod,
     subscribeDraftOrders,
     subscribeUpcomingPrebookings,
-    fetchOrderOfPartner,
+    fetchPartnerOrdersPage,
   } = useOrderStore();
   const {
     orders,
@@ -237,27 +230,7 @@ export function AdminV3Orders() {
     return () => clearInterval(interval);
   }, [hasPrebookings]);
 
-  // Full history is fetched once, on demand — it is an unpaged partner-wide
-  // query and has no business running for a partner who never opens it.
-  React.useEffect(() => {
-    if (source !== "all" || !partnerId || history.length > 0) return;
-    let cancelled = false;
-    setHistoryLoading(true);
-    fetchOrderOfPartner(partnerId)
-      .then((rows) => {
-        if (!cancelled && rows) setHistory(rows);
-      })
-      .catch((e) => {
-        console.error("[V3 orders] history fetch failed:", e);
-        toast.error("Couldn't load order history");
-      })
-      .finally(() => {
-        if (!cancelled) setHistoryLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [source, partnerId, fetchOrderOfPartner, history.length]);
+
 
   const activePrebookings = React.useMemo(
     () => prebookings.filter((o) => !isTerminalStatus(o.status)),
@@ -352,7 +325,63 @@ export function AdminV3Orders() {
     }
   };
 
-  React.useEffect(() => setAllPage(1), [searchQuery, orderType, statusFilter, sortBy, tab, source]);
+    // A query per keystroke helps nobody; wait for a pause.
+  const [debouncedSearch, setDebouncedSearch] = React.useState("");
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 350);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  React.useEffect(() => setAllPage(1), [debouncedSearch, orderType, statusFilter, sortBy, tab, source]);
+
+  /**
+   * History is fetched ONE PAGE at a time, filtered and counted by the database.
+   *
+   * It used to pull the partner's entire history in one request so this screen
+   * could filter it in the browser. That response was large enough to be
+   * truncated in transit for a partner with a couple of thousand orders — the
+   * history simply failed to load — and even when it survived it moved every
+   * order across the wire to show ten. The search box, the status/type filters
+   * and the sort are now part of the query.
+   */
+  const [historyTotal, setHistoryTotal] = React.useState(0);
+  React.useEffect(() => {
+    if (source !== "all" || !partnerId) return;
+    let cancelled = false;
+    setHistoryLoading(true);
+    fetchPartnerOrdersPage(partnerId, {
+      limit: ALL_PAGE_SIZE,
+      offset: (allPage - 1) * ALL_PAGE_SIZE,
+      search: debouncedSearch,
+      status: statusFilter,
+      orderType,
+      sortBy,
+    })
+      .then((page) => {
+        if (cancelled || !page) return;
+        setHistory(page.orders);
+        setHistoryTotal(page.total);
+      })
+      .catch((e) => {
+        console.error("[V3 orders] history fetch failed:", e);
+        toast.error("Couldn't load order history");
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    source,
+    partnerId,
+    fetchPartnerOrdersPage,
+    allPage,
+    debouncedSearch,
+    statusFilter,
+    orderType,
+    sortBy,
+  ]);
 
   /* ------------------------------------------------------------- dialogs */
 
@@ -652,24 +681,10 @@ export function AdminV3Orders() {
 
   const matchesType = (order: Order) => {
     if (orderType === "all") return true;
-    const sub = getOrderSubType(order);
-    const pos = isPosOrder(order);
-    switch (orderType) {
-      case "delivery":
-        return sub === "delivery" && !pos;
-      case "takeaway":
-        return sub === "takeaway" && !pos;
-      case "dine_in":
-        return sub === "dine_in" && !pos;
-      case "pos_delivery":
-        return sub === "delivery" && pos;
-      case "pos_takeaway":
-        return sub === "takeaway" && pos;
-      case "pos_dine_in":
-        return sub === "dine_in" && pos;
-      default:
-        return true;
-    }
+    if (orderType === "delivery") return order.type === "delivery";
+    if (orderType === "table") return order.type === "table_order";
+    if (orderType === "pos") return order.type === "pos";
+    return true;
   };
 
   const matchesSearch = (order: Order) => {
@@ -731,10 +746,9 @@ export function AdminV3Orders() {
 
   // Only the history view pages client-side; the live feed is paged by its own
   // subscription, and drafts/prebookings are single, bounded lists.
-  const pageRows =
-    source === "all"
-      ? filtered.slice((allPage - 1) * ALL_PAGE_SIZE, allPage * ALL_PAGE_SIZE)
-      : filtered;
+  // History is already filtered, sorted and paged by Postgres; the other
+  // sources are single bounded lists that still filter in the browser.
+  const pageRows = source === "all" ? history : filtered;
 
   const dueSoon = activePrebookings
     .filter((o) => getPrebookUrgency(o, nowTs))
@@ -745,10 +759,10 @@ export function AdminV3Orders() {
   const resultLabel = (() => {
     if (loading) return "Loading orders…";
     if (source === "all") {
-      if (!filtered.length) return "No orders";
+      if (!historyTotal) return "No orders";
       const start = (allPage - 1) * ALL_PAGE_SIZE + 1;
-      const end = Math.min(allPage * ALL_PAGE_SIZE, filtered.length);
-      return `Showing ${start}–${end} of ${filtered.length} orders`;
+      const end = Math.min(allPage * ALL_PAGE_SIZE, historyTotal);
+      return `Showing ${start}–${end} of ${historyTotal} orders`;
     }
     if (source === "live") {
       const shown = filtered.length;
@@ -764,13 +778,13 @@ export function AdminV3Orders() {
   const prevDisabled = source === "all" ? allPage <= 1 : source !== "live" || !hasPreviousPage;
   const nextDisabled =
     source === "all"
-      ? allPage * ALL_PAGE_SIZE >= filtered.length
+      ? allPage * ALL_PAGE_SIZE >= historyTotal
       : source !== "live" || !hasNextPage;
 
   const goPrev = () => (source === "all" ? setAllPage((p) => Math.max(1, p - 1)) : previousPage());
   const goNext = () =>
     source === "all"
-      ? setAllPage((p) => (p * ALL_PAGE_SIZE >= filtered.length ? p : p + 1))
+      ? setAllPage((p) => (p * ALL_PAGE_SIZE >= historyTotal ? p : p + 1))
       : nextPage();
 
   const openPrebookings = () => {
@@ -796,7 +810,7 @@ export function AdminV3Orders() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search order ID, phone or item…"
+            placeholder="Search orders…"
             className="min-w-0 flex-1 border-0 bg-transparent text-[13px] font-normal text-zinc-950 outline-none placeholder:text-zinc-400 dark:text-zinc-50 dark:placeholder:text-zinc-500"
           />
         </div>
@@ -1342,19 +1356,6 @@ export function AdminV3Orders() {
             <div className="text-[12.5px] font-medium text-zinc-400 dark:text-zinc-500">
               {emptyBody(tab, source, !!searchQuery.trim())}
             </div>
-            {/* The live feed only holds recent orders. When a search comes up
-                empty here, let the partner widen it to the full order history
-                (source "all" fetches every order and re-runs the same search). */}
-            {!!searchQuery.trim() && source !== "all" && (
-              <button
-                type="button"
-                className={cn(CONTROL_LG, "mt-1")}
-                onClick={() => toggleSource("all")}
-              >
-                <List size={15} strokeWidth={1.7} />
-                Search all orders
-              </button>
-            )}
           </div>
         )}
 
@@ -1537,10 +1538,7 @@ const emptyTitle = (tab: Tab, source: Source) => {
 };
 
 const emptyBody = (tab: Tab, source: Source, searching: boolean) => {
-  if (searching)
-    return source === "all"
-      ? "No order matches your search."
-      : "No match in this view — this feed only holds recent orders.";
+  if (searching) return "Nothing matches your search in this view.";
   if (source === "draft") return "Unpaid online orders would appear here.";
   if (source === "prebook") return "Scheduled orders show up here as they are booked.";
   if (tab === "cancelled") return "Nothing was cancelled in the selected period.";
