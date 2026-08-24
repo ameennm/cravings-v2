@@ -306,6 +306,17 @@ export default function Hero({ partners = [] }: { partners?: string[] }) {
                 )}
               </form>
 
+              {/* Not on Google yet? Fall back to the manual onboarding flow. */}
+              <p className="mt-3 text-[13px] text-[#76767B]">
+                {t.hero.notOnGoogle}{" "}
+                <Link
+                  href="/get-started"
+                  className="font-semibold text-[#E85D04] underline-offset-2 hover:underline"
+                >
+                  {t.hero.notOnGoogleCta}
+                </Link>
+              </p>
+
               {/* Checkmark bullets */}
               <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2.5 text-[13.5px] text-[#3F3F44] font-medium">
                 <Bullet>{t.hero.bulletNoCommission}</Bullet>

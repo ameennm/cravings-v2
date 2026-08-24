@@ -107,6 +107,8 @@ const ru: Dictionary = {
     whatsappBlurb: "Гости заказывают в WhatsApp — без приложений и регистрации.",
     whatsappExplore: "Узнать о заказах в WhatsApp",
     trustedBy: "Нам доверяют рестораны, которые растят свой бренд",
+    notOnGoogle: "Нет в Google?",
+    notOnGoogleCta: "Создайте вручную",
   },
   footer: {
     solutions: "Решения",

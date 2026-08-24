@@ -109,6 +109,8 @@ const de: Dictionary = {
     whatsappBlurb: "Gäste bestellen über WhatsApp – ohne App, ohne Login.",
     whatsappExplore: "WhatsApp-Bestellung entdecken",
     trustedBy: "Restaurants, die ihre Marke aufbauen, vertrauen uns",
+    notOnGoogle: "Nicht bei Google gelistet?",
+    notOnGoogleCta: "Manuell erstellen",
   },
   footer: {
     solutions: "Lösungen",

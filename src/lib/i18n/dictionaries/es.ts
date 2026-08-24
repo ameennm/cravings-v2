@@ -106,6 +106,8 @@ const es: Dictionary = {
     whatsappBlurb: "Tus clientes piden por WhatsApp: sin app, sin registro.",
     whatsappExplore: "Descubre los pedidos por WhatsApp",
     trustedBy: "Nos eligen restaurantes que hacen crecer su marca",
+    notOnGoogle: "¿No apareces en Google?",
+    notOnGoogleCta: "Créalo manualmente",
   },
   footer: {
     solutions: "Soluciones",

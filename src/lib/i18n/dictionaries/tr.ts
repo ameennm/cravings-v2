@@ -107,6 +107,8 @@ const tr: Dictionary = {
     whatsappBlurb: "Müşteriler WhatsApp'tan sipariş verir — uygulama yok, giriş yok.",
     whatsappExplore: "WhatsApp siparişini keşfet",
     trustedBy: "Markasını büyüten restoranların tercihi",
+    notOnGoogle: "Google'da yok musunuz?",
+    notOnGoogleCta: "Manuel olarak oluşturun",
   },
   footer: {
     solutions: "Çözümler",

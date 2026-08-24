@@ -113,6 +113,8 @@ const ml: Dictionary = {
     whatsappBlurb: "ഉപഭോക്താക്കൾ WhatsApp-ൽ ഓർഡർ ചെയ്യും — ആപ്പ് വേണ്ട, ലോഗിൻ വേണ്ട.",
     whatsappExplore: "WhatsApp ഓർഡറിങ് അറിയൂ",
     trustedBy: "സ്വന്തം ബ്രാൻഡ് വളർത്തുന്ന റെസ്റ്റോറന്റുകളുടെ വിശ്വാസം",
+    notOnGoogle: "Google-ൽ ലിസ്റ്റ് ചെയ്തിട്ടില്ലേ?",
+    notOnGoogleCta: "സ്വമേധയാ സൃഷ്ടിക്കുക",
   },
   footer: {
     solutions: "സൊല്യൂഷനുകൾ",

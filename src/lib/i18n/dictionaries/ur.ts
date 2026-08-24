@@ -113,6 +113,8 @@ const ur: Dictionary = {
     whatsappBlurb: "گاہک WhatsApp پر آرڈر کریں — نہ ایپ، نہ لاگ ان۔",
     whatsappExplore: "WhatsApp آرڈرنگ دیکھیں",
     trustedBy: "اپنا برانڈ بڑھاتے ریستورانوں کا اعتماد",
+    notOnGoogle: "گوگل پر درج نہیں؟",
+    notOnGoogleCta: "دستی طور پر بنائیں",
   },
   footer: {
     solutions: "حل",

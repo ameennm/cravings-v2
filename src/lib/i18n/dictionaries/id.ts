@@ -108,6 +108,8 @@ const id: Dictionary = {
     whatsappBlurb: "Pelanggan memesan lewat WhatsApp — tanpa aplikasi, tanpa login.",
     whatsappExplore: "Jelajahi pemesanan WhatsApp",
     trustedBy: "Dipercaya restoran yang sedang membesarkan brand-nya",
+    notOnGoogle: "Belum terdaftar di Google?",
+    notOnGoogleCta: "Buat secara manual",
   },
   footer: {
     solutions: "Solusi",

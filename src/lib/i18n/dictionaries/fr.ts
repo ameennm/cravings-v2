@@ -107,6 +107,8 @@ const fr: Dictionary = {
     whatsappBlurb: "Vos clients commandent sur WhatsApp — sans appli, sans compte.",
     whatsappExplore: "Découvrir la commande WhatsApp",
     trustedBy: "Adopté par les restaurants qui développent leur marque",
+    notOnGoogle: "Pas référencé sur Google ?",
+    notOnGoogleCta: "Créez-le manuellement",
   },
   footer: {
     solutions: "Solutions",

@@ -112,6 +112,8 @@ const bn: Dictionary = {
     whatsappBlurb: "গ্রাহক WhatsApp-এই অর্ডার করেন — অ্যাপ নেই, লগ ইন নেই।",
     whatsappExplore: "WhatsApp অর্ডারিং দেখুন",
     trustedBy: "নিজের ব্র্যান্ড গড়ে তোলা রেস্তোরাঁদের ভরসা",
+    notOnGoogle: "Google-এ তালিকাভুক্ত নেই?",
+    notOnGoogleCta: "ম্যানুয়ালি তৈরি করুন",
   },
   footer: {
     solutions: "সমাধান",

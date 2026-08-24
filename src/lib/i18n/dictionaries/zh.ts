@@ -110,6 +110,8 @@ const zh: Dictionary = {
     whatsappBlurb: "顾客直接在 WhatsApp 下单——免下载、免登录。",
     whatsappExplore: "了解 WhatsApp 点餐",
     trustedBy: "众多成长中的餐饮品牌都在用",
+    notOnGoogle: "未在 Google 上收录？",
+    notOnGoogleCta: "手动创建",
   },
   footer: {
     solutions: "解决方案",

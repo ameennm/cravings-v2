@@ -75,6 +75,8 @@ const en = {
     whatsappBlurb: "Customers order on WhatsApp — no app, no login.",
     whatsappExplore: "Explore WhatsApp ordering",
     trustedBy: "Trusted by restaurants growing their brand",
+    notOnGoogle: "Not listed on Google?",
+    notOnGoogleCta: "Create it manually",
   },
 
   footer: {

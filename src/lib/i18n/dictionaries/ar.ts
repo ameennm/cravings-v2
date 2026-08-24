@@ -106,6 +106,8 @@ const ar: Dictionary = {
     whatsappBlurb: "عملاؤك يطلبون عبر WhatsApp — بلا تطبيق وبلا تسجيل دخول.",
     whatsappExplore: "اكتشف الطلب عبر WhatsApp",
     trustedBy: "تثق بنا مطاعم تبني علامتها التجارية",
+    notOnGoogle: "غير مُدرج على Google؟",
+    notOnGoogleCta: "أنشئه يدويًا",
   },
   footer: {
     solutions: "الحلول",

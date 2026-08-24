@@ -106,6 +106,8 @@ const hi: Dictionary = {
     whatsappBlurb: "ग्राहक सीधे WhatsApp पर ऑर्डर करते हैं — न ऐप, न लॉगिन।",
     whatsappExplore: "WhatsApp ऑर्डरिंग देखें",
     trustedBy: "अपना ब्रांड बढ़ा रहे रेस्टोरेंट का भरोसा",
+    notOnGoogle: "Google पर सूचीबद्ध नहीं हैं?",
+    notOnGoogleCta: "इसे मैन्युअली बनाएँ",
   },
   footer: {
     solutions: "समाधान",
