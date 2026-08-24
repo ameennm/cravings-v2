@@ -1,3 +1,4 @@
+import { local } from "@/lib/safeStorage";
 /**
  * The customer's last-used delivery location, saved per partner on the device.
  *
@@ -52,7 +53,7 @@ export function saveLastDeliveryLocation(
       coords: coords ?? null,
       savedAt: Date.now(),
     };
-    localStorage.setItem(keyFor(partnerId), JSON.stringify(payload));
+    local.set(keyFor(partnerId), JSON.stringify(payload));
   } catch {
     /* private mode / quota — the cookie is still written by the caller */
   }
@@ -64,7 +65,7 @@ export function readLastDeliveryLocation(
 ): SavedDeliveryLocation | null {
   if (!partnerId || typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(keyFor(partnerId));
+    const raw = local.get(keyFor(partnerId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedDeliveryLocation>;
     const address = typeof parsed?.address === "string" ? parsed.address : "";
@@ -84,7 +85,7 @@ export function readLastDeliveryLocation(
 export function clearLastDeliveryLocation(partnerId: string | null | undefined): void {
   if (!partnerId || typeof window === "undefined") return;
   try {
-    localStorage.removeItem(keyFor(partnerId));
+    local.remove(keyFor(partnerId));
   } catch {
     /* ignore */
   }

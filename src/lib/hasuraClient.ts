@@ -1,4 +1,5 @@
 import { GraphQLClient } from "graphql-request";
+import { isNetworkError } from "@/lib/orderErrors";
 
 export const client = new GraphQLClient(
   process.env.NEXT_PUBLIC_HASURA_GRAPHQL_ENDPOINT as string,
@@ -34,25 +35,68 @@ export interface FetchFromHasuraOptions {
    * Do NOT use this to hide failures you have not actually handled.
    */
   quiet?: boolean;
+
+  /**
+   * How many times to re-send after a NETWORK-level failure (the request never
+   * reached Hasura, or its response never came back).
+   *
+   * Reads default to `DEFAULT_READ_RETRIES`; mutations default to 0 because a
+   * re-send can duplicate a write. Set this explicitly on a mutation only when
+   * repeating it is provably harmless — e.g. an insert that supplies its own
+   * primary key, so the duplicate is rejected by the database rather than
+   * silently creating a second row.
+   */
+  retry?: number;
 }
+
+/** Two extra tries, ~0.4s then ~1.2s apart — under the patience of someone tapping "Place Order". */
+const DEFAULT_READ_RETRIES = 2;
+const RETRY_BACKOFF_MS = [400, 1200];
+
+/** A mutation, as opposed to a query or subscription. Retrying is not free. */
+function isMutation(document: string): boolean {
+  // Strip leading comments/whitespace, then look at the first keyword. An
+  // anonymous `{ ... }` shorthand document is a query.
+  const head = document.replace(/^\s*(#[^\n]*\n\s*)*/, "").slice(0, 20).toLowerCase();
+  return head.startsWith("mutation");
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function fetchFromHasura(
   query: string,
   variables?: Record<string, unknown>,
   options?: FetchFromHasuraOptions
 ): Promise<any> {
-  return client
-    .request(query, variables)
-    .then((result) => {
+  // Reads are safe to repeat, so they get retried by default: on a phone, a
+  // single dropped request is the common case, not the exceptional one, and it
+  // used to surface to the customer as "Failed to fetch". Writes are not safe
+  // to repeat blindly — a caller that knows its mutation is idempotent (the
+  // order insert supplies its own primary key) opts in with `retry`.
+  const attempts =
+    options?.retry ?? (isMutation(query) ? 0 : DEFAULT_READ_RETRIES);
+
+  const run = async (attempt: number): Promise<any> => {
+    try {
+      const result = await client.request(query, variables);
       if (process.env.NEXT_PUBLIC_ENV === "dev") {
         console.log("Hasura response: ", result);
       }
       return result;
-    })
-    .catch((error: any) => {
+    } catch (error: any) {
+      // Only the transport is worth retrying. A GraphQL error (bad field,
+      // permission denied, constraint violation) carries a `response` and will
+      // fail identically every time.
+      if (attempt < attempts && isNetworkError(error)) {
+        await sleep(RETRY_BACKOFF_MS[attempt] ?? 1500);
+        return run(attempt + 1);
+      }
       if (!options?.quiet) {
         console.error("Error from Hasura: ", error);
       }
       throw error;
-    });
+    }
+  };
+
+  return run(0);
 }

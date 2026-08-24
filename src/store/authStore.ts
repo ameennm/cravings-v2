@@ -33,6 +33,7 @@ import {
   NEW_PARTNER_THEME_STRING,
   buildNewPartnerTrialSubscription,
 } from "@/lib/newPartnerDefaults";
+import { local } from "@/lib/safeStorage";
 
 // New partner accounts created via self-serve signup get a 30-day trial:
 // ordering+delivery+newonboarding enabled out of the box, storefront access-only.
@@ -422,40 +423,50 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async (skipTokenRemove?: boolean) => {
-    const fcmToken = localStorage?.getItem("fcmToken");
-    const isApp = localStorage?.getItem("isApp");
-    const hotelTheme = localStorage?.getItem("hotelTheme");
-    const devMode = localStorage?.getItem("dev_mode");
+    const fcmToken = local.get("fcmToken");
+    const isApp = local.get("isApp");
+    const hotelTheme = local.get("hotelTheme");
+    const devMode = local.get("dev_mode");
     // next-themes' key for the DASHBOARD's light/dark choice (AdminThemeWrapper
     // uses the default storage key). It is a preference of this browser, not of
     // the account: signInPartnerWithEmail signs out first, so without this an
     // account switch silently threw a partner back to light mode every time.
-    const dashboardTheme = localStorage?.getItem("theme");
+    const dashboardTheme = local.get("theme");
     const accounts = await getAllAccounts();
 
-    // Preserve hotel-specific localStorage items
+    // Preserve hotel-specific localStorage items. Enumerating the area is itself
+    // a throwing operation when storage is blocked, and sign-out must not fail
+    // because of it — the account is signed out server-side either way.
     const hotelLocationItems: { [key: string]: string | null } = {};
-    for (let i = 0; i < localStorage?.length; i++) {
-      const key = localStorage?.key(i);
-      if (key && (key.startsWith('hotel-') || key.startsWith('user-location-store'))) {
-        hotelLocationItems[key] = localStorage?.getItem(key);
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith('hotel-') || key.startsWith('user-location-store'))) {
+          hotelLocationItems[key] = local.get(key);
+        }
       }
+    } catch {
+      /* storage unavailable — nothing to preserve */
     }
 
     // Clear state immediately for fast UI response
     set({ userData: null, error: null, loading: false });
     document.cookie = "partner_country=; path=/; max-age=0";
-    localStorage?.clear();
-    if (fcmToken) localStorage?.setItem("fcmToken", fcmToken);
-    if (isApp) localStorage?.setItem("isApp", isApp);
-    if (hotelTheme) localStorage?.setItem("hotelTheme", hotelTheme);
-    if (devMode) localStorage?.setItem("dev_mode", devMode);
-    if (dashboardTheme) localStorage?.setItem("theme", dashboardTheme);
+    try {
+      localStorage.clear();
+    } catch {
+      /* storage unavailable — nothing to clear */
+    }
+    if (fcmToken) local.set("fcmToken", fcmToken);
+    if (isApp) local.set("isApp", isApp);
+    if (hotelTheme) local.set("hotelTheme", hotelTheme);
+    if (devMode) local.set("dev_mode", devMode);
+    if (dashboardTheme) local.set("theme", dashboardTheme);
 
     // Restore hotel-specific items
     Object.entries(hotelLocationItems).forEach(([key, value]) => {
       if (value !== null) {
-        localStorage?.setItem(key, value);
+        local.set(key, value);
       }
     });
 
@@ -566,7 +577,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         status: partner.status || "inactive",
         hasSubscription: !!partner.subscription_details,
       });
-      localStorage?.setItem("userId", partner.id);
+      local.set("userId", partner.id);
       set({
         userData: { ...partner, role: "partner" },
         features: getFeatures(partner?.feature_flags as string),
@@ -613,7 +624,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         status: partner.status || "inactive",
         hasSubscription: !!partner.subscription_details,
       });
-      localStorage?.setItem("userId", partner.id);
+      local.set("userId", partner.id);
       set({
         userData: { ...partner, role: TELEVERY_ROLE },
         features: getFeatures(partner?.feature_flags as string),
@@ -633,7 +644,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       // Store country info if provided
       if (countryInfo) {
-        localStorage?.setItem('user-country-info', JSON.stringify(countryInfo));
+        local.set('user-country-info', JSON.stringify(countryInfo));
       }
 
       const email = `${phone}@user.com`;
@@ -680,7 +691,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         feature_flags: "",
         status: "active",
       });
-      localStorage?.setItem("userId", user.id);
+      local.set("userId", user.id);
 
       addAccount({
         name: user.phone || "Guest",
@@ -722,7 +733,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         feature_flags: "",
         status: "active",
       });
-      localStorage?.setItem("userId", superAdmin.id);
+      local.set("userId", superAdmin.id);
       addAccount({
         name: "Super Admin",
         email: superAdmin.email,

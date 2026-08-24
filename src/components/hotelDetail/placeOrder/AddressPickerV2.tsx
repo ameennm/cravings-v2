@@ -22,6 +22,7 @@ import { roadDistanceKm, haversineKm } from "@/lib/roadDistance";
 import reverseQarsFromCoord, {
   type QarsReverseResult,
 } from "@/app/actions/reverseQarsFromCoord";
+import { local } from "@/lib/safeStorage";
 
 type RecentSearch = {
   placeId: string;
@@ -110,7 +111,7 @@ const MAP_OPTIONS_LANDING: google.maps.MapOptions = {
 
 function getRecentSearches(): RecentSearch[] {
   try {
-    const raw = localStorage?.getItem(RECENT_SEARCHES_KEY);
+    const raw = local.get(RECENT_SEARCHES_KEY);
     if (!raw) return [];
     return JSON.parse(raw) as RecentSearch[];
   } catch {
@@ -124,7 +125,7 @@ function saveRecentSearch(item: RecentSearch) {
       (r) => r.placeId !== item.placeId,
     );
     const updated = [item, ...existing].slice(0, MAX_RECENT);
-    localStorage?.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated));
+    local.set(RECENT_SEARCHES_KEY, JSON.stringify(updated));
   } catch {}
 }
 

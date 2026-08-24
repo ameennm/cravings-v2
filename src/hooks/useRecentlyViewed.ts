@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { local } from "@/lib/safeStorage";
 
 const MAX_RECENT_ITEMS = 10;
 const STORAGE_KEY = 'recentlyViewedOffers';
@@ -8,7 +9,7 @@ export function useRecentlyViewed() {
 
   useEffect(() => {
     // Load recently viewed offers from localStorage? on mount
-    const stored = localStorage?.getItem(STORAGE_KEY);
+    const stored = local.get(STORAGE_KEY);
     if (stored) {
       setRecentlyViewed(JSON.parse(stored));
     }
@@ -26,7 +27,7 @@ export function useRecentlyViewed() {
       const limited = updated.slice(0, MAX_RECENT_ITEMS);
       
       // Save to localStorage?
-      localStorage?.setItem(STORAGE_KEY, JSON.stringify(limited));
+      local.set(STORAGE_KEY, JSON.stringify(limited));
       
       return limited;
     });

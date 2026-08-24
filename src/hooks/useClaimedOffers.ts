@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { local } from "@/lib/safeStorage";
 
 const STORAGE_KEY = 'claimedOffers';
 
@@ -12,7 +13,7 @@ export function useClaimedOffers() {
   const [claimedOffers, setClaimedOffers] = useState<ClaimedOffer[]>([]);
 
   useEffect(() => {
-    const stored = localStorage?.getItem(STORAGE_KEY);
+    const stored = local.get(STORAGE_KEY);
     if (stored) {
       setClaimedOffers(JSON.parse(stored));
     }
@@ -27,7 +28,7 @@ export function useClaimedOffers() {
 
     setClaimedOffers((current) => {
       const updated = [...current, newClaim];
-      localStorage?.setItem(STORAGE_KEY, JSON.stringify(updated));
+      local.set(STORAGE_KEY, JSON.stringify(updated));
       return updated;
     });
   };

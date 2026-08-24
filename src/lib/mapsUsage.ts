@@ -5,16 +5,17 @@
 // that order via linkMapsUsageToOrder.
 
 import { trackGoogleApi, type GoogleApi } from "@/app/actions/trackGoogleApi";
+import { session } from "@/lib/safeStorage";
 
 const KEY = "maps_session_id";
 
 // Returns the current maps session id, creating one if none exists yet.
 export function getMapsSessionId(): string {
   if (typeof window === "undefined") return "";
-  let v = sessionStorage.getItem(KEY);
+  let v = session.get(KEY);
   if (!v) {
     v = crypto.randomUUID();
-    sessionStorage.setItem(KEY, v);
+    session.set(KEY, v);
   }
   return v;
 }
@@ -22,13 +23,13 @@ export function getMapsSessionId(): string {
 // Reads the current session id without creating one (for the order link step).
 export function peekMapsSessionId(): string {
   if (typeof window === "undefined") return "";
-  return sessionStorage.getItem(KEY) || "";
+  return session.get(KEY) || "";
 }
 
 // Starts a fresh session — called after an order is placed so the next order's
 // maps requests don't get linked to the previous order.
 export function resetMapsSession(): void {
-  if (typeof window !== "undefined") sessionStorage.removeItem(KEY);
+  if (typeof window !== "undefined") session.remove(KEY);
 }
 
 // Meter one Google Maps request from the client (fire-and-forget).

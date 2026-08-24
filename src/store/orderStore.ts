@@ -15,6 +15,7 @@ import { findOrCreateUserByPhone } from "@/lib/whatsappFlow/silentUser";
 import { getSafeStorage } from "@/lib/safeStorage";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
+import { humanErrorMessage, isNetworkError } from "@/lib/orderErrors";
 import { useAuthStore, Captain } from "./authStore";
 import { getAutoPrintDocsForStatus } from "@/lib/printLayout";
 import { claimAutoPrint } from "@/lib/autoPrintOnce";
@@ -2788,9 +2789,7 @@ const useOrderStore = create(
           // use the pending mutation (status pending_payment, payment_method
           // cashfree, unpaid, + stashed Petpooja payload) so the order survives
           // even if the customer never returns; finalizeCfOrder completes it.
-          const orderResponse = await fetchFromHasura(
-            deferForPayment ? createPendingOrderWithItemsMutation : createOrderWithItemsMutation,
-            {
+          const orderVariables = {
               id: orderId,
               short_id: orderId?.slice(0, 8),
               totalPrice: grandTotal,
@@ -2873,8 +2872,42 @@ const useOrderStore = create(
                     })),
                   ),
               ],
+          };
+
+          // Send the insert, and survive a dropped connection without risking a
+          // duplicate order: the row carries a client-generated primary key, so
+          // before each re-send we check whether the previous attempt landed.
+          const orderResponse = await (async () => {
+            const MAX_RESENDS = 2;
+            for (let attempt = 0; ; attempt++) {
+              if (attempt > 0) {
+                const existing = await fetchFromHasura(GET_ORDER_BY_PK, { id: orderId }).catch(
+                  () => null,
+                );
+                if (existing?.orders_by_pk?.id) {
+                  console.warn(
+                    `[placeOrder] resend check: order ${orderId} was already created; reusing it`,
+                  );
+                  return { insert_orders_one: existing.orders_by_pk };
+                }
+              }
+              try {
+                return await fetchFromHasura(
+                  deferForPayment
+                    ? createPendingOrderWithItemsMutation
+                    : createOrderWithItemsMutation,
+                  orderVariables,
+                );
+              } catch (e) {
+                if (attempt >= MAX_RESENDS || !isNetworkError(e)) throw e;
+                console.warn(
+                  `[placeOrder] network failure on attempt ${attempt + 1}; re-sending`,
+                  e,
+                );
+                await new Promise((r) => setTimeout(r, attempt === 0 ? 600 : 1500));
+              }
             }
-          );
+          })();
 
           if (orderResponse.errors || !orderResponse?.insert_orders_one?.id) {
             throw new Error(
@@ -3030,8 +3063,17 @@ const useOrderStore = create(
           return newOrder;
         } catch (error) {
           console.error("Order placement error:", error);
+          // The raw text used to go straight to the customer, so a dropped
+          // request read as "Failed to fetch (hasura-prod-v2.cravings.live)" and
+          // a full storage area as "Failed to execute 'setItem' on 'Storage'".
+          // Neither told them whether trying again would help.
           toast.error(
-            error instanceof Error ? error.message : "Failed to place order"
+            humanErrorMessage(
+              error,
+              error instanceof Error && error.message
+                ? error.message
+                : "Couldn't place your order. Please try again.",
+            ),
           );
           return null;
         }
@@ -3236,6 +3278,29 @@ const useOrderStore = create(
     {
       name: "order-storage",
       storage: createJSONStorage(() => getSafeStorage()),
+      version: 1,
+      /**
+       * Garbage-collect what earlier versions wrote.
+       *
+       * `partialize` stops NEW writes of `userOrders`, but a device that hasn't
+       * written since that change still carries the old blob — the customer's
+       * whole order history, line items and all — and pays to parse it on every
+       * page load that touches this store. Empty per-hotel carts accumulate the
+       * same way: one entry for every restaurant ever opened, kept forever.
+       */
+      migrate: (persisted: any) => {
+        if (!persisted || typeof persisted !== "object") return persisted;
+        const { userOrders: _dropped, ...rest } = persisted as Record<string, unknown>;
+        const carts = (rest as any).hotelOrders;
+        if (carts && typeof carts === "object") {
+          (rest as any).hotelOrders = Object.fromEntries(
+            Object.entries(carts).filter(
+              ([, v]: [string, any]) => (v?.items?.length ?? 0) > 0,
+            ),
+          );
+        }
+        return rest;
+      },
       partialize: (state) => {
         // pendingCheckoutOpen is a transient one-shot intent — never persist it.
         // lastAddedItem / lastItemAddedAt are transient add-to-cart signals for
@@ -3257,6 +3322,35 @@ const useOrderStore = create(
     }
   )
 );
+
+/**
+ * Did the order we tried to insert actually land?
+ *
+ * `placeOrder` generates the order's uuid on the client, so a re-send after a
+ * dropped connection is safe: the row either isn't there (insert again) or it
+ * is (the first attempt succeeded and only its response was lost). Without this
+ * check a customer on flaky mobile data saw "Failed to fetch" and tapped Place
+ * Order again — which, on the online path, would have created a second
+ * pending_payment row for the same cart.
+ */
+const GET_ORDER_BY_PK = `
+  query GetPlacedOrderById($id: uuid!) {
+    orders_by_pk(id: $id) {
+      id
+      short_id
+      total_price
+      created_at
+      scheduled_date
+      scheduled_time
+      scheduled_time_to
+      booking_persons
+      order_items {
+        id
+        item
+      }
+    }
+  }
+`;
 
 function transformOrderFromHasura(order: any): Order {
   return {

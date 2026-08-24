@@ -302,6 +302,47 @@ export async function finalizeCfOrder(
   return { ok: true, pushedToPetpooja };
 }
 
+/**
+ * Resolve our order id from the Cashfree order id.
+ *
+ * The checkout normally carries the order id across the payment in a
+ * sessionStorage handoff note. That note is a browser resource we do not
+ * control: it is refused when the origin's storage area is full or disabled, so
+ * a customer can complete a payment and land back on a checkout that has
+ * forgotten which order it belongs to. `cf_order` is always in the return URL,
+ * and `orders.cashfree_order_id` is the same value — so the id is recoverable
+ * from the URL alone, and the client can finalize immediately instead of
+ * waiting on the webhook/reconcile cron.
+ */
+const GET_ORDER_BY_CF_ID = `
+  query GetOrderByCashfreeId($cashfree_order_id: String!) {
+    orders(where: { cashfree_order_id: { _eq: $cashfree_order_id } }, limit: 1) {
+      id
+      partner_id
+      total_price
+    }
+  }
+`;
+
+export async function getOrderByCashfreeId(cashfreeOrderId: string) {
+  if (!cashfreeOrderId) return null;
+  try {
+    const res = await fetchFromHasura(GET_ORDER_BY_CF_ID, {
+      cashfree_order_id: cashfreeOrderId,
+    });
+    const row = res?.orders?.[0];
+    if (!row?.id) return null;
+    return {
+      id: String(row.id),
+      partnerId: String(row.partner_id),
+      totalPrice: Number(row.total_price) || null,
+    };
+  } catch (e) {
+    console.error("[getOrderByCashfreeId] lookup failed", cashfreeOrderId, e);
+    return null;
+  }
+}
+
 const GET_STALE_PENDING = `
   query GetStalePendingCfOrders($before: timestamptz!) {
     orders(

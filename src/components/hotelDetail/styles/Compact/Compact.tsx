@@ -49,6 +49,7 @@ import { FaWhatsapp, FaInstagram, FaFacebook } from "react-icons/fa";
 import { Star, Phone } from "lucide-react";
 import LocationHeader from "../../LocationHeader";
 import { getPartnerMapsUrl } from "@/lib/getPartnerMapsUrl";
+import { local } from "@/lib/safeStorage";
 
 // Helper to check darkness for contrast
 const isColorDark = (hex: string) => {
@@ -466,7 +467,7 @@ const CompactSocialIcons = ({
 
   useEffect(() => {
     if (!ratingKey) return;
-    const saved = localStorage?.getItem(ratingKey);
+    const saved = local.get(ratingKey);
     if (saved) {
       setRating(parseInt(saved, 10));
       setHasRated(true);
@@ -477,7 +478,7 @@ const CompactSocialIcons = ({
     if (hasRated || !ratingKey) return;
     const newRating = index + 1;
     setRating(newRating);
-    localStorage?.setItem(ratingKey, newRating.toString());
+    local.set(ratingKey, newRating.toString());
     setHasRated(true);
     if (newRating === 5) {
       const reviewUrl = socialLinks?.googleReview ||
@@ -666,7 +667,7 @@ const Compact = ({
   useEffect(() => {
     try {
       const pathname = typeof window !== "undefined" ? window.location.pathname : "";
-      localStorage.setItem("hotelTheme", JSON.stringify({
+      local.set("hotelTheme", JSON.stringify({
         accent: localStyles?.accent || "#ea580c",
         bg: localStyles?.backgroundColor || "#fff",
         text: localStyles?.color || "#000",

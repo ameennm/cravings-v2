@@ -62,7 +62,16 @@ import { createCashfreeOrderForPartner, verifyCashfreePayment } from "@/app/acti
 import { load as loadCashfree } from "@cashfreepayments/cashfree-js";
 import CashfreeEmbedModal from "@/components/CashfreeEmbedModal";
 import { waitForCashfreeContainer } from "@/lib/cashfreeEmbed";
-import { finalizeCfOrder } from "@/app/actions/cfOrders";
+import { finalizeCfOrder, getOrderByCashfreeId } from "@/app/actions/cfOrders";
+import { local, session } from "@/lib/safeStorage";
+import { humanErrorMessage } from "@/lib/orderErrors";
+import {
+  readCashfreeHandoff,
+  rememberCashfreeHandoff,
+  forgetCashfreeHandoff,
+  cfOrderIdFromUrl,
+  clearCfOrderFromUrl,
+} from "@/lib/cashfreeHandoff";
 import {
   resolveCurrencyCode,
   categoryName,
@@ -2099,7 +2108,11 @@ const PlaceOrderModal = ({
   const isDark = themeStyles ? isDarkColor(themeStyles.backgroundColor || "#fafaf9") : false;
 
   // Check immediately on first render if returning from Cashfree
-  const hasCashfreeReturn = typeof window !== "undefined" && !!sessionStorage.getItem("cashfree_pending_order");
+  // Reading storage during render throws outright when the origin's storage is
+  // blocked, which took the whole checkout down instead of degrading.
+  const hasCashfreeReturn =
+    typeof window !== "undefined" &&
+    (!!readCashfreeHandoff() || !!cfOrderIdFromUrl());
 
   const [orderStatus, setOrderStatus] = useState<
     "idle" | "loading" | "verifying" | "success" | "failed" | "processing"
@@ -2974,7 +2987,7 @@ const PlaceOrderModal = ({
     if (availableOrderTypes.length === 0) return;
     let chosen: "delivery" | "takeaway" | "dine_in" = availableOrderTypes[0];
     try {
-      const savedType = localStorage.getItem("onboarding_order_type");
+      const savedType = local.get("onboarding_order_type");
       if (
         (savedType === "delivery" || savedType === "takeaway") &&
         availableOrderTypes.includes(savedType)
@@ -2989,7 +3002,7 @@ const PlaceOrderModal = ({
   useEffect(() => {
     if (open_place_order_modal && !address) {
       try {
-        const savedAddr = localStorage.getItem("onboarding_address");
+        const savedAddr = local.get("onboarding_address");
         if (savedAddr) {
           const parsed = JSON.parse(savedAddr);
           if (parsed.address) {
@@ -3075,7 +3088,7 @@ const PlaceOrderModal = ({
     ) {
       return;
     }
-    const savedArea = localStorage?.getItem(
+    const savedArea = local.get(
       `hotel-${hotelData.id}-selected-area`,
     );
     if (
@@ -3085,7 +3098,7 @@ const PlaceOrderModal = ({
       setSelectedLocation(savedArea);
       return;
     }
-    const selectedPhone = localStorage?.getItem(
+    const selectedPhone = local.get(
       `hotel-${hotelData.id}-whatsapp-area`,
     );
     if (selectedPhone) {
@@ -3102,7 +3115,7 @@ const PlaceOrderModal = ({
 
   useEffect(() => {
     if (user && !selectedLocation) {
-      const savedArea = localStorage?.getItem(
+      const savedArea = local.get(
         `hotel-${hotelData.id}-selected-area`,
       );
       if (
@@ -3120,14 +3133,14 @@ const PlaceOrderModal = ({
       const phoneNumber = hotelData.whatsapp_numbers?.find(
         (item) => item.area === location,
       )?.number;
-      localStorage?.setItem(
+      local.set(
         `hotel-${hotelData.id}-whatsapp-area`,
         phoneNumber || "",
       );
-      localStorage?.setItem(`hotel-${hotelData.id}-selected-area`, location);
+      local.set(`hotel-${hotelData.id}-selected-area`, location);
     } else {
-      localStorage?.removeItem(`hotel-${hotelData.id}-whatsapp-area`);
-      localStorage?.removeItem(`hotel-${hotelData.id}-selected-area`);
+      local.remove(`hotel-${hotelData.id}-whatsapp-area`);
+      local.remove(`hotel-${hotelData.id}-selected-area`);
     }
   };
 
@@ -3514,12 +3527,12 @@ const PlaceOrderModal = ({
     const tz = typeof window !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
 
     // First try to get order ID from function parameter, then from localStorage, then from order store
-    const finalOrderId = orderId || localStorage?.getItem('last-order-id') || useOrderStore.getState().orderId;
+    const finalOrderId = orderId || local.get('last-order-id') || useOrderStore.getState().orderId;
     const savedAddress = address || "N/A";
-    const selectedWhatsAppNumber = localStorage?.getItem(
+    const selectedWhatsAppNumber = local.get(
       `hotel-${hotelData.id}-whatsapp-area`
     );
-    const selectedArea = localStorage?.getItem(
+    const selectedArea = local.get(
       `hotel-${hotelData.id}-selected-area`
     );
 
@@ -3527,7 +3540,7 @@ const PlaceOrderModal = ({
 
     // Get location from localStorage or from the order store
     let locationLink = "";
-    const userLocationData = localStorage?.getItem("user-location-store") ||
+    const userLocationData = local.get("user-location-store") ||
       JSON.stringify({ state: { coords: selectedCoords } });
 
     if (userLocationData) {
@@ -3968,7 +3981,7 @@ const PlaceOrderModal = ({
 
       if (result) {
         if (result.id) {
-          localStorage?.setItem("last-order-id", result.id);
+          local.set("last-order-id", result.id);
 
           // Redeem loyalty points server-side now that the order exists. The server
           // re-validates the balance, writes the signed debit, and corrects the order
@@ -4096,6 +4109,12 @@ const PlaceOrderModal = ({
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setOrderStatus("loading");
 
+
+    // Hoisted so the catch can undo what the try already committed: this
+    // handler creates a real order row and debits loyalty points before the
+    // payment sheet ever opens.
+    let createdOrderId: string | null = null;
+
     try {
       // Compute the grand total (same logic as handlePlaceOrder)
       const subtotal = items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
@@ -4179,6 +4198,7 @@ const PlaceOrderModal = ({
         return;
       }
       const orderId = placed.id;
+      createdOrderId = orderId;
 
       // Redeem loyalty points BEFORE locking the Cashfree amount. The server writes
       // the signed debit and returns the corrected order total, which becomes the
@@ -4194,8 +4214,10 @@ const PlaceOrderModal = ({
         }
       }
 
-      // Store order context in sessionStorage so we can resume after redirect
-      sessionStorage.setItem("cashfree_pending_order", JSON.stringify({
+      // Leave ourselves a note so we can resume after the redirect. Best effort
+      // by design — see lib/cashfreeHandoff: it also lives in memory, and the
+      // `?cf_order=` return param is the carrier that can never be refused.
+      rememberCashfreeHandoff({
         cfOrderId,
         orderId,
         partnerId: hotelData.id,
@@ -4207,7 +4229,7 @@ const PlaceOrderModal = ({
         selectedLocation: selectedLocation || null,
         discountId: appliedDiscount?.id || null,
         prebooking: prebookingArg,
-      }));
+      });
 
       // Build return URL — current page URL so Cashfree redirects back here.
       // back=true suppresses the storefront/onboarding flow on re-entry.
@@ -4265,7 +4287,7 @@ const PlaceOrderModal = ({
       // Embed flow doesn't redirect — clear the sessionStorage entry so the
       // mount-time useEffect doesn't double-process this same payment if the
       // user later navigates here.
-      sessionStorage.removeItem("cashfree_pending_order");
+      forgetCashfreeHandoff();
 
       if (result?.error) {
         console.error("Cashfree error:", result.error);
@@ -4295,8 +4317,19 @@ const PlaceOrderModal = ({
       });
     } catch (error: any) {
       console.error("Cashfree payment error:", error);
-      const full = error?.message || error?.toString?.() || JSON.stringify(error);
-      toast.error(`Payment failed: ${full}`, { duration: 30000 });
+      // The other failure paths in this handler refund the redeemed points; an
+      // unexpected throw between redeem and checkout did not, leaving the
+      // customer short until the expiry cron caught up.
+      if (redeemPoints > 0 && createdOrderId) {
+        refundLoyaltyForOrder(createdOrderId, "Payment could not be started").catch(() => {});
+      }
+      const detail = error?.message || error?.toString?.() || "";
+      toast.error(
+        `${humanErrorMessage(error, "Payment couldn't be started. Please try again.")}${
+          detail ? ` (${detail})` : ""
+        }`,
+        { duration: 30000 },
+      );
       setShowCashfreeEmbed(false);
       setOpenPlaceOrderModal(true);
       setOrderStatus("idle");
@@ -4321,9 +4354,7 @@ const PlaceOrderModal = ({
   ) => {
     // Once we've shown success for this order in this session, never re-verify —
     // a late/racing check must not undo "Order placed" (cross-mount remount race).
-    try {
-      if (sessionStorage.getItem(`cf_done_${pending.cfOrderId}`)) return;
-    } catch {}
+    if (session.get(`cf_done_${pending.cfOrderId}`)) return;
     // Skip if this exact cfOrderId is already being verified — prevents the
     // mount-time redirect-return useEffect from racing the embed-flow inline
     // call, which previously caused a brief "Payment Failed" flash.
@@ -4346,7 +4377,7 @@ const PlaceOrderModal = ({
         // number of times; let real terminal statuses fall through to "failed".
         if (verifyRes.success && verifyRes.orderStatus === "ACTIVE") {
           if (pending.orderId) {
-            localStorage?.setItem("last-order-id", pending.orderId);
+            local.set("last-order-id", pending.orderId);
           }
           setPaymentFailReason("");
           setOrderStatus("processing");
@@ -4372,9 +4403,7 @@ const PlaceOrderModal = ({
       }
 
       processingActiveRef.current = false;
-      try {
-        sessionStorage.setItem(`cf_done_${pending.cfOrderId}`, "1");
-      } catch {}
+      session.set(`cf_done_${pending.cfOrderId}`, "1");
       setOrderStatus("loading");
 
       // The order was persisted as pending_payment BEFORE checkout, so it
@@ -4388,7 +4417,7 @@ const PlaceOrderModal = ({
         } catch (e) {
           console.error("finalizeCfOrder (client) failed; webhook/cron will retry:", e);
         }
-        localStorage?.setItem("last-order-id", pending.orderId);
+        local.set("last-order-id", pending.orderId);
         // GTM purchase — paid-only (we're past the verifyRes.paid gate) and
         // once-only across the redirect remount. amount = the charged payable.
         pushPurchaseOnce(pending.orderId, {
@@ -4424,34 +4453,53 @@ const PlaceOrderModal = ({
   // Only triggers when the user actually came back via redirect (sessionStorage
   // has the entry). Embedded checkout calls verifyAndPlaceCfOrder directly.
   useEffect(() => {
-    const pendingStr = sessionStorage.getItem("cashfree_pending_order");
-    if (!pendingStr) return;
+    if (typeof window === "undefined") return;
 
-    const pending = JSON.parse(pendingStr);
-    if (!pending?.cfOrderId || !pending?.partnerId) return;
+    const pending = readCashfreeHandoff();
+    if (pending?.cfOrderId && pending?.partnerId) {
+      forgetCashfreeHandoff();
 
-    sessionStorage.removeItem("cashfree_pending_order");
+      if (pending.orderType) setOrderType(pending.orderType as any);
+      if (pending.address) setAddress(pending.address);
+      if (pending.customerName) setCustomerName(pending.customerName);
+      if (pending.orderNote) setOrderNote(pending.orderNote);
+      if (pending.selectedLocation) setSelectedLocation(pending.selectedLocation);
 
-    if (pending.orderType) setOrderType(pending.orderType);
-    if (pending.address) setAddress(pending.address);
-    if (pending.customerName) setCustomerName(pending.customerName);
-    if (pending.orderNote) setOrderNote(pending.orderNote);
-    if (pending.selectedLocation) setSelectedLocation(pending.selectedLocation);
+      verifyAndPlaceCfOrder({
+        cfOrderId: pending.cfOrderId,
+        orderId: pending.orderId || null,
+        partnerId: pending.partnerId,
+        amount: Number(pending.amount) || null,
+        orderType: pending.orderType,
+        orderNote: pending.orderNote,
+        customerName: pending.customerName,
+        prebooking: (pending.prebooking as any) || null,
+      });
+      return;
+    }
 
-    verifyAndPlaceCfOrder({
-      cfOrderId: pending.cfOrderId,
-      orderId: pending.orderId || null,
-      partnerId: pending.partnerId,
-      amount: Number(pending.amount) || null,
-      orderType: pending.orderType,
-      orderNote: pending.orderNote,
-      customerName: pending.customerName,
-      prebooking: pending.prebooking || null,
-    });
+    // No note — either it was never written (storage refused it) or this is a
+    // fresh mount. `?cf_order=` is in the return URL either way, so a customer
+    // who actually paid still gets verified instead of staring at a checkout
+    // that has forgotten them.
+    const cfOrderId = cfOrderIdFromUrl();
+    if (!cfOrderId || !hotelData?.id) return;
+    forgetCashfreeHandoff();
+    clearCfOrderFromUrl();
+    void (async () => {
+      const found = await getOrderByCashfreeId(cfOrderId).catch(() => null);
+      verifyAndPlaceCfOrder({
+        cfOrderId,
+        orderId: found?.id || null,
+        partnerId: found?.partnerId || hotelData.id,
+        amount: found?.totalPrice ?? null,
+      });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleLoginSuccess = () => {
-    const savedArea = localStorage?.getItem(
+    const savedArea = local.get(
       `hotel-${hotelData.id}-selected-area`,
     );
     if (savedArea && !selectedLocation) {
@@ -5314,7 +5362,7 @@ const PlaceOrderModal = ({
         isPetpooja={!!hotelData.petpooja_restaurant_id}
         hasUpiQr={hasUpiQr}
         cashfreePaid={cashfreePaid}
-        orderId={orderId || (typeof localStorage !== "undefined" ? localStorage.getItem("last-order-id") : undefined) || undefined}
+        orderId={orderId || local.get("last-order-id") || undefined}
         failReason={paymentFailReason}
       />
 
@@ -5338,7 +5386,7 @@ const PlaceOrderModal = ({
           setShowCashfreeEmbed(false);
           setOpenPlaceOrderModal(true);
           setOrderStatus("idle");
-          sessionStorage.removeItem("cashfree_pending_order");
+          forgetCashfreeHandoff();
         }}
         accent={(hotelData as any)?.theme?.colors?.accent}
         banner={(hotelData as any)?.store_banner}

@@ -28,6 +28,7 @@ import { createRazorpayOrderForPartner, verifyRazorpayPayment, markRazorpayOrder
 import { verifyCashfreePaymentSettled } from "@/lib/cashfreeVerify";
 import { isCustomDomainHost } from "@/lib/domain-utils";
 import dynamic from "next/dynamic";
+import { session } from "@/lib/safeStorage";
 
 const DeliveryMap = dynamic(() => import("./DeliveryMap"), { ssr: false });
 const PorterTrackingPanel = dynamic(
@@ -356,11 +357,11 @@ const OrderClient = () => {
 
     // Verify Cashfree payment on return from checkout
     useEffect(() => {
-        const pendingStr = sessionStorage.getItem("cashfree_pending_payment");
+        const pendingStr = session.get("cashfree_pending_payment");
         if (!pendingStr) return;
 
         const pending = JSON.parse(pendingStr);
-        sessionStorage.removeItem("cashfree_pending_payment");
+        session.remove("cashfree_pending_payment");
 
         // Clean cf_order from URL
         const url = new URL(window.location.href);
@@ -580,7 +581,7 @@ ${itemsText}
             // kept as a fallback in case Cashfree redirects (e.g. some UPI app flows).
             const returnUrl = `${window.location.origin}/order/${orderId}?cf_order=${cfOrderId}&back=true`;
 
-            sessionStorage.setItem("cashfree_pending_payment", JSON.stringify({
+            session.set("cashfree_pending_payment", JSON.stringify({
                 cfOrderId,
                 partnerId: order.partnerId,
             }));
@@ -626,7 +627,7 @@ ${itemsText}
 
             // Embedded promise resolved — close modal, then verify
             setShowCashfreeEmbed(false);
-            sessionStorage.removeItem("cashfree_pending_payment");
+            session.remove("cashfree_pending_payment");
 
             if (result?.error) {
                 console.error("Cashfree error:", result.error);

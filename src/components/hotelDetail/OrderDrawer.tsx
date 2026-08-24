@@ -44,6 +44,7 @@ import {
   snapshotItemLines,
   snapshotBillingLines,
 } from "@/lib/orderBillSnapshot";
+import { local } from "@/lib/safeStorage";
 
 export const getGstAmount = (price: number, gstPercentage: number) => {
   return (price * gstPercentage) / 100;
@@ -102,7 +103,7 @@ export const calculateDeliveryDistanceAndCost = async (
     } else {
       let userCoordsStr: string | null = null;
       try {
-        userCoordsStr = localStorage?.getItem("user-location-store");
+        userCoordsStr = local.get("user-location-store");
       } catch {
         return;
       }
@@ -518,13 +519,13 @@ const OrderDrawer = ({
     // First try to get order ID from function parameter, then from localStorage, then from order store
     const finalOrderId =
       orderId ||
-      localStorage?.getItem("last-order-id") ||
+      local.get("last-order-id") ||
       useOrderStore.getState().orderId;
     const savedAddress = userAddress || "N/A";
-    const selectedWhatsAppNumber = localStorage?.getItem(
+    const selectedWhatsAppNumber = local.get(
       `hotel-${hotelData.id}-whatsapp-area`,
     );
-    const selectedArea = localStorage?.getItem(
+    const selectedArea = local.get(
       `hotel-${hotelData.id}-selected-area`,
     );
 
@@ -533,7 +534,7 @@ const OrderDrawer = ({
     // Get location from localStorage or from the order store
     let locationLink = "";
     const userLocationData =
-      localStorage?.getItem("user-location-store") ||
+      local.get("user-location-store") ||
       JSON.stringify({
         state: { coords: useOrderStore.getState().coordinates },
       });

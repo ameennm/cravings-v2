@@ -6,6 +6,7 @@
 
 import currencies from "@/data/currencies.json";
 import { currencyIsoFromSymbol } from "@/lib/currencyDisplay";
+import { local } from "@/lib/safeStorage";
 
 export type EcommerceItem = {
   item_id: string;
@@ -84,8 +85,8 @@ export function pushPurchaseOnce(
   if (!orderId || typeof window === "undefined") return;
   const key = `gtm-purchase-fired:${orderId}`;
   try {
-    if (localStorage.getItem(key)) return;
-    localStorage.setItem(key, "1");
+    if (local.get(key)) return;
+    local.set(key, "1");
   } catch {
     /* storage unavailable — still fire once for this mount */
   }

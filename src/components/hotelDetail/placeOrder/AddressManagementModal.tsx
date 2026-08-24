@@ -18,6 +18,7 @@ import {
 } from "@react-google-maps/api";
 import { HotelData } from "@/app/hotels/[...id]/page";
 import { roadDistanceKm } from "@/lib/roadDistance";
+import { local } from "@/lib/safeStorage";
 
 // Local types for user addresses (stored in users.addresses jsonb)
 export type SavedAddress = {
@@ -151,7 +152,7 @@ function haversineKm(
 
 function getRecentSearches(): RecentSearch[] {
   try {
-    const raw = localStorage?.getItem(RECENT_SEARCHES_KEY);
+    const raw = local.get(RECENT_SEARCHES_KEY);
     if (!raw) return [];
     return JSON.parse(raw) as RecentSearch[];
   } catch {
@@ -165,7 +166,7 @@ function saveRecentSearch(item: RecentSearch) {
       (r) => r.placeId !== item.placeId,
     );
     const updated = [item, ...existing].slice(0, MAX_RECENT);
-    localStorage?.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated));
+    local.set(RECENT_SEARCHES_KEY, JSON.stringify(updated));
   } catch {}
 }
 
@@ -208,7 +209,7 @@ const AddressManagementModal = ({
       };
     }
     try {
-      const stored = localStorage.getItem("hotelTheme");
+      const stored = local.get("hotelTheme");
       if (stored) {
         const parsed = JSON.parse(stored);
         return {

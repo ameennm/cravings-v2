@@ -1,3 +1,4 @@
+import { local } from "@/lib/safeStorage";
 // Recently-searched delivery locations, persisted in localStorage so they can
 // be shown again later (Swiggy-style "Recently searched"). The `name` is the
 // specific place name (e.g. "Chittur Kavu") and `address` is the sub-address.
@@ -15,7 +16,7 @@ const MAX = 8;
 
 export function getRecentSearches(): RecentSearch[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = local.get(KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
@@ -35,7 +36,7 @@ export function saveRecentSearch(item: RecentSearch): void {
         !(r.name === item.name && r.address === item.address),
     );
     const list = [item, ...existing].slice(0, MAX);
-    localStorage.setItem(KEY, JSON.stringify(list));
+    local.set(KEY, JSON.stringify(list));
   } catch {
     /* storage unavailable — non-fatal */
   }
@@ -44,7 +45,7 @@ export function saveRecentSearch(item: RecentSearch): void {
 export function removeRecentSearch(placeId: string): RecentSearch[] {
   const list = getRecentSearches().filter((r) => r.placeId !== placeId);
   try {
-    localStorage.setItem(KEY, JSON.stringify(list));
+    local.set(KEY, JSON.stringify(list));
   } catch {
     /* ignore */
   }

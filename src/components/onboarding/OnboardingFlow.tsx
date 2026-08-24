@@ -25,6 +25,7 @@ import type { SavedAddress } from "../hotelDetail/placeOrder/AddressManagementMo
 import { brandColorToHex } from "@/lib/brandColor";
 import { getPartnerMapsUrl } from "@/lib/getPartnerMapsUrl";
 import type { BranchContext, BranchOutlet } from "@/api/branches";
+import { local, session } from "@/lib/safeStorage";
 
 type OnboardingStep = "splash" | "address" | "orderType" | "outletPicker";
 
@@ -199,8 +200,8 @@ export default function OnboardingFlow({
     if (skipOnboarding) return true;
     if (typeof window !== "undefined") {
       try {
-        if (sessionStorage.getItem("skip-storefront-onboarding-once") === "1") {
-          sessionStorage.removeItem("skip-storefront-onboarding-once");
+        if (session.get("skip-storefront-onboarding-once") === "1") {
+          session.remove("skip-storefront-onboarding-once");
           return true;
         }
       } catch {}
@@ -216,7 +217,7 @@ export default function OnboardingFlow({
     // re-prompts. Other variants keep the standard skip-after-selection.
     let sheetSessionDone = false;
     if (variant === "sheet" && typeof window !== "undefined") {
-      try { sheetSessionDone = sessionStorage.getItem(`mt_v6_onboarded_${partnerId}`) === "1"; } catch {}
+      try { sheetSessionDone = session.get(`mt_v6_onboarded_${partnerId}`) === "1"; } catch {}
     }
     const skipAllowed =
       variant === "sheet"
@@ -247,7 +248,7 @@ export default function OnboardingFlow({
     // V6 sheet: remember (per browser-tab session) that the customer confirmed
     // their location/order type, so reloads within the session don't re-prompt.
     if (variant === "sheet" && typeof window !== "undefined") {
-      try { sessionStorage.setItem(`mt_v6_onboarded_${partnerId}`, "1"); } catch {}
+      try { session.set(`mt_v6_onboarded_${partnerId}`, "1"); } catch {}
     }
     setClosing(true);
     setTimeout(() => {
@@ -315,7 +316,7 @@ export default function OnboardingFlow({
       useLocationStore.getState().setCoords(coords);
     }
     try {
-      localStorage.setItem("onboarding_address", JSON.stringify({ address: addr, coords }));
+      local.set("onboarding_address", JSON.stringify({ address: addr, coords }));
     } catch {}
     // Mirror to the device as well: the restore prefers the local record, so
     // onboarding must keep it current or a later reload would resurrect an
@@ -335,7 +336,7 @@ export default function OnboardingFlow({
       useLocationStore.getState().setCoords(coords);
     }
     try {
-      localStorage.setItem("onboarding_address", JSON.stringify({ address: addr, coords }));
+      local.set("onboarding_address", JSON.stringify({ address: addr, coords }));
     } catch {}
     // Mirror to the device as well: the restore prefers the local record, so
     // onboarding must keep it current or a later reload would resurrect an
@@ -430,7 +431,7 @@ export default function OnboardingFlow({
     // onboarding (order-type screen). This marker keeps the back arrow reliably
     // pointing at the brand's outlet picker regardless of URL churn.
     try {
-      sessionStorage.setItem(`mt_from_brand_${outlet.id}`, "1");
+      session.set(`mt_from_brand_${outlet.id}`, "1");
     } catch {}
     setClosing(true);
     setTimeout(() => {
@@ -521,7 +522,7 @@ export default function OnboardingFlow({
   }, [dismissWithAnimation]);
 
   const handleChangeLocation = useCallback(() => {
-    try { localStorage.removeItem("onboarding_address"); } catch {}
+    try { local.remove("onboarding_address"); } catch {}
     setStep("address");
   }, []);
 

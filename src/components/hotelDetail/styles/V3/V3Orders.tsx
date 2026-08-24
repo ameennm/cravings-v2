@@ -17,6 +17,7 @@ import { verifyCashfreePaymentSettled } from "@/lib/cashfreeVerify";
 import { load as loadCashfree } from "@cashfreepayments/cashfree-js";
 import CashfreeEmbedModal from "@/components/CashfreeEmbedModal";
 import { MenuPrice } from "@/components/hotelDetail/MenuPrice";
+import { session } from "@/lib/safeStorage";
 
 interface V3OrdersProps {
   hotelId: string;
@@ -120,7 +121,7 @@ export default function V3Orders({ hotelId, onClose }: V3OrdersProps) {
     try {
       const cfOrderId = `CF_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const returnUrl = `${window.location.origin}/order/${order.id}?cf_order=${cfOrderId}&back=true`;
-      sessionStorage.setItem("cashfree_pending_payment", JSON.stringify({ cfOrderId, partnerId: hotelId }));
+      session.set("cashfree_pending_payment", JSON.stringify({ cfOrderId, partnerId: hotelId }));
       const cfRes = await createCashfreeOrderForPartner(hotelId, cfOrderId, order.totalPrice || 0, { id: userData?.id || "guest", name: (userData as any)?.full_name || "Customer", phone: (userData as any)?.phone || "", email: (userData as any)?.email }, returnUrl);
       if (!cfRes.success) throw new Error(cfRes.error);
       setOrderCashfreeId(order.id, cfOrderId).catch(() => {});
@@ -141,7 +142,7 @@ export default function V3Orders({ hotelId, onClose }: V3OrdersProps) {
       } as any);
 
       setShowCashfreeEmbed(false);
-      sessionStorage.removeItem("cashfree_pending_payment");
+      session.remove("cashfree_pending_payment");
       if (result?.error) {
         console.error("Cashfree error:", result.error);
         return;

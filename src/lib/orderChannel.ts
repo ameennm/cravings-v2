@@ -1,3 +1,4 @@
+import { session } from "@/lib/safeStorage";
 /**
  * Distinguish whether the customer is using the website or one of our published
  * native apps (menuthere-user-app-creator) — WITHOUT any change to the published
@@ -90,14 +91,14 @@ export function captureOrderChannel(): void {
   try {
     // Most reliable: native app JS bridge.
     if (detectNativeAppBridge()) {
-      sessionStorage.setItem(KEY, JSON.stringify({ channel: "app", pkg: null }));
+      session.set(KEY, JSON.stringify({ channel: "app", pkg: null }));
       return;
     }
     const ref = document.referrer || "";
     // Launched from an installed Android app (TWA).
     if (ref.startsWith("android-app://")) {
       const pkg = ref.replace("android-app://", "").replace(/\/$/, "");
-      sessionStorage.setItem(KEY, JSON.stringify({ channel: "app", pkg }));
+      session.set(KEY, JSON.stringify({ channel: "app", pkg }));
       return;
     }
     // WhatsApp order link (?olt=) → tag the session as "whatsapp". Sticky, and
@@ -105,19 +106,19 @@ export function captureOrderChannel(): void {
     if (hasOrderLinkParam()) {
       let prior: string | null = null;
       try {
-        prior = JSON.parse(sessionStorage.getItem(KEY) || "null")?.channel ?? null;
+        prior = JSON.parse(session.get(KEY) || "null")?.channel ?? null;
       } catch {
         /* ignore */
       }
       if (prior !== "app") {
-        sessionStorage.setItem(KEY, JSON.stringify({ channel: "whatsapp", pkg: null }));
+        session.set(KEY, JSON.stringify({ channel: "whatsapp", pkg: null }));
       }
       return;
     }
     // Don't downgrade a previously-detected app/whatsapp flag this session.
-    if (sessionStorage.getItem(KEY)) return;
+    if (session.get(KEY)) return;
     const channel: OrderChannel = detectStandalone() ? "app" : "web";
-    sessionStorage.setItem(KEY, JSON.stringify({ channel, pkg: null }));
+    session.set(KEY, JSON.stringify({ channel, pkg: null }));
   } catch {
     /* sessionStorage unavailable — fall back to live detection at read time */
   }
@@ -136,7 +137,7 @@ export function getOrderChannel(): OrderChannel {
   // Cached (captures the android-app:// referrer / ?olt= from first load before
   // SPA nav strips them).
   try {
-    const raw = sessionStorage.getItem(KEY);
+    const raw = session.get(KEY);
     if (raw) {
       const v = JSON.parse(raw);
       if (v?.channel === "app") return "app";

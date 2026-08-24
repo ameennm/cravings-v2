@@ -1,4 +1,5 @@
 import type { SavedAddress } from "@/components/hotelDetail/placeOrder/AddressManagementModal";
+import { local } from "@/lib/safeStorage";
 
 // Saved delivery addresses are persisted locally (so they survive even for
 // guests / when the DB save fails) and mirrored to the user's DB record when
@@ -7,7 +8,7 @@ const KEY = "cravings-saved-addresses";
 
 export function getLocalAddresses(): SavedAddress[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = local.get(KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
     return Array.isArray(arr) ? sortNewestFirst(arr) : [];
@@ -18,7 +19,7 @@ export function getLocalAddresses(): SavedAddress[] {
 
 export function setLocalAddresses(list: SavedAddress[]): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(sortNewestFirst(list)));
+    local.set(KEY, JSON.stringify(sortNewestFirst(list)));
   } catch {
     /* storage unavailable — non-fatal */
   }
@@ -88,7 +89,7 @@ export function setLastSelectedAddressId(
 ): void {
   if (!partnerId || !id || typeof window === "undefined") return;
   try {
-    localStorage.setItem(selectedKeyFor(partnerId), id);
+    local.set(selectedKeyFor(partnerId), id);
   } catch {
     /* storage unavailable — the text match still covers the common case */
   }
@@ -99,7 +100,7 @@ export function getLastSelectedAddressId(
 ): string | null {
   if (!partnerId || typeof window === "undefined") return null;
   try {
-    return localStorage.getItem(selectedKeyFor(partnerId));
+    return local.get(selectedKeyFor(partnerId));
   } catch {
     return null;
   }

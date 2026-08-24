@@ -1,4 +1,5 @@
 import { getPhoneDigitsForCountry } from './countryPhoneMap';
+import { local } from "@/lib/safeStorage";
 
 /**
  * Get user's country information using ipapi.co
@@ -53,7 +54,7 @@ export async function getUserCountry(): Promise<UserCountryInfo> {
 
     // Store in localStorage for faster access
     if (typeof window !== 'undefined') {
-      localStorage.setItem('user-country-info', JSON.stringify(cachedCountryInfo));
+      local.set('user-country-info', JSON.stringify(cachedCountryInfo));
     }
 
     return cachedCountryInfo;
@@ -62,7 +63,7 @@ export async function getUserCountry(): Promise<UserCountryInfo> {
     
     // Try to get from localStorage as fallback
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('user-country-info');
+      const stored = local.get('user-country-info');
       if (stored) {
         try {
           const parsedInfo = JSON.parse(stored) as UserCountryInfo;
@@ -112,6 +113,6 @@ export function getPhoneValidationError(countryCode: string): string {
 export function resetCountryCache(): void {
   cachedCountryInfo = null;
   if (typeof window !== 'undefined') {
-    localStorage.removeItem('user-country-info');
+    local.remove('user-country-info');
   }
 }

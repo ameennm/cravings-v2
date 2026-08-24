@@ -25,6 +25,7 @@ import { createCashfreeOrderForPartner, markOrderAsPaid, setOrderCashfreeId } fr
 import { verifyCashfreePaymentSettled } from "@/lib/cashfreeVerify";
 import { load as loadCashfree } from "@cashfreepayments/cashfree-js";
 import CashfreeEmbedModal from "@/components/CashfreeEmbedModal";
+import { session } from "@/lib/safeStorage";
 
 interface CompactOrdersProps {
   hotelId: string;
@@ -266,7 +267,7 @@ const CompactOrders = ({ hotelId }: CompactOrdersProps) => {
       const cfOrderId = `CF_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const returnUrl = `${window.location.origin}/order/${order.id}?cf_order=${cfOrderId}&back=true`;
 
-      sessionStorage.setItem("cashfree_pending_payment", JSON.stringify({
+      session.set("cashfree_pending_payment", JSON.stringify({
         cfOrderId,
         partnerId: hotelId,
       }));
@@ -303,7 +304,7 @@ const CompactOrders = ({ hotelId }: CompactOrdersProps) => {
       } as any);
 
       setShowCashfreeEmbed(false);
-      sessionStorage.removeItem("cashfree_pending_payment");
+      session.remove("cashfree_pending_payment");
       if (result?.error) {
         console.error("Cashfree error:", result.error);
         return;

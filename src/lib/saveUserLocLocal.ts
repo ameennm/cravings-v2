@@ -1,8 +1,9 @@
 import { getLocationCookie, setLocationCookie } from "@/app/auth/actions";
+import { session } from "@/lib/safeStorage";
 
 export const saveUserLocation = async (shouldReload = true) => {
   const sessionKey = "location_session";
-  const currentSession = sessionStorage.getItem(sessionKey);
+  const currentSession = session.get(sessionKey);
   const location = await getLocationCookie();
   const hasUserLocation = !!location;
 
@@ -18,7 +19,7 @@ export const saveUserLocation = async (shouldReload = true) => {
         try {
           if (latitude && longitude) {
             await setLocationCookie(latitude, longitude);
-            sessionStorage.setItem(sessionKey, "active");
+            session.set(sessionKey, "active");
             if (!hasUserLocation && shouldReload) {
               window.location.reload();
             }

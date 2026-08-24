@@ -44,6 +44,7 @@ import NoticesOverlay from "@/components/NoticesOverlay";
 import ReorderHandler from "@/components/hotelDetail/ReorderHandler";
 import type { BranchContext } from "@/api/branches";
 import type { BrandLinkInfo } from "@/app/[username]/page";
+import { local, session } from "@/lib/safeStorage";
 
 export type MenuItem = {
   description: string;
@@ -107,7 +108,7 @@ interface HotelMenuPageProps {
 const peekSkipStorefrontOnce = (): boolean => {
   if (typeof window === "undefined") return false;
   try {
-    return sessionStorage.getItem("skip-storefront-onboarding-once") === "1";
+    return session.get("skip-storefront-onboarding-once") === "1";
   } catch {
     return false;
   }
@@ -295,7 +296,7 @@ const HotelMenuPage = ({
     // order-type screen" bug).
     if (new URLSearchParams(window.location.search).get("fromBrand") === "1") return true;
     try {
-      return sessionStorage.getItem(`mt_from_brand_${hoteldata?.id ?? ""}`) === "1";
+      return session.get(`mt_from_brand_${hoteldata?.id ?? ""}`) === "1";
     } catch {
       return false;
     }
@@ -368,7 +369,7 @@ const HotelMenuPage = ({
   // Save theme + last visited store to localStorage and cookie for loading screens
   useEffect(() => {
     try {
-      localStorage.setItem(
+      local.set(
         "hotelTheme",
         JSON.stringify({
           accent: styles.accent,

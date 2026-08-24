@@ -347,6 +347,7 @@ const PARTNER_SUBROUTES = new Set([
 
 import { Partner, useAuthStore } from "@/store/authStore";
 import { ButtonV2 } from "@/components/ui/ButtonV2";
+import { local } from "@/lib/safeStorage";
 
 
 /** Copy for one mega-menu entry, by its stable i18nKey. Falls back to the
@@ -461,7 +462,7 @@ export function Navbar() {
   const isUserOrGuest = userData?.role === "user" || !userData?.role;
 
   useEffect(() => {
-    const isApp = window?.localStorage.getItem("isApp");
+    const isApp = local.get("isApp");
     if (isApp === "true") {
       setIsInstalled(true);
     } else {
