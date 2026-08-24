@@ -1777,21 +1777,18 @@ export function POSCartPanel({
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { value: "cash", label: "Cash", glyph: "💵" },
-                      { value: "upi", label: "UPI", glyph: "📱" },
-                      { value: "card", label: "Card", glyph: "💳" },
+                      { value: "cash", label: "Cash" },
+                      { value: "upi", label: "UPI" },
+                      { value: "card", label: "Card" },
                     ] as const
                   ).map((m) => (
                     <button
                       key={m.value}
                       type="button"
                       onClick={() => handlePaymentSelection(m.value)}
-                      className="flex h-[62px] flex-col items-center justify-center gap-1 rounded-md border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                      className="flex h-[62px] items-center justify-center rounded-md border border-zinc-200 bg-white text-[13px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
                     >
-                      <span className="text-lg leading-none">{m.glyph}</span>
-                      <span className="text-[12px] font-medium leading-none">
-                        {m.label}
-                      </span>
+                      {m.label}
                     </button>
                   ))}
                 </div>
@@ -1813,9 +1810,9 @@ export function POSCartPanel({
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
-                          { value: "cash", label: "Cash", glyph: "💵" },
-                          { value: "upi", label: "UPI", glyph: "📱" },
-                          { value: "card", label: "Card", glyph: "💳" },
+                          { value: "cash", label: "Cash" },
+                          { value: "upi", label: "UPI" },
+                          { value: "card", label: "Card" },
                         ] as const
                       ).map((m) => {
                         const active = activeOrderData.payment_method === m.value;
@@ -1825,13 +1822,12 @@ export function POSCartPanel({
                             type="button"
                             onClick={() => setActiveOrderPaymentMethod(m.value)}
                             className={cn(
-                              "flex h-[46px] flex-col items-center justify-center gap-0.5 rounded-md border text-[12px] font-medium transition-colors",
+                              "flex h-[42px] items-center justify-center rounded-md border text-[12.5px] font-medium transition-colors",
                               active
                                 ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-50 dark:bg-zinc-50 dark:text-zinc-950"
                                 : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700",
                             )}
                           >
-                            <span className="text-base leading-none">{m.glyph}</span>
                             {m.label}
                           </button>
                         );
