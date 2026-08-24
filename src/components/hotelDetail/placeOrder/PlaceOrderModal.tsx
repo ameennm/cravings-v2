@@ -3682,7 +3682,36 @@ const PlaceOrderModal = ({
     return `https://api.whatsapp.com/send?phone=${formattedNumber}&text=${encodeURIComponent(whatsappMsg)}`;
   };
 
+  /**
+   * Placement is in flight RIGHT NOW.
+   *
+   * A ref, not state, and checked before the first `await`. The button's
+   * disabled prop already covers orderStatus === "loading", but that is set only
+   * after `await revalidateAvailability()` — a Hasura round-trip. On a slow
+   * connection the button sits enabled and visually unchanged for seconds, the
+   * customer taps again, and every tap starts another placement. They clear the
+   * availability check together and insert together: one real case produced
+   * SEVEN identical orders 156ms apart, all numbered #1 because the order number
+   * is itself a read-modify-write.
+   *
+   * setState cannot close that window — it does not apply until the next render,
+   * which is precisely the gap. A ref changes synchronously, so a second tap
+   * sees it on the very next line.
+   */
+  const placementInFlight = useRef(false);
+
   const handlePlaceOrder = async (onSuccessCallback?: () => void) => {
+    // Before ANY await — see placementInFlight.
+    if (placementInFlight.current) return;
+    placementInFlight.current = true;
+    try {
+      await runPlaceOrder(onSuccessCallback);
+    } finally {
+      placementInFlight.current = false;
+    }
+  };
+
+  const runPlaceOrder = async (onSuccessCallback?: () => void) => {
     if (tableNumber === 0 && !orderType) {
       toast.error("Please select an order type");
       return;
@@ -3980,6 +4009,17 @@ const PlaceOrderModal = ({
   };
 
   const handleCashfreePayAndPlaceOrder = async () => {
+    // Same window, same fix: this path also awaits before it disables anything.
+    if (placementInFlight.current) return;
+    placementInFlight.current = true;
+    try {
+      await runCashfreePayAndPlaceOrder();
+    } finally {
+      placementInFlight.current = false;
+    }
+  };
+
+  const runCashfreePayAndPlaceOrder = async () => {
     // Run the same validations as handlePlaceOrder
     if (tableNumber === 0 && !orderType) {
       toast.error("Please select an order type");
