@@ -1025,7 +1025,11 @@ export const usePOSStore = create<POSState>((set, get) => ({
           payment_details: null,
           display_id: getNextDisplayOrderNumber.toString(),
           table_name: get().tableName || null,
-          payment_method: paymentMethod || "cash",
+          // No default: leave the payment method unset until the counter records
+          // it (matching the non-Petpooja path above). Defaulting to "cash"
+          // pre-selected Cash in the POS payment selector and mislabelled orders
+          // the customer actually paid by UPI/card.
+          payment_method: paymentMethod || null,
           petpooja_restaurant_id: partnerData.petpooja_restaurant_id,
           items: (() => {
             // Collect freebie pp_ids from discounts to mark matching cart items
