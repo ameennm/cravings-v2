@@ -87,6 +87,19 @@ export const buildNewPartnerTrialSubscription = (country?: string) => {
 // matching the Delivery settings' own empty state — the partner sets their own
 // pricing in Settings → Delivery. Delivery & takeaway both run all day
 // (00:00–23:59) by default.
+/**
+ * The delivery radius assumed when a partner has never set one.
+ *
+ * Both settings screens already DISPLAY this when the stored value is missing
+ * (admin-v3 `num(r.delivery_radius, 15)`, admin-v2 `stored.delivery_radius ||
+ * 15`), but checkout's guard read the raw value — `if (delivery_radius && ...)`
+ * — so an unset radius meant NO limit at all. 231 of the 587 delivery-enabled
+ * partners are in that state: their settings page says "15 km" while checkout
+ * would accept an order from any distance. Shared from here so the number the
+ * partner is shown and the number that is enforced cannot drift apart again.
+ */
+export const DEFAULT_DELIVERY_RADIUS_KM = 15;
+
 export const NEW_PARTNER_DELIVERY_RATE = 0;
 
 export const NEW_PARTNER_DELIVERY_RULES = {

@@ -63,7 +63,7 @@ import { isWithinTimeWindow } from "@/lib/isWithinTimeWindow";
 import { getGstAmount, calculateGstForItems, calculateDeliveryDistanceAndCost } from "../OrderDrawer";
 import { getTakeawayAdjustment, takeawayChargeForItems, takeawayUnitAdjustment } from "@/lib/takeawayPricing";
 import { computeParcelCharge } from "@/lib/parcelCharge";
-import { computeRoundOff, isRoundOffEnabled } from "@/lib/roundOff";
+import { computeRoundOff, isRoundOffEnabled, billRowAmount } from "@/lib/roundOff";
 import { taxLabel } from "@/lib/taxLabel";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { useLiveStock } from "@/store/liveStockStore";
@@ -4628,7 +4628,7 @@ const PlaceOrderModalV2 = ({
                             Calculating…
                           </span>
                         ) : deliveryCharge > 0 ? (
-                          <span className="text-gray-900"><MenuPrice currency={currency} amount={deliveryCharge.toFixed(0)} /></span>
+                          <span className="text-gray-900"><MenuPrice currency={currency} amount={billRowAmount(deliveryCharge)} /></span>
                         ) : (
                           <span className="font-semibold" style={{ color: accent }}>Free</span>
                         )}
@@ -4649,13 +4649,13 @@ const PlaceOrderModalV2 = ({
                     </div>
                   )}
                   {parcelCharge > 0 && (
-                    <Row label="Packaging Charge" value={<MenuPrice currency={currency} amount={parcelCharge.toFixed(0)} />} />
+                    <Row label="Packaging Charge" value={<MenuPrice currency={currency} amount={billRowAmount(parcelCharge)} />} />
                   )}
                   {qrExtraCharge > 0 && qrGroup?.name && (
-                    <Row label={qrGroup.name} value={<MenuPrice currency={currency} amount={qrExtraCharge.toFixed(0)} />} />
+                    <Row label={qrGroup.name} value={<MenuPrice currency={currency} amount={billRowAmount(qrExtraCharge)} />} />
                   )}
                   {additionalGst > 0 && (
-                    <Row label={`${taxLabel(hotelData?.country, hotelData?.delivery_rules)} & Other Charges`} value={<MenuPrice currency={currency} amount={additionalGst.toFixed(0)} />} />
+                    <Row label={`${taxLabel(hotelData?.country, hotelData?.delivery_rules)} & Other Charges`} value={<MenuPrice currency={currency} amount={billRowAmount(additionalGst)} />} />
                   )}
                   {roundOff !== 0 && (
                     <Row label="Round Off" value={<MenuPrice currency={currency} amount={roundOff.toFixed(2)} />} />

@@ -70,6 +70,8 @@ interface OrderingDraft {
   free_delivery_enabled: boolean;
   free_delivery_min_order: number;
   hide_delivery_charge: boolean;
+  /** delivery_rules.two_way_charge — bills the round trip. */
+  two_way_charge: boolean;
   pool_pickup_otp: boolean;
   pool_drop_otp: boolean;
   self_courier: SelfCourierRules;
@@ -137,6 +139,7 @@ function read(partner: any): OrderingDraft {
     free_delivery_enabled: !!r.free_delivery_enabled,
     free_delivery_min_order: num(r.free_delivery_min_order, 0),
     hide_delivery_charge: !!r.hide_delivery_charge,
+    two_way_charge: !!r.two_way_charge,
     pool_pickup_otp: !!r.pool_pickup_otp,
     pool_drop_otp: !!r.pool_drop_otp,
     self_courier: readSelfCourierRules({ delivery_rules: r }),
@@ -187,6 +190,7 @@ function build(d: OrderingDraft, partner: any): Record<string, unknown> {
       free_delivery_enabled: d.free_delivery_enabled,
       free_delivery_min_order: d.free_delivery_min_order,
       hide_delivery_charge: d.hide_delivery_charge,
+      two_way_charge: d.two_way_charge,
       pool_pickup_otp: d.pool_pickup_otp,
       pool_drop_otp: d.pool_drop_otp,
       self_courier: d.self_courier,
@@ -523,6 +527,25 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
             basis="150px"
           />
         </FieldRow>
+        <ToggleRow
+          title="Charge for the return trip"
+          desc={
+            draft.two_way_charge
+              ? "On. The delivery charge is doubled — the rider is paid for riding out and back."
+              : "Doubles the delivery charge, so a rider who has to ride back is paid for both legs."
+          }
+          checked={draft.two_way_charge}
+          onChange={(v) => patch({ two_way_charge: v })}
+          divider
+        />
+        {draft.two_way_charge ? (
+          <Note>
+            Doubles the charge, not the distance — a {currency}
+            {draft.first_km_rate || draft.delivery_rate} fee is billed as {currency}
+            {(draft.first_km_rate || draft.delivery_rate) * 2}. Porter and Rapido
+            quotes are their real fare for the real trip, so they are never doubled.
+          </Note>
+        ) : null}
         <ToggleRow
           title="Free delivery over a value"
           desc={

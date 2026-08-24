@@ -91,6 +91,7 @@ function rulesFromPartner(data: any): DeliveryRules {
         parcel_charge_type: stored.parcel_charge_type || "fixed",
         parcel_charge_items: stored.parcel_charge_items || {},
         hide_delivery_charge: stored.hide_delivery_charge ?? false,
+        two_way_charge: stored.two_way_charge ?? false,
         pool_pickup_otp: stored.pool_pickup_otp ?? false,
         pool_drop_otp: stored.pool_drop_otp ?? false,
         delivery_provider_priority: stored.delivery_provider_priority || ["porter", "rapido"],
@@ -381,6 +382,7 @@ export function DeliverySettings() {
         parcel_charge_type: "fixed",
         parcel_charge_items: {},
         hide_delivery_charge: false,
+        two_way_charge: false,
     });
     const [whatsappNumbers, setWhatsappNumbers] = useState<{ number: string; area: string }[]>([]);
     // Opened from the delivery save when the WhatsApp number (owned by Store
@@ -1649,6 +1651,24 @@ export function DeliverySettings() {
                                     </p>
                                 </div>
                             ) : null}
+                        </div>
+                    )}
+
+                    {!liveQuoteCharge && (
+                        <div className="flex items-center justify-between">
+                            <div className="space-y-0.5">
+                                <Label className="text-base">Charge for the return trip</Label>
+                                <p className="text-sm text-muted-foreground">
+                                    Doubles the delivery charge so a rider who has to ride back is paid
+                                    for both legs — a {currencySymbol}13 fee is billed as {currencySymbol}26.
+                                    Doubles the CHARGE, not the distance. Porter and Rapido quotes are
+                                    their real fare for the real trip, so they are never doubled.
+                                </p>
+                            </div>
+                            <Switch
+                                checked={deliveryRules.two_way_charge ?? false}
+                                onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, two_way_charge: checked }))}
+                            />
                         </div>
                     )}
 

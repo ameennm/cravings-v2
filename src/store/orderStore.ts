@@ -184,6 +184,9 @@ export interface DeliveryRules {
   // Mode indicator
   delivery_mode?: "basic" | "advanced";
   is_fixed_rate: boolean;
+  /** Charge the round trip: the computed fee is doubled, because the rider
+   *  rides out and back. Own pricing only — never a third-party quote. */
+  two_way_charge?: boolean;
   minimum_order_amount: number;
   delivery_time_allowed: {
     from: string;

@@ -46,3 +46,23 @@ export function roundOffCharge(
   if (amount === 0) return null;
   return { name: ROUND_OFF_NAME, amount, charge_type: "FLAT_FEE" };
 }
+
+/**
+ * A money amount for a BILL ROW, shown so the rows still add up to the total.
+ *
+ * Every row used to render with `.toFixed(0)` while the grand total was summed
+ * from the exact values. A 5% tax on ₹450 is ₹22.50: the row printed "23", the
+ * total counted 22.50, and the "Round Off" line — which exists precisely to
+ * explain the gap between the pre-round total and what is charged — could not,
+ * because the lines above it had each been rounded independently. A customer
+ * reading 450 + 40 + 23 + 0.50 got 513.50 and was charged 513.
+ *
+ * So: whole amounts stay whole (the clean look the design wants), and a
+ * fractional one shows its paise instead of quietly hiding them.
+ */
+export function billRowAmount(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  // Guard against float dust (22.499999999999996) reading as fractional.
+  const rounded = Math.round(n * 100) / 100;
+  return Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(2);
+}

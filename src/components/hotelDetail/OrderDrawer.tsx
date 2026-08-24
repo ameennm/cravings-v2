@@ -2,6 +2,7 @@
 import { HotelData } from "@/app/hotels/[...id]/page";
 import { Styles } from "@/screens/HotelMenuPage_v2";
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { DEFAULT_DELIVERY_RADIUS_KM } from "@/lib/newPartnerDefaults";
 import useOrderStore from "@/store/orderStore";
 import {
   pushEcommerceEvent,
@@ -180,9 +181,19 @@ export const calculateDeliveryDistanceAndCost = async (
       delivery_mode,
       is_fixed_rate,
       minimum_order_amount,
+      two_way_charge,
     } = hotelData?.delivery_rules || {};
 
-    if (delivery_radius && distanceInKm > delivery_radius) {
+    // Falls back to the SAME default both settings screens show when the value
+    // is unset. Reading the raw column meant an unset radius enforced nothing,
+    // so a partner whose settings page read "15 km" still took orders from any
+    // distance.
+    const effectiveRadius =
+      typeof delivery_radius === "number" && delivery_radius > 0
+        ? delivery_radius
+        : DEFAULT_DELIVERY_RADIUS_KM;
+
+    if (distanceInKm > effectiveRadius) {
       setDeliveryInfo({
         distance: distanceInKm, // rounded to 1 decimal place
         cost: 0,
@@ -217,11 +228,25 @@ export const calculateDeliveryDistanceAndCost = async (
       if (applicableRange) {
         calculatedCost = applicableRange.rate;
       } else {
-        const maxToKm = ascByTo[ascByTo.length - 1].to_km;
+        const topTier = ascByTo[ascByTo.length - 1];
+        const maxToKm = topTier.to_km;
         const minFromKm = Math.min(...ascByTo.map((r) => r.from_km));
         if (distanceInKm > maxToKm) {
-          // Beyond all tiers: use the default delivery rate per km.
-          calculatedCost = distanceInKm * deliveryRate;
+          // Past the last tier: charge the last tier's rate.
+          //
+          // This used to fall back to `distanceInKm * deliveryRate`, mixing two
+          // different price lists. In advanced mode the tiers ARE the pricing —
+          // `delivery_rate` is the BASIC-mode per-km figure, which for a partner
+          // who switched to tiers is usually a stale leftover they have not
+          // looked at in months. Truck N Burg priced 0–1 km at ₹13, still had
+          // delivery_rate 20 from before the switch, and delivered up to 15 km:
+          // every order past 1 km quietly billed ₹20/km, so a 2 km drop charged
+          // ₹40 instead of the ₹13 they had configured.
+          //
+          // Reusing the top tier also matches how a GAP between tiers already
+          // behaves (snap up to the tier whose upper bound covers the distance);
+          // beyond the top tier, that tier is simply the one that applies.
+          calculatedCost = topTier.rate;
         } else if (distanceInKm < minFromKm) {
           // Genuinely below the smallest tier: free.
           calculatedCost = 0;
@@ -248,6 +273,16 @@ export const calculateDeliveryDistanceAndCost = async (
       // Fallback: Simple per km pricing
       calculatedCost = distanceInKm * deliveryRate;
     }
+
+    // Round trip: the rider rides out AND back, so the partner is paying for
+    // twice the distance they quoted. Doubles the FEE, not the distance — a
+    // 1 km tier priced at 13 becomes 26, rather than being re-priced as a 2 km
+    // trip, which would land in a different tier and mean something else.
+    //
+    // Applied to the partner's OWN pricing only. It lives inside this
+    // calculation, so a Porter/Rapido/Shiprocket quote — which is the real
+    // fare for the real trip and already accounts for it — is untouched.
+    if (two_way_charge) calculatedCost = calculatedCost * 2;
 
     calculatedCost = Math.max(0, calculatedCost);
 

@@ -28,7 +28,7 @@ import { getGstAmount, calculateGstForItems, calculateDeliveryDistanceAndCost } 
 import { MenuPrice } from "../MenuPrice";
 import { getTakeawayAdjustment, takeawayChargeForItems, takeawayUnitAdjustment, type PriceAdjustment } from "@/lib/takeawayPricing";
 import { computeParcelCharge } from "@/lib/parcelCharge";
-import { computeRoundOff, isRoundOffEnabled } from "@/lib/roundOff";
+import { computeRoundOff, isRoundOffEnabled, billRowAmount } from "@/lib/roundOff";
 import { QrGroup } from "@/app/admin/qr-management/page";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { taxLabel } from "@/lib/taxLabel";
@@ -898,7 +898,7 @@ const BillCard = ({
             <div className="flex justify-between text-sm">
               <span style={{ color: "var(--pom-text-muted)" }}>Delivery Charges</span>
               {agentPrice > 0 ? (
-                <span className="text-inherit"><MenuPrice currency={currency} amount={agentPrice.toFixed(0)} /></span>
+                <span className="text-inherit"><MenuPrice currency={currency} amount={billRowAmount(agentPrice)} /></span>
               ) : (
                 <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>
                   Free
@@ -918,7 +918,7 @@ const BillCard = ({
             <div className="flex justify-between text-sm">
               <span style={{ color: "var(--pom-text-muted)" }}>Delivery Charges</span>
               {(deliveryInfo?.cost ?? 0) > 0 ? (
-                <span className="text-inherit"><MenuPrice currency={currency} amount={deliveryInfo.cost.toFixed(0)} /></span>
+                <span className="text-inherit"><MenuPrice currency={currency} amount={billRowAmount(deliveryInfo.cost)} /></span>
               ) : (
                 <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>
                   Free
@@ -943,9 +943,9 @@ const BillCard = ({
                   Calculating…
                 </span>
               ) : porterQuote.available && typeof porterQuote.fare === "number" ? (
-                <span className="text-inherit"><MenuPrice currency={currency} amount={porterQuote.fare.toFixed(0)} /></span>
+                <span className="text-inherit"><MenuPrice currency={currency} amount={billRowAmount(porterQuote.fare)} /></span>
               ) : deliveryCharges > 0 ? (
-                <span className="text-inherit"><MenuPrice currency={currency} amount={deliveryCharges.toFixed(0)} /></span>
+                <span className="text-inherit"><MenuPrice currency={currency} amount={billRowAmount(deliveryCharges)} /></span>
               ) : (
                 <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>Free</span>
               )}
@@ -964,7 +964,7 @@ const BillCard = ({
             <div className="flex justify-between text-sm">
               <span style={{ color: "var(--pom-text-muted)" }}>Delivery Charges</span>
               {deliveryCharges > 0 ? (
-                <span className="text-inherit"><MenuPrice currency={currency} amount={deliveryCharges.toFixed(0)} /></span>
+                <span className="text-inherit"><MenuPrice currency={currency} amount={billRowAmount(deliveryCharges)} /></span>
               ) : (
                 <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>Free</span>
               )}
