@@ -48,7 +48,7 @@ import { subscribeToHasura } from "@/lib/hasuraSubscription";
 import { isCancelledOrderFrozen, isCompletedOrderLockEnabled } from "@/lib/orderStatus";
 import { localDateInTz, todayLocalDate, todayRange } from "@/lib/partnerTime";
 import { printKotAndBill, type PrintDoc } from "@/lib/printOrder";
-import { posMethodLabel } from "@/lib/orderLabels";
+import { posMethodLabel, getOrderSubType } from "@/lib/orderLabels";
 import { computeRoundOff, isRoundOffEnabled } from "@/lib/roundOff";
 import {
   applyTakeawayAdjustment,
@@ -790,13 +790,13 @@ export function POSCartPanel({
     (userData?.role !== "captain" || activeOrderData.status !== "completed") &&
     !(isCompletedOrderLockEnabled(userData) && activeOrderData.status === "completed");
 
-  // Payment type is a counter concept: on delivery nobody at the counter knows
-  // how it was paid (rider collects, or it was online), matching the bill gate.
+  // Payment type is a counter concept: on a real delivery nobody at the counter
+  // knows how it was paid (rider collects, or it was online). Use the SUB-type,
+  // not `type`: a takeaway is stored as `type: "delivery"` with no address, so a
+  // plain `type === "delivery"` check wrongly hid the selector for takeaways —
+  // exactly the POS orders that need it. Only a delivery WITH an address hides.
   const activeIsDelivery =
-    !!activeOrderData &&
-    (activeOrderData.type === "delivery" ||
-      (typeof activeOrderData.deliveryAddress === "string" &&
-        activeOrderData.deliveryAddress.trim().length > 0));
+    !!activeOrderData && getOrderSubType(activeOrderData) === "delivery";
 
   const statusOptions =
     isCompletedOrderLockEnabled(userData) && activeOrderData?.status === "completed"
