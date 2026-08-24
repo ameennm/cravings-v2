@@ -48,6 +48,7 @@ import { subscribeToHasura } from "@/lib/hasuraSubscription";
 import { isCancelledOrderFrozen, isCompletedOrderLockEnabled } from "@/lib/orderStatus";
 import { localDateInTz, todayLocalDate, todayRange } from "@/lib/partnerTime";
 import { printKotAndBill, type PrintDoc } from "@/lib/printOrder";
+import { posMethodLabel } from "@/lib/orderLabels";
 import { computeRoundOff, isRoundOffEnabled } from "@/lib/roundOff";
 import {
   applyTakeawayAdjustment,
@@ -766,12 +767,36 @@ export function POSCartPanel({
     setIsSelectingPaymentMethod(false);
   };
 
+  // Record the payment type straight from the order-detail panel, independent of
+  // printing — the counter can mark how the customer paid the moment the order
+  // is placed. Tapping the already-selected method clears it back to "not set".
+  const setActiveOrderPaymentMethod = async (method: string) => {
+    if (!activeOrderData) return;
+    const order = activeOrderData;
+    const next = order.payment_method === method ? "" : method;
+    try {
+      await updateOrderPaymentMethod(order.id, next);
+      setSelectedOrder({ ...order, payment_method: next });
+    } catch (e) {
+      console.error("[V3 POS] payment method update failed:", e);
+      toast.error("Couldn't record the payment method");
+    }
+  };
+
   /* ------------------------------------------------------- derived flags */
 
   const canEditActiveOrder =
     !!activeOrderData &&
     (userData?.role !== "captain" || activeOrderData.status !== "completed") &&
     !(isCompletedOrderLockEnabled(userData) && activeOrderData.status === "completed");
+
+  // Payment type is a counter concept: on delivery nobody at the counter knows
+  // how it was paid (rider collects, or it was online), matching the bill gate.
+  const activeIsDelivery =
+    !!activeOrderData &&
+    (activeOrderData.type === "delivery" ||
+      (typeof activeOrderData.deliveryAddress === "string" &&
+        activeOrderData.deliveryAddress.trim().length > 0));
 
   const statusOptions =
     isCompletedOrderLockEnabled(userData) && activeOrderData?.status === "completed"
@@ -1772,7 +1797,49 @@ export function POSCartPanel({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
+              <>
+                {/* Payment type — set how the customer paid straight from the
+                    order detail, above the print actions. */}
+                {!activeIsDelivery && (
+                  <div className="mb-3">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className={FIELD_LABEL}>Payment</span>
+                      <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+                        {activeOrderData.payment_method
+                          ? posMethodLabel(activeOrderData.payment_method)
+                          : "Not set"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { value: "cash", label: "Cash", glyph: "💵" },
+                          { value: "upi", label: "UPI", glyph: "📱" },
+                          { value: "card", label: "Card", glyph: "💳" },
+                        ] as const
+                      ).map((m) => {
+                        const active = activeOrderData.payment_method === m.value;
+                        return (
+                          <button
+                            key={m.value}
+                            type="button"
+                            onClick={() => setActiveOrderPaymentMethod(m.value)}
+                            className={cn(
+                              "flex h-[46px] flex-col items-center justify-center gap-0.5 rounded-md border text-[12px] font-medium transition-colors",
+                              active
+                                ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-50 dark:bg-zinc-50 dark:text-zinc-950"
+                                : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700",
+                            )}
+                          >
+                            <span className="text-base leading-none">{m.glyph}</span>
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={handlePrintBill}
@@ -1812,7 +1879,8 @@ export function POSCartPanel({
                     Edit order
                   </AdminV3Button>
                 )}
-              </div>
+                </div>
+              </>
             )}
           </div>
         </div>
