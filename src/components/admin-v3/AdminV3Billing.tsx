@@ -18,6 +18,10 @@ import { fetchFromHasura } from "@/lib/hasuraClient";
 import { useSubscriptionGate } from "@/hooks/useSubscriptionGate";
 import { useProSubscribe } from "@/components/admin-v2/useProSubscribe";
 import { SUPPORT_WHATSAPP } from "@/lib/subscriptionConfig";
+import {
+  useSubscriptionBilling,
+  hasLiveSubscription,
+} from "@/hooks/useSubscriptionBilling";
 import plansData from "@/data/plans.json";
 
 import { AdminV3Button, MiniProgress, StatusPill, V3Card } from "./ui/primitives";
@@ -146,8 +150,22 @@ function PlanCard() {
       ? (jsonPlan!.features as string[])
       : [];
 
-  const expiry = gate.expiryDate ?? safeDate(sub?.expiryDate);
+  // Razorpay is the authority on the schedule. `subscription_details.expiryDate`
+  // is derived once at checkout and never revised, so it drifts by a day
+  // immediately and cannot know that a mandate stopped collecting — a halted
+  // subscription still reads "active" there. Fall back to the stored date only
+  // when there is no Razorpay subscription to ask about.
+  const billing = useSubscriptionBilling(
+    partner?.id,
+    (sub as any)?.razorpay_subscription_id,
+  );
+
+  const liveNextCharge =
+    billing?.ok && billing.nextChargeAt ? new Date(billing.nextChargeAt) : null;
+  const expiry = liveNextCharge ?? gate.expiryDate ?? safeDate(sub?.expiryDate);
   const daysAway = expiry ? differenceInCalendarDays(expiry, new Date()) : null;
+  const lastPaid = billing?.lastPaidAt ? new Date(billing.lastPaidAt) : null;
+  const hasLiveSub = hasLiveSubscription(billing);
 
   // Status pill — mirrors the gate states admin-v2 badges.
   const statusTone: "green" | "amber" | "neutral" =
@@ -262,6 +280,66 @@ function PlanCard() {
               <span className="text-xs leading-snug text-zinc-400 dark:text-zinc-500">
                 No renewal date on this plan
               </span>
+            </div>
+          )}
+
+          {/* Autopay, straight from Razorpay. Only shown when there IS a
+              subscription to report on — a manually-renewed plan has no mandate
+              and an "Autopay off" line there would be a statement about
+              something that does not exist. */}
+          {hasLiveSub && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <span
+                className={[
+                  "inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px] font-semibold leading-none",
+                  billing?.autopayOn
+                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
+                    : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
+                ].join(" ")}
+              >
+                <span
+                  className={[
+                    "h-1.5 w-1.5 rounded-full",
+                    billing?.autopayOn ? "bg-emerald-500" : "bg-amber-500",
+                  ].join(" ")}
+                />
+                {billing?.autopayOn ? "Autopay on" : "Autopay off"}
+                {billing?.paymentMethod ? ` · ${billing.paymentMethod.toUpperCase()}` : ""}
+              </span>
+              {billing?.status && !billing.autopayOn && (
+                <span className="text-[11px] font-medium leading-none text-amber-700 dark:text-amber-400">
+                  {billing.status === "halted"
+                    ? "Razorpay stopped collecting"
+                    : `Razorpay status: ${billing.status}`}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Last payment Razorpay actually COLLECTED — not the last invoice it
+              raised. A failing mandate keeps issuing invoices that sit unpaid,
+              so the newest invoice is routinely one nobody paid. */}
+          {hasLiveSub && lastPaid && (
+            <div className="mt-2 flex items-center gap-[7px]">
+              <CalendarDays
+                size={14}
+                strokeWidth={1.8}
+                className="flex-none text-zinc-400 dark:text-zinc-500"
+              />
+              <span className="text-xs leading-snug text-zinc-400 dark:text-zinc-500">
+                {`Last paid ${format(lastPaid, "d MMMM yyyy")}`}
+                {billing?.lastPaidAmount != null
+                  ? ` · ${partner?.currency || "₹"}${billing.lastPaidAmount}`
+                  : ""}
+              </span>
+            </div>
+          )}
+
+          {hasLiveSub && (billing?.unpaidInvoices ?? 0) > 0 && (
+            <div className="mt-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[11.5px] leading-snug text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+              {billing!.unpaidInvoices === 1
+                ? "1 invoice is unpaid — autopay could not collect it."
+                : `${billing!.unpaidInvoices} invoices are unpaid — autopay could not collect them.`}
             </div>
           )}
         </div>

@@ -12,6 +12,10 @@ import { useEffect } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import plansData from "@/data/plans.json";
 import { isFreePlan } from "@/lib/getPlanLimits";
+import {
+  useSubscriptionBilling,
+  hasLiveSubscription,
+} from "@/hooks/useSubscriptionBilling";
 
 export function SubscriptionStatus() {
     const { userData } = useAuthStore();
@@ -28,7 +32,19 @@ export function SubscriptionStatus() {
     // Date calculation - free plan has no expiry
     const periodDays = sub?.plan?.period_days;
     const hasNoExpiry = periodDays === -1 || isOnFreePlan;
-    const expiry = !hasNoExpiry && sub?.expiryDate ? parseISO(sub.expiryDate) : null;
+    // Razorpay is the authority when a mandate exists. sub.expiryDate is derived
+    // once at checkout and never revised, so it drifts by a day and — the real
+    // problem — still reads "active" long after autopay has stopped collecting.
+    const billing = useSubscriptionBilling(
+        userData?.id,
+        (sub as any)?.razorpay_subscription_id,
+    );
+    const liveSub = hasLiveSubscription(billing);
+    const liveNext = billing?.nextChargeAt ? parseISO(billing.nextChargeAt) : null;
+    const lastPaid = billing?.lastPaidAt ? parseISO(billing.lastPaidAt) : null;
+    const expiry = hasNoExpiry
+        ? null
+        : (liveNext ?? (sub?.expiryDate ? parseISO(sub.expiryDate) : null));
     const daysLeft = expiry ? Math.ceil((expiry.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)) : 0;
     const isExpired = !hasNoExpiry && daysLeft < 0;
 
@@ -140,9 +156,40 @@ export function SubscriptionStatus() {
                                 {hasNoExpiry ? (
                                     <span>Free Plan — No expiry</span>
                                 ) : (
-                                    <span>Expires {expiry ? format(expiry, "PPP") : "Never"} ({isExpired ? 'Expired' : `${daysLeft} days left`})</span>
+                                    <span>
+                                        {liveNext ? "Next charge " : "Expires "}
+                                        {expiry ? format(expiry, "PPP") : "Never"} ({isExpired ? 'Expired' : `${daysLeft} days left`})
+                                    </span>
                                 )}
                             </div>
+
+                            {/* Autopay + last collected payment, from Razorpay. Only
+                                when a mandate exists: a manually renewed plan has
+                                none, and "Autopay off" would describe nothing. */}
+                            {liveSub && (
+                                <div className="flex flex-wrap items-center gap-2 text-sm">
+                                    <Badge className={billing?.autopayOn ? "bg-green-600" : "bg-orange-500"}>
+                                        {billing?.autopayOn ? "AUTOPAY ON" : "AUTOPAY OFF"}
+                                        {billing?.paymentMethod ? ` · ${billing.paymentMethod.toUpperCase()}` : ""}
+                                    </Badge>
+                                    {!billing?.autopayOn && billing?.status === "halted" && (
+                                        <span className="text-xs text-orange-600">Razorpay stopped collecting</span>
+                                    )}
+                                </div>
+                            )}
+                            {liveSub && lastPaid && (
+                                <div className="text-xs text-gray-500 dark:text-gray-400">
+                                    Last paid {format(lastPaid, "PPP")}
+                                    {billing?.lastPaidAmount != null ? ` · ₹${billing.lastPaidAmount}` : ""}
+                                </div>
+                            )}
+                            {liveSub && (billing?.unpaidInvoices ?? 0) > 0 && (
+                                <div className="rounded-md bg-orange-50 px-3 py-2 text-xs text-orange-800">
+                                    {billing!.unpaidInvoices === 1
+                                        ? "1 invoice is unpaid — autopay could not collect it."
+                                        : `${billing!.unpaidInvoices} invoices are unpaid — autopay could not collect them.`}
+                                </div>
+                            )}
                         </div>
 
                         {/* Usage Stats - Show Scan Limit for everyone, Usage only for International */}

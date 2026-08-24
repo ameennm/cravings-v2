@@ -2,6 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { SubscriptionStatus } from "./SubscriptionStatus";
+import {
+  useSubscriptionBilling,
+  hasLiveSubscription,
+} from "@/hooks/useSubscriptionBilling";
 import { Partner, useAuthStore } from "@/store/authStore";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,6 +67,20 @@ function BillingSummary() {
     userData?.role === "partner" ? userData.subscription_details : undefined;
   const startDate = sub?.startDate ? parseISO(sub.startDate) : null;
 
+  // Razorpay owns the schedule. gate.expiryDate comes from
+  // subscription_details.expiryDate, derived once at checkout and never revised
+  // — it drifts a day immediately and cannot tell that a mandate has halted.
+  const billing = useSubscriptionBilling(
+    userData?.id,
+    (sub as any)?.razorpay_subscription_id,
+  );
+  const liveSub = hasLiveSubscription(billing);
+  const nextCharge =
+    (billing?.nextChargeAt ? new Date(billing.nextChargeAt) : null) ??
+    gate.expiryDate ??
+    null;
+  const lastPaid = billing?.lastPaidAt ? new Date(billing.lastPaidAt) : null;
+
   const usagePercent =
     gate.isTrial && gate.limit
       ? Math.min(100, ((gate.usage ?? 0) / gate.limit) * 100)
@@ -123,19 +141,56 @@ function BillingSummary() {
           </div>
         )}
 
-        {/* Pro next billing */}
-        {gate.isPro && gate.expiryDate && (
+        {/* Pro next billing — Razorpay's own charge date when there is a
+            mandate, the stored date otherwise. */}
+        {gate.isPro && nextCharge && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <CalendarClock className="h-4 w-4" />
             {gate.state === "ok" ? (
-              <span>Next billing on {format(gate.expiryDate, "PPP")}</span>
+              <span>Next billing on {format(nextCharge, "PPP")}</span>
             ) : (
               <span>
-                Access ends on {format(gate.expiryDate, "PPP")} — renew to
+                Access ends on {format(nextCharge, "PPP")} — renew to
                 continue
               </span>
             )}
           </div>
+        )}
+
+        {/* Autopay, straight from Razorpay. Shown only when a mandate exists —
+            "Autopay off" on a manually renewed plan would describe something
+            that was never set up. */}
+        {liveSub && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge className={billing?.autopayOn ? "bg-green-600" : "bg-orange-500"}>
+              {billing?.autopayOn ? "AUTOPAY ON" : "AUTOPAY OFF"}
+              {billing?.paymentMethod ? ` · ${billing.paymentMethod.toUpperCase()}` : ""}
+            </Badge>
+            {!billing?.autopayOn && billing?.status && (
+              <span className="text-xs text-orange-600">
+                {billing.status === "halted"
+                  ? "Razorpay stopped collecting"
+                  : `Razorpay status: ${billing.status}`}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Last payment COLLECTED, not the last invoice raised: a failing
+            mandate keeps issuing invoices that are never paid. */}
+        {liveSub && lastPaid && (
+          <p className="text-xs text-muted-foreground">
+            Last paid {format(lastPaid, "PPP")}
+            {billing?.lastPaidAmount != null ? ` · ₹${billing.lastPaidAmount}` : ""}
+          </p>
+        )}
+
+        {liveSub && (billing?.unpaidInvoices ?? 0) > 0 && (
+          <p className="rounded-md bg-orange-50 px-3 py-2 text-xs text-orange-800">
+            {billing!.unpaidInvoices === 1
+              ? "1 invoice is unpaid — autopay could not collect it."
+              : `${billing!.unpaidInvoices} invoices are unpaid — autopay could not collect them.`}
+          </p>
         )}
 
         {startDate && (
