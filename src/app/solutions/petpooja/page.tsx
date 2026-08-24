@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { ButtonV2 } from "@/components/ui/ButtonV2";
+import { GET_QUOTE_WHATSAPP, GET_QUOTE_LABEL } from "@/lib/getQuoteWhatsApp";
 import StartFreeTrailSection from "@/components/home/StartFreeTrailSection";
 import Footer from "@/components/Footer";
 import WhatsAppButton from "@/components/WhatsAppButton";
@@ -713,8 +714,8 @@ export default async function PetPoojaPage() {
                 <ButtonV2 href="https://wa.me/918590115462?text=Hi%2C%20I%27m%20interested%20in%20PetPooja%20%2B%20Menuthere" variant="primary" className="bg-[#0A0A0B] text-white border-white/20 hover:bg-[#1A1A1C] hover:text-white hover:border-white/30 text-nowrap">
                   {c.heroPrimaryCta}
                 </ButtonV2>
-                <ButtonV2 href="/pricing#plan-petpooja" variant="secondary" className="border-white/40 text-white hover:bg-white/10 hover:text-white hover:border-white/60 text-nowrap">
-                  {c.savingsSecondaryCta}
+                <ButtonV2 href={GET_QUOTE_WHATSAPP} target="_blank" variant="secondary" className="border-white/40 text-white hover:bg-white/10 hover:text-white hover:border-white/60 text-nowrap">
+                  {GET_QUOTE_LABEL}
                 </ButtonV2>
               </div>
             </div>

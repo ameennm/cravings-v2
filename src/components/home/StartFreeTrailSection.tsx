@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getT } from "@/lib/i18n/server";
+import { GET_QUOTE_WHATSAPP, GET_QUOTE_LABEL } from "@/lib/getQuoteWhatsApp";
 
 type Theme = "orange" | "whatsapp";
 
@@ -64,12 +65,14 @@ export default async function StartFreeTrailSection({
             >
               {copy.landing.ctaBannerPrimaryButton}
             </Link>
-            <Link
-              href="/pricing"
+            <a
+              href={GET_QUOTE_WHATSAPP}
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center rounded-full border border-[rgba(11,11,12,0.14)] bg-white px-6 py-3 text-sm font-semibold text-[#0A0A0B] transition-colors duration-200 hover:border-[rgba(11,11,12,0.28)] hover:bg-[rgba(11,11,12,0.02)]"
             >
-              {copy.landing.ctaBannerSecondaryButton}
-            </Link>
+              {GET_QUOTE_LABEL}
+            </a>
           </div>
         </div>
       </div>

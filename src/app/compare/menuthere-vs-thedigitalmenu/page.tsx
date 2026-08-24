@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import Link from "next/link";
 import { ButtonV2 } from "@/components/ui/ButtonV2";
+import { GET_QUOTE_WHATSAPP, GET_QUOTE_LABEL } from "@/lib/getQuoteWhatsApp";
 import StartFreeTrailSection from "@/components/home/StartFreeTrailSection";
 import Footer from "@/components/Footer";
 import WhatsAppButton from "@/components/WhatsAppButton";
@@ -155,8 +156,8 @@ export default function MenuthereVsTheDigitalMenuPage() {
             <ButtonV2 href="/get-started" variant="primary">
               Try Menuthere Free
             </ButtonV2>
-            <ButtonV2 href="/pricing" variant="secondary">
-              See Pricing
+            <ButtonV2 href={GET_QUOTE_WHATSAPP} target="_blank" variant="secondary">
+              {GET_QUOTE_LABEL}
             </ButtonV2>
           </div>
         </div>
@@ -423,8 +424,8 @@ export default function MenuthereVsTheDigitalMenuPage() {
             <ButtonV2 href="/get-started" variant="primary">
               Get Started Free
             </ButtonV2>
-            <ButtonV2 href="/pricing" variant="secondary">
-              View Pricing
+            <ButtonV2 href={GET_QUOTE_WHATSAPP} target="_blank" variant="secondary">
+              {GET_QUOTE_LABEL}
             </ButtonV2>
           </div>
           <p className="text-xs text-stone-400 mt-4">
