@@ -38,6 +38,7 @@ import {
   getDispatchProgress,
 } from "@/app/actions/porterBridge";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { OrderIdShort } from "@/components/ui/OrderIdShort";
 import { dispatchDeliveryPool } from "@/app/actions/deliveryPoolDispatch";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { displayChargeName } from "@/lib/chargeLabel";
@@ -746,7 +747,7 @@ export function OrderDetailView({
                   )}
                   <InfoRow
                     label="Order ID"
-                    value={<span className="font-mono text-[12px]">{order.id.slice(0, 8)}</span>}
+                    value={<OrderIdShort id={order.id} className="text-[12px]" />}
                   />
                   {/* The short id is what the dashboard shows everywhere, but
                       support tickets, Hasura and the bridge all key on the full
@@ -837,7 +838,7 @@ export function OrderDetailView({
             </span>
             <span className="text-zinc-300 dark:text-zinc-600">·</span>
             <span className="font-mono text-[12px] font-medium text-zinc-500 dark:text-zinc-400">
-              #{order.id.slice(0, 8)}
+              <OrderIdShort id={order.id} prefix />
             </span>
             {idCopied ? (
               <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-green-700 dark:text-green-400">

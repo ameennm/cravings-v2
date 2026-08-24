@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { OrderIdShort } from "@/components/ui/OrderIdShort";
 
 import {
   Loader2,
@@ -515,7 +516,7 @@ export function AdminV2AllOrders() {
                             </span>
                           </div>
                         ) : (
-                          <span>{order.id.slice(0, 8)}</span>
+                          <OrderIdShort id={order.id} />
                         )}
                         <PickupOtpBadge
                           meta={order.delivery_provider_meta}
@@ -524,7 +525,7 @@ export function AdminV2AllOrders() {
                       </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground font-mono">
-                      {order.id.slice(0, 8)}
+                      <OrderIdShort id={order.id} />
                     </TableCell>
                     <TableCell>
                       {order.tableName ||
@@ -689,7 +690,7 @@ export function AdminV2AllOrders() {
                           : `Order #${order.id.slice(0, 8)}`}
                       </CardTitle>
                       <p className="text-xs text-muted-foreground font-mono mt-0.5">
-                        ID: #{order.id.slice(0, 8)}
+                        ID: <OrderIdShort id={order.id} prefix />
                       </p>
                     </div>
                     <div onClick={(e) => e.stopPropagation()}>

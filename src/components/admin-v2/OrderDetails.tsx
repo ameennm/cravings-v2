@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Badge } from "@/components/ui/badge";
+import { OrderIdShort } from "@/components/ui/OrderIdShort";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Bike, XCircle, AlertTriangle, AlarmClock } from "lucide-react";
 import { printKotAndBill, type PrintDoc } from "@/lib/printOrder";
@@ -492,7 +493,7 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                         <p className="text-muted-foreground">
                             {format(new Date(order.createdAt), "PPP p")}
                         </p>
-                        <p className="text-sm text-muted-foreground font-mono">ID: #{order.id.slice(0, 8)}</p>
+                        <p className="text-sm text-muted-foreground font-mono">ID: <OrderIdShort id={order.id} prefix /></p>
                     </div>
                 </div>
 

@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { OrderIdShort } from "@/components/ui/OrderIdShort";
 import { CancelOrderDialog } from "@/components/CancelOrderDialog";
 import { AssignDriverDialog } from "@/components/admin-v2/AssignDriverDialog";
 import { PasswordProtectionModal } from "@/components/admin-v2/PasswordProtectionModal";
@@ -1028,7 +1029,7 @@ export function AdminV3Orders() {
                   </div>
 
                   <div className="px-4 py-3.5 font-mono text-[12.5px] font-medium text-zinc-500 dark:text-zinc-400">
-                    {order.id.slice(0, 8)}
+                    <OrderIdShort id={order.id} />
                   </div>
 
                   <div className="px-4 py-3.5">

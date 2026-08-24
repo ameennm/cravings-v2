@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { OrderIdShort } from "@/components/ui/OrderIdShort";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
@@ -1117,7 +1118,7 @@ export function AdminV2Orders() {
                             </span>
                           </div>
                         ) : (
-                          <span>{order.id.slice(0, 8)}</span>
+                          <OrderIdShort id={order.id} />
                         )}
                         <PickupOtpBadge
                           meta={order.delivery_provider_meta}
@@ -1126,7 +1127,7 @@ export function AdminV2Orders() {
                       </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground font-mono">
-                      {order.id.slice(0, 8)}
+                      <OrderIdShort id={order.id} />
                     </TableCell>
                     <TableCell>
                       {getTableLocationLabel(order)}
@@ -1319,7 +1320,7 @@ export function AdminV2Orders() {
                           : `Order #${order.id.slice(0, 8)}`}
                       </CardTitle>
                       <p className="text-xs text-muted-foreground font-mono mt-0.5">
-                        ID: #{order.id.slice(0, 8)}
+                        ID: <OrderIdShort id={order.id} prefix />
                       </p>
                     </div>
                     <div onClick={(e) => e.stopPropagation()}>
