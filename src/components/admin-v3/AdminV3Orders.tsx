@@ -39,7 +39,7 @@ import { PaymentMethodChooseV2 } from "@/components/admin-v2/PaymentMethodChoose
 import { expireCfOrder } from "@/app/actions/cfOrders";
 import { useHasOwnDrivers } from "@/hooks/useHasOwnDrivers";
 import { hasInvoiceNo, isDraftInvoiceNo } from "@/lib/invoiceNumber";
-import { getOrderTypeLabel, getPaymentDisplayLabel } from "@/lib/orderLabels";
+import { getOrderTypeLabel, getPaymentDisplayLabel, getOrderSubType, isPosOrder } from "@/lib/orderLabels";
 import {
   isCancelledOrderFrozen,
   isCompletedOrderLockEnabled,
@@ -130,11 +130,18 @@ const getPrebookUrgency = (
   return { label: `DUE IN ${Math.max(1, Math.round(diff / 60000))} MIN`, tone: "soon" };
 };
 
+// Every order type a partner can take, matching the labels getOrderTypeLabel
+// produces. Takeaway is a delivery-typed order with no address, and each of the
+// three sub-types has a POS ("POS: …") counterpart — none of which the old
+// {delivery, table, pos} list could target.
 const TYPE_FILTERS = [
   { value: "all", label: "All Types" },
   { value: "delivery", label: "Delivery" },
-  { value: "table", label: "Table" },
-  { value: "pos", label: "POS" },
+  { value: "takeaway", label: "Takeaway" },
+  { value: "dine_in", label: "Dine-in" },
+  { value: "pos_delivery", label: "POS: Delivery" },
+  { value: "pos_takeaway", label: "POS: Takeaway" },
+  { value: "pos_dine_in", label: "POS: Dine-in" },
 ];
 
 const SORTS = [
@@ -645,10 +652,24 @@ export function AdminV3Orders() {
 
   const matchesType = (order: Order) => {
     if (orderType === "all") return true;
-    if (orderType === "delivery") return order.type === "delivery";
-    if (orderType === "table") return order.type === "table_order";
-    if (orderType === "pos") return order.type === "pos";
-    return true;
+    const sub = getOrderSubType(order);
+    const pos = isPosOrder(order);
+    switch (orderType) {
+      case "delivery":
+        return sub === "delivery" && !pos;
+      case "takeaway":
+        return sub === "takeaway" && !pos;
+      case "dine_in":
+        return sub === "dine_in" && !pos;
+      case "pos_delivery":
+        return sub === "delivery" && pos;
+      case "pos_takeaway":
+        return sub === "takeaway" && pos;
+      case "pos_dine_in":
+        return sub === "dine_in" && pos;
+      default:
+        return true;
+    }
   };
 
   const matchesSearch = (order: Order) => {
@@ -775,7 +796,7 @@ export function AdminV3Orders() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search orders…"
+            placeholder="Search order ID, phone or item…"
             className="min-w-0 flex-1 border-0 bg-transparent text-[13px] font-normal text-zinc-950 outline-none placeholder:text-zinc-400 dark:text-zinc-50 dark:placeholder:text-zinc-500"
           />
         </div>
@@ -1321,6 +1342,19 @@ export function AdminV3Orders() {
             <div className="text-[12.5px] font-medium text-zinc-400 dark:text-zinc-500">
               {emptyBody(tab, source, !!searchQuery.trim())}
             </div>
+            {/* The live feed only holds recent orders. When a search comes up
+                empty here, let the partner widen it to the full order history
+                (source "all" fetches every order and re-runs the same search). */}
+            {!!searchQuery.trim() && source !== "all" && (
+              <button
+                type="button"
+                className={cn(CONTROL_LG, "mt-1")}
+                onClick={() => toggleSource("all")}
+              >
+                <List size={15} strokeWidth={1.7} />
+                Search all orders
+              </button>
+            )}
           </div>
         )}
 
@@ -1503,7 +1537,10 @@ const emptyTitle = (tab: Tab, source: Source) => {
 };
 
 const emptyBody = (tab: Tab, source: Source, searching: boolean) => {
-  if (searching) return "Nothing matches your search in this view.";
+  if (searching)
+    return source === "all"
+      ? "No order matches your search."
+      : "No match in this view — this feed only holds recent orders.";
   if (source === "draft") return "Unpaid online orders would appear here.";
   if (source === "prebook") return "Scheduled orders show up here as they are booked.";
   if (tab === "cancelled") return "Nothing was cancelled in the selected period.";
