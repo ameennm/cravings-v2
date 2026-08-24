@@ -8,6 +8,13 @@ import {
 import { DefaultHotelPageProps } from "../Default/Default";
 import { applyVisibilityState, getItemDisplayState } from "@/lib/visibility";
 import { formatDisplayName } from "@/store/categoryStore_hasura";
+import {
+  collectCategories,
+  topLevelCategories,
+  sectionsForCategory,
+  categoryIdsUnder,
+  type CategoryNode,
+} from "@/lib/categoryTree";
 import V6ItemCard from "./V6ItemCard";
 import V6CategoryTile from "./V6CategoryTile";
 import V6BannerCarousel from "./V6BannerCarousel";
@@ -277,8 +284,26 @@ const V6 = ({
 
   // Category list, offers pseudo-category, and a "Recommended" group from
   // topItems — mirrors V5's grouping so the same items surface.
+  // Two-level categories: the rail/tiles show TOP-LEVEL entries only; a parent's
+  // subcategories render as sub-headers inside its section. Degrades to the old
+  // flat list when no partner uses subcategories.
+  const categoryTree = useMemo(
+    () => topLevelCategories(collectCategories((hoteldata?.menus || []) as any, categories as any)),
+    [hoteldata?.menus, categories],
+  );
+  const nodeById = useMemo(() => {
+    const m = new Map<string, CategoryNode>();
+    for (const n of categoryTree) m.set(n.id, n);
+    return m;
+  }, [categoryTree]);
+
   const allCategoriesUnfiltered = useMemo(() => {
-    let cats = [...categories];
+    let cats: any[] = categoryTree.map((n) => ({
+      id: n.id,
+      name: n.name,
+      priority: n.priority,
+      is_active: true,
+    }));
     if (hasOffers) {
       cats = cats.filter((c) => {
         const name = c.name.toLowerCase().trim();
@@ -290,7 +315,7 @@ const V6 = ({
       cats.push({ id: "must-try", name: "Recommended", priority: -3 } as any);
     }
     return cats.sort((a, b) => (a.priority || 0) - (b.priority || 0));
-  }, [categories, hasOffers, topItems]);
+  }, [categoryTree, hasOffers, topItems]);
 
   const baseGroups = useMemo(() => {
     const tz = (hoteldata as any)?.timezone || "Asia/Kolkata";
@@ -304,7 +329,11 @@ const V6 = ({
       } else if (category.id === "must-try") {
         pool = topItems;
       } else {
-        pool = (hoteldata?.menus || []).filter((item) => item.category.id === category.id);
+        // A parent collects its own items AND its children's, grouped under
+        // subcategory sub-headers in the render.
+        const node = nodeById.get(category.id);
+        const ids = new Set(node ? categoryIdsUnder(node) : [category.id]);
+        pool = (hoteldata?.menus || []).filter((item) => ids.has(item.category.id));
       }
       const catItems = pool
         .map((item) => {
@@ -317,7 +346,7 @@ const V6 = ({
       if (catItems.length > 0) result.push({ category, items: catItems });
     }
     return result;
-  }, [allCategoriesUnfiltered, hoteldata, offers, topItems]);
+  }, [allCategoriesUnfiltered, nodeById, hoteldata, offers, topItems]);
 
   // Real menu categories (excludes the Offers / Recommended pseudo groups) — the
   // ones shown in the rail, the Categories grid and the Items tab selector.
@@ -631,6 +660,30 @@ const V6 = ({
     </>
   );
 
+  // A category's items, split into one block per subcategory (bold sub-header,
+  // a step smaller than the category title). A leaf category renders a single
+  // unnamed block — identical to the old flat grid. Shared by the home feed and
+  // the items view so both group subcategories the same way.
+  const renderCategoryBody = (g: any) => {
+    const node = nodeById.get(g.category.id);
+    const sections = node?.children.length
+      ? sectionsForCategory(node, g.items)
+      : [{ category: { id: g.category.id, name: g.category.name, priority: 0, children: [] }, items: g.items }];
+    return sections.map((sub: any, _si: number, subArr: any[]) => (
+      <div key={sub.category.id}>
+        {subArr.length > 1 && (
+          <h3 className="flex items-baseline gap-1.5 px-4 pb-1 pt-3.5 text-[13px] font-bold uppercase tracking-wide text-gray-600">
+            {formatDisplayName(sub.category.name)}
+            <span className="text-[11px] font-semibold normal-case tracking-normal text-gray-400">
+              ({sub.items.length})
+            </span>
+          </h3>
+        )}
+        {renderGrid(sub.items, g.category)}
+      </div>
+    ));
+  };
+
   return (
     <div
       style={{
@@ -827,7 +880,7 @@ const V6 = ({
                 <h2 className="px-4 pb-3 text-[16px] font-extrabold tracking-tight text-gray-900">
                   {formatDisplayName(g.category.name)}
                 </h2>
-                {renderGrid(g.items, g.category)}
+                {renderCategoryBody(g)}
               </section>
             ))}
 
@@ -906,7 +959,7 @@ const V6 = ({
                     {formatDisplayName(g.category.name)}
                   </h2>
                 )}
-                {renderGrid(g.items, g.category)}
+                {renderCategoryBody(g)}
               </section>
             ))}
             <p translate="no" className="py-6 text-center text-[10px] text-gray-300 notranslate">

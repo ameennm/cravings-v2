@@ -18,6 +18,13 @@ import {
 } from "@/app/hotels/[...id]/page";
 import { Offer } from "@/store/offerStore_hasura";
 import { Category, formatDisplayName } from "@/store/categoryStore_hasura";
+import {
+  collectCategories,
+  topLevelCategories,
+  sectionsForCategory,
+  categoryIdsUnder,
+  type CategoryNode,
+} from "@/lib/categoryTree";
 import { QrGroup } from "@/app/admin/qr-management/page";
 import SidebarItemCard from "./SidebarItemCard";
 import useOrderStore from "@/store/orderStore";
@@ -181,14 +188,31 @@ const Sidebar = ({
   const touchStartY = useRef<number>(0);
   const isDragging = useRef(false);
   const itemsRef = useRef<HTMLDivElement>(null);
+  // Two-level categories: the sidebar shows TOP-LEVEL entries only; a parent's
+  // subcategories become bold sub-headers inside the item panel.
+  const categoryTree = useMemo(
+    () => topLevelCategories(collectCategories((hoteldata?.menus || []) as any, categories as any)),
+    [hoteldata?.menus, categories],
+  );
+  const nodeByName = useMemo(() => {
+    const m = new Map<string, CategoryNode>();
+    for (const n of categoryTree) m.set(n.name, n);
+    return m;
+  }, [categoryTree]);
+  const idsByCategoryName = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    for (const n of categoryTree) m.set(n.name, new Set(categoryIdsUnder(n)));
+    return m;
+  }, [categoryTree]);
+
   const allCats = useMemo(() => {
-    const cats = categories.filter(c => c.name !== "Offer").map(c => c.name);
+    const cats = categoryTree.filter((n) => n.name !== "Offer").map((n) => n.name);
     if (hideOtherCategories) return cats;
     if (topItems.length > 0) {
       return ["Must Try", ...cats, "all"];
     }
     return [...cats, "all"];
-  }, [categories, topItems.length, hideOtherCategories]);
+  }, [categoryTree, topItems.length, hideOtherCategories]);
 
   // Auto-scroll category sidebar to keep active category visible (skip initial load)
   const hasInitialScrolled = useRef(false);
@@ -308,9 +332,10 @@ const Sidebar = ({
       });
     }
 
+    const idsUnder = idsByCategoryName.get(selectedCategory);
     const filteredItems = applyVis(
-      hoteldata?.menus.filter(
-        (item) => item.category.name === selectedCategory
+      hoteldata?.menus.filter((item) =>
+        idsUnder ? idsUnder.has(item.category.id) : item.category.name === selectedCategory,
       ) || []
     );
     return [...filteredItems].sort((a, b) => {
@@ -1003,8 +1028,8 @@ const Sidebar = ({
               {/* Items grid */}
               <div className="overflow-hidden">
               <div ref={itemsRef} className="px-2 pt-2.5 pb-10 grid grid-cols-3 gap-2 content-start min-h-[90vh]" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
-                {items
-                  ?.sort((a, b) => {
+                {(() => {
+                  const __sorted = [...(items || [])].sort((a, b) => {
                     const priorityDiff =
                       (a.priority ?? 0) - (b.priority ?? 0);
                     if (priorityDiff !== 0) return priorityDiff;
@@ -1049,8 +1074,20 @@ const Sidebar = ({
                       }
                     }
                     return 0;
-                  })
-                  ?.map((item) => {
+                  });
+                  const __node = nodeByName.get(selectedCategory);
+                  const __secs = __node?.children.length
+                    ? sectionsForCategory(__node, __sorted as any)
+                    : [{ category: { id: "sel", name: "", priority: 0, children: [] }, items: __sorted }];
+                  return __secs.map((sub: any, _si: number, secArr: any[]) => (
+                  <React.Fragment key={sub.category.id}>
+                  {secArr.length > 1 && (
+                    <div className="col-span-3 pt-2 pb-1 text-[13px] font-bold" style={{ color: styles.color }}>
+                      {formatDisplayName(sub.category.name)}{" "}
+                      <span className="text-[11px] font-semibold opacity-50">({sub.items.length})</span>
+                    </div>
+                  )}
+                  {sub.items.map((item: any) => {
                     let offerPrice = item.price;
                     let oldPrice = item.price;
                     let discountPercent = 0;
@@ -1195,6 +1232,9 @@ const Sidebar = ({
                       />
                     );
                   })}
+                  </React.Fragment>
+                  ));
+                })()}
               </div>
               </div>
             </div>

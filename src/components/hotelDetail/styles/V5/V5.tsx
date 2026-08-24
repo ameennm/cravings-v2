@@ -9,6 +9,13 @@ import {
 import { DefaultHotelPageProps } from "../Default/Default";
 import { applyVisibilityState, getItemDisplayState } from "@/lib/visibility";
 import { formatDisplayName } from "@/store/categoryStore_hasura";
+import {
+  collectCategories,
+  topLevelCategories,
+  sectionsForCategory,
+  categoryIdsUnder,
+  type CategoryNode,
+} from "@/lib/categoryTree";
 import V5ItemCard from "./V5ItemCard";
 import OrderDrawer from "../../OrderDrawer";
 import ShopClosedModalWarning from "@/components/admin/ShopClosedModalWarning";
@@ -144,8 +151,26 @@ const V5 = ({
 
   // Category list. "Must Try" is surfaced FIRST and relabelled "Recommended"
   // (priority -3 sorts it ahead of Offers and every real category).
+  // Two-level categories: the rail/list shows TOP-LEVEL entries only; a parent's
+  // subcategories render as sub-headers inside its section (below). With no
+  // parents anywhere this degrades to the old flat list.
+  const categoryTree = useMemo(
+    () => topLevelCategories(collectCategories((hoteldata?.menus || []) as any, categories as any)),
+    [hoteldata?.menus, categories],
+  );
+  const nodeById = useMemo(() => {
+    const m = new Map<string, CategoryNode>();
+    for (const n of categoryTree) m.set(n.id, n);
+    return m;
+  }, [categoryTree]);
+
   const allCategoriesUnfiltered = useMemo(() => {
-    let cats = [...categories];
+    let cats: any[] = categoryTree.map((n) => ({
+      id: n.id,
+      name: n.name,
+      priority: n.priority,
+      is_active: true,
+    }));
     if (hasOffers) {
       cats = cats.filter((c) => {
         const name = c.name.toLowerCase().trim();
@@ -157,7 +182,7 @@ const V5 = ({
       cats.push({ id: "must-try", name: "Recommended", priority: -3 } as any);
     }
     return cats.sort((a, b) => (a.priority || 0) - (b.priority || 0));
-  }, [categories, hasOffers, topItems]);
+  }, [categoryTree, hasOffers, topItems]);
 
   // Items per category, after visibility rules (same machinery as V3 / V4).
   const baseGroups = useMemo(() => {
@@ -172,7 +197,11 @@ const V5 = ({
       } else if (category.id === "must-try") {
         pool = topItems;
       } else {
-        pool = (hoteldata?.menus || []).filter((item) => item.category.id === category.id);
+        // A parent collects its own items AND its children's, grouped under
+        // subcategory sub-headers in the render below.
+        const node = nodeById.get(category.id);
+        const ids = new Set(node ? categoryIdsUnder(node) : [category.id]);
+        pool = (hoteldata?.menus || []).filter((item) => ids.has(item.category.id));
       }
       // Respect the partner's "hide unavailable" toggle in EVERY section,
       // including "Recommended" — when it's on, unavailable bestsellers are
@@ -189,7 +218,7 @@ const V5 = ({
       if (catItems.length > 0) result.push({ category, items: catItems });
     }
     return result;
-  }, [allCategoriesUnfiltered, hoteldata, offers, topItems]);
+  }, [allCategoriesUnfiltered, nodeById, hoteldata, offers, topItems]);
 
   // Apply the VEG / NON-VEG quick filter.
   const groups = useMemo(() => {
@@ -457,8 +486,20 @@ const V5 = ({
                   </button>
 
                   {open && (
-                    <div className="divide-y divide-gray-100 pb-2">
-                      {itemsToDisplay.map((item) => {
+                    <div className="pb-2">
+                      {(nodeById.get(category.id)?.children.length
+                        ? sectionsForCategory(nodeById.get(category.id)!, itemsToDisplay as any)
+                        : [{ category: { id: category.id, name: category.name, priority: 0, children: [] }, items: itemsToDisplay }]
+                      ).map((sub: any, _si: number, subArr: any[]) => (
+                      <div key={sub.category.id}>
+                      {subArr.length > 1 && (
+                        <h3 className="flex items-baseline gap-1.5 pb-1 pt-3 text-[14px] font-bold tracking-tight text-gray-700">
+                          {formatDisplayName(sub.category.name)}
+                          <span className="text-[12px] font-semibold text-gray-400">({sub.items.length})</span>
+                        </h3>
+                      )}
+                      <div className="divide-y divide-gray-100">
+                      {sub.items.map((item: any) => {
                         const itemOffers = offers?.filter((offer) => offer.menu.id === item.id) || [];
                         let offerData: any = undefined;
                         let hasMultipleVariantsOnOffer = false;
@@ -516,6 +557,9 @@ const V5 = ({
                           />
                         );
                       })}
+                      </div>
+                      </div>
+                      ))}
                     </div>
                   )}
                 </section>

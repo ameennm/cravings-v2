@@ -10,6 +10,13 @@ import { FaWhatsapp, FaInstagram } from "react-icons/fa";
 import { DefaultHotelPageProps } from "../Default/Default";
 import { applyVisibilityState, getItemDisplayState } from "@/lib/visibility";
 import { formatDisplayName } from "@/store/categoryStore_hasura";
+import {
+  collectCategories,
+  topLevelCategories,
+  sectionsForCategory,
+  categoryIdsUnder,
+  type CategoryNode,
+} from "@/lib/categoryTree";
 import V4ItemCard from "./V4ItemCard";
 import OrderDrawer from "../../OrderDrawer";
 import ShopClosedModalWarning from "@/components/admin/ShopClosedModalWarning";
@@ -306,8 +313,27 @@ const V4 = ({
     }
   }, [authUser, savedAddresses]);
 
+  // Two-level categories: the rail shows TOP-LEVEL entries only; a parent's
+  // subcategories appear as sub-headers inside its section (below), never as
+  // their own rail chips. With no parents anywhere this degrades to the old
+  // flat list, so a partner not using subcategories sees no change.
+  const categoryTree = useMemo(
+    () => topLevelCategories(collectCategories((hoteldata?.menus || []) as any, categories as any)),
+    [hoteldata?.menus, categories],
+  );
+  const nodeById = useMemo(() => {
+    const m = new Map<string, CategoryNode>();
+    for (const n of categoryTree) m.set(n.id, n);
+    return m;
+  }, [categoryTree]);
+
   const allCategoriesUnfiltered = useMemo(() => {
-    let cats = [...categories];
+    let cats: any[] = categoryTree.map((n) => ({
+      id: n.id,
+      name: n.name,
+      priority: n.priority,
+      is_active: true,
+    }));
     if (hasOffers) {
       cats = cats.filter((c) => {
         const name = c.name.toLowerCase().trim();
@@ -319,7 +345,7 @@ const V4 = ({
       cats.push({ id: "must-try", name: "Must Try", priority: -1 } as any);
     }
     return cats.sort((a, b) => (a.priority || 0) - (b.priority || 0));
-  }, [categories, hasOffers, topItems]);
+  }, [categoryTree, hasOffers, topItems]);
 
   // Items per category, after visibility rules. Same machinery as V3.
   const baseGroups = useMemo(() => {
@@ -334,7 +360,11 @@ const V4 = ({
       } else if (category.id === "must-try") {
         pool = topItems;
       } else {
-        pool = (hoteldata?.menus || []).filter((item) => item.category.id === category.id);
+        // A parent category collects its own items AND its children's, so
+        // opening it shows every item, grouped under subcategory sub-headers.
+        const node = nodeById.get(category.id);
+        const ids = new Set(node ? categoryIdsUnder(node) : [category.id]);
+        pool = (hoteldata?.menus || []).filter((item) => ids.has(item.category.id));
       }
       // Bestsellers (Must Try) always drop unavailable items — even when the
       // partner keeps unavailable items visible elsewhere (hide_unavailable off),
@@ -351,7 +381,7 @@ const V4 = ({
       if (catItems.length > 0) result.push({ category, items: catItems });
     }
     return result;
-  }, [allCategoriesUnfiltered, hoteldata, offers, topItems]);
+  }, [allCategoriesUnfiltered, nodeById, hoteldata, offers, topItems]);
 
   // Apply the "Veg only" quick filter. Categories left with no matching items
   // drop out of both the rail and the list.
@@ -830,8 +860,25 @@ const V4 = ({
                     </span>
                   </div>
 
+                  {/* One block per subcategory when this category is a group,
+                      else a single unnamed block — so the item renderer is
+                      written once. The category name (above) stays the largest;
+                      the subcategory sub-header is bold but a step smaller. */}
+                  {(nodeById.get(category.id)?.children.length
+                    ? sectionsForCategory(nodeById.get(category.id)!, itemsToDisplay as any)
+                    : [{ category: { id: category.id, name: category.name, priority: 0, children: [] }, items: itemsToDisplay }]
+                  ).map((sub: any, _si: number, subArr: any[]) => (
+                  <div key={sub.category.id}>
+                    {subArr.length > 1 && (
+                      <h3 className="flex items-baseline gap-1.5 pb-1.5 pt-3.5 text-[13px] font-bold uppercase tracking-wide text-gray-600">
+                        {formatDisplayName(sub.category.name)}
+                        <span className="text-[10px] font-semibold normal-case tracking-normal text-gray-400">
+                          {sub.items.length} {sub.items.length === 1 ? "Item" : "Items"}
+                        </span>
+                      </h3>
+                    )}
                   <div className="divide-y divide-gray-200/60">
-                    {itemsToDisplay.map((item) => {
+                    {sub.items.map((item: any) => {
                       const itemOffers = offers?.filter((offer) => offer.menu.id === item.id) || [];
                       let offerData: any = undefined;
                       let hasMultipleVariantsOnOffer = false;
@@ -890,6 +937,8 @@ const V4 = ({
                       );
                     })}
                   </div>
+                  </div>
+                  ))}
                 </section>
               ))}
 

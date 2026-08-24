@@ -21,6 +21,7 @@ import {
 } from "@/app/hotels/[...id]/page";
 import { Offer } from "@/store/offerStore_hasura";
 import { Category } from "@/store/categoryStore_hasura";
+import { collectCategories, topLevelCategories, categoryIdsUnder } from "@/lib/categoryTree";
 import { QrGroup } from "@/app/admin/qr-management/page";
 
 export interface DefaultHotelPageProps {
@@ -78,6 +79,18 @@ const Default = ({
   const [isThemeDialogOpen, setIsThemeDialogOpen] = React.useState(false);
   const selectedCategory = selectedCategoryProp || "all";
 
+  // Selecting a top-level category must show its subcategories' items too, so
+  // map each top-level category NAME to the full set of ids under it (itself +
+  // children). Leaf categories map to just their own id — no behaviour change.
+  const idsByCategoryName = React.useMemo(() => {
+    const tree = topLevelCategories(
+      collectCategories((hoteldata?.menus || []) as any, categories as any),
+    );
+    const m = new Map<string, Set<string>>();
+    for (const n of tree) m.set(n.name, new Set(categoryIdsUnder(n)));
+    return m;
+  }, [hoteldata?.menus, categories]);
+
   // Helper function to check if a menu item has an active offer
   const hasActiveOffer = (menuItemId: string) => {
     return offers.some((offer) => offer.menu && offer.menu.id === menuItemId);
@@ -111,9 +124,10 @@ const Default = ({
       return sortedItems;
     }
 
+    const idsUnder = idsByCategoryName.get(selectedCategory);
     const filteredItems = applyVis(
-      hoteldata?.menus.filter(
-        (item) => item.category.name === selectedCategory
+      hoteldata?.menus.filter((item) =>
+        idsUnder ? idsUnder.has(item.category.id) : item.category.name === selectedCategory,
       ) || []
     );
     const sortedItems = [...filteredItems].sort((a, b) => {

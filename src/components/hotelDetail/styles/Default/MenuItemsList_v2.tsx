@@ -5,6 +5,12 @@ import { HotelData, HotelDataMenus } from "@/app/hotels/[...id]/page";
 import { Styles } from "@/screens/HotelMenuPage_v2";
 import { applyVisibilityState } from "@/lib/visibility";
 import { Category, formatDisplayName } from "@/store/categoryStore_hasura";
+import {
+  collectCategories,
+  topLevelCategories,
+  sectionsForCategory,
+  type CategoryNode,
+} from "@/lib/categoryTree";
 import ItemCard from "./ItemCard";
 import { Offer } from "@/store/offerStore_hasura";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -136,6 +142,44 @@ const MenuItemsList = ({
     });
   }, [items, vegFilter, hasVegFilter, hotelData]);
 
+  // Two-level categories. The rail shows TOP-LEVEL entries only; a parent's
+  // subcategories become bold sub-headers inside its item list.
+  const catTree = useMemo(
+    () => topLevelCategories(collectCategories((hotelData?.menus || []) as any, categories as any)),
+    [hotelData?.menus, categories],
+  );
+  const selectedNode = useMemo<CategoryNode | null>(
+    () => catTree.find((n) => n.name === selectedCat) || null,
+    [catTree, selectedCat],
+  );
+
+  // Split the visible items into one block per subcategory (bold sub-header),
+  // or a single unnamed block for a leaf category / "all" / offers.
+  const sections = useMemo(() => {
+    const sorted = [...(filteredItems || [])].sort((a, b) => {
+      const priorityDiff = (a.priority ?? 0) - (b.priority ?? 0);
+      if (priorityDiff !== 0) return priorityDiff;
+      if (selectedCat === "Offer" || selectedCat === "offers") {
+        const aOffers = hotelData.offers?.filter((o) => o.menu && o.menu.id === a.id) || [];
+        const bOffers = hotelData.offers?.filter((o) => o.menu && o.menu.id === b.id) || [];
+        const now = new Date();
+        const aHasUpcoming = aOffers.some((offer) => new Date(offer.start_time) > now);
+        const bHasUpcoming = bOffers.some((offer) => new Date(offer.start_time) > now);
+        if (aHasUpcoming && !bHasUpcoming) return -1;
+        if (!aHasUpcoming && bHasUpcoming) return 1;
+        if (aOffers.length > 0 && bOffers.length > 0) {
+          const aEarliest = Math.min(...aOffers.map((o) => new Date(o.start_time).getTime()));
+          const bEarliest = Math.min(...bOffers.map((o) => new Date(o.start_time).getTime()));
+          return bEarliest - aEarliest;
+        } else if (aOffers.length > 0) return -1;
+        else if (bOffers.length > 0) return 1;
+      }
+      return 0;
+    });
+    if (selectedNode?.children.length) return sectionsForCategory(selectedNode, sorted as any);
+    return [{ category: { id: "sel", name: "", priority: 0, children: [] }, items: sorted }];
+  }, [filteredItems, selectedCat, selectedNode, hotelData.offers]);
+
   return (
     <div className="flex flex-col gap-6">
       {/* categories  */}
@@ -173,7 +217,7 @@ const MenuItemsList = ({
           </button>
         )}
 
-        {categories.map((category, index) => (
+        {catTree.map((category, index) => (
           <button
             onClick={() => {
               setSelectedCategory(category.name);
@@ -290,44 +334,18 @@ const MenuItemsList = ({
       {/* items  */}
       <div className="overflow-hidden">
       <div ref={itemsRef} id="menu-items" className="px-[8%] grid h-fit gap-3 rounded-3xl" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
-        {filteredItems
-          ?.sort((a, b) => {
-            // First, sort by priority
-            const priorityDiff = (a.priority ?? 0) - (b.priority ?? 0);
-            if (priorityDiff !== 0) return priorityDiff;
-
-            // In offer category, prioritize upcoming offers first, then sort by start time
-            if (selectedCat === "Offer" || selectedCat === "offers") {
-              const aOffers = hotelData.offers?.filter((o) => o.menu && o.menu.id === a.id) || [];
-              const bOffers = hotelData.offers?.filter((o) => o.menu && o.menu.id === b.id) || [];
-
-              const now = new Date();
-              const aHasUpcoming = aOffers.some(offer => new Date(offer.start_time) > now);
-              const bHasUpcoming = bOffers.some(offer => new Date(offer.start_time) > now);
-
-              // Put upcoming offers first (highest priority)
-              if (aHasUpcoming && !bHasUpcoming) {
-                return -1; // a comes first
-              }
-              if (!aHasUpcoming && bHasUpcoming) {
-                return 1; // b comes first
-              }
-
-              // If both are upcoming or both are active, sort by start time (newer on top)
-              if (aOffers.length > 0 && bOffers.length > 0) {
-                const aEarliestStart = Math.min(...aOffers.map(o => new Date(o.start_time).getTime()));
-                const bEarliestStart = Math.min(...bOffers.map(o => new Date(o.start_time).getTime()));
-                return bEarliestStart - aEarliestStart;
-              } else if (aOffers.length > 0) {
-                return -1; // a has offers, b doesn't - a comes first
-              } else if (bOffers.length > 0) {
-                return 1; // b has offers, a doesn't - b comes first
-              }
-            }
-
-            return 0;
-          })
-          ?.map((item) => {
+        {sections.map((sub: any, _si: number, secArr: any[]) => (
+          <React.Fragment key={sub.category.id}>
+          {secArr.length > 1 && (
+            <div
+              className="col-span-full pt-3 pb-0.5 text-[15px] font-bold capitalize"
+              style={{ color: styles.color }}
+            >
+              {formatDisplayName(sub.category.name)}{" "}
+              <span className="text-[13px] font-semibold opacity-50">({sub.items.length})</span>
+            </div>
+          )}
+          {sub.items.map((item: any) => {
             let offerPrice = item.price;
             let oldPrice = item.price;
             let discountPercent = 0;
@@ -448,6 +466,8 @@ const MenuItemsList = ({
               />
             );
           })}
+          </React.Fragment>
+        ))}
       </div>
       </div>
     </div>

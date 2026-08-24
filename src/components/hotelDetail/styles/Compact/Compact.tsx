@@ -8,6 +8,13 @@ import CompactOrders from "./CompactOrders";
 import { Utensils, ShoppingBag, User, Heart, ChevronDown, Home, Tag } from "lucide-react";
 import { DefaultHotelPageProps } from "../Default/Default";
 import { formatDisplayName } from "@/store/categoryStore_hasura";
+import {
+  collectCategories,
+  topLevelCategories,
+  sectionsForCategory,
+  categoryIdsUnder,
+  type CategoryNode,
+} from "@/lib/categoryTree";
 import ItemCard from "./ItemCard";
 import { MenuPrice } from "@/components/hotelDetail/MenuPrice";
 import {
@@ -815,9 +822,26 @@ const Compact = ({
     }
   };
 
+  // Two-level categories: the rail shows TOP-LEVEL entries only; a parent's
+  // subcategories render as bold sub-headers inside its section.
+  const categoryTree = useMemo(
+    () => topLevelCategories(collectCategories((hoteldata?.menus || []) as any, categories as any)),
+    [hoteldata?.menus, categories],
+  );
+  const nodeById = useMemo(() => {
+    const m = new Map<string, CategoryNode>();
+    for (const n of categoryTree) m.set(n.id, n);
+    return m;
+  }, [categoryTree]);
+
   // Memoize the category list to prevent re-creation on every render
   const allCategories = useMemo(() => {
-    let cats = [...categories];
+    let cats: any[] = categoryTree.map((n) => ({
+      id: n.id,
+      name: n.name,
+      priority: n.priority,
+      is_active: true,
+    }));
 
     if (hasOffers) {
       // If we have dynamic offers, remove any manual "Offer/Offers" category to avoid duplicates
@@ -843,7 +867,7 @@ const Compact = ({
     }
 
     return cats.sort((a, b) => (a.priority || 0) - (b.priority || 0));
-  }, [categories, hasOffers, topItems]);
+  }, [categoryTree, hasOffers, topItems]);
 
   const searchableMenu = useMemo(() => {
     const tz = (hoteldata as any)?.timezone || "Asia/Kolkata";
@@ -1098,11 +1122,16 @@ const Compact = ({
                         .map((item) => applyVisibilityState(item as any, tz, undefined, hideUnav))
                         .filter(Boolean) as any[];
                       break;
-                    default:
+                    default: {
+                      // A parent collects its own items AND its children's;
+                      // they're grouped under subcategory sub-headers below.
+                      const catNode = nodeById.get(category.id);
+                      const catIds = new Set(
+                        catNode ? categoryIdsUnder(catNode) : [category.id],
+                      );
                       itemsToDisplay = hoteldata?.menus
                         .filter((item) => {
-                          const matchesCategory =
-                            item.category.id === category.id;
+                          const matchesCategory = catIds.has(item.category.id);
                           if (vegFilter === "all" || !hasVegFilter)
                             return matchesCategory;
                           if (vegFilter === "veg")
@@ -1113,6 +1142,7 @@ const Compact = ({
                         })
                         .map((item) => applyVisibilityState(item as any, tz, undefined, hideUnav))
                         .filter(Boolean) as any[];
+                    }
                   }
 
                   // Do not render the category section if there are no items to display.
@@ -1148,8 +1178,19 @@ const Compact = ({
                           </span>
                         </h2>
                       </div>
+                      {(nodeById.get(category.id)?.children.length
+                        ? sectionsForCategory(nodeById.get(category.id)!, itemsToDisplay as any)
+                        : [{ category: { id: category.id, name: category.name, priority: 0, children: [] }, items: itemsToDisplay }]
+                      ).map((sub: any, _si: number, subArr: any[]) => (
+                      <div key={sub.category.id}>
+                      {subArr.length > 1 && (
+                        <h3 className="pt-2 pb-1 text-[14px] font-bold" style={{ color: localStyles?.color || "#1a1a1a" }}>
+                          {formatDisplayName(sub.category.name)}{" "}
+                          <span className="text-[12px] font-semibold opacity-50">({sub.items.length})</span>
+                        </h3>
+                      )}
                       <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-x-4 md:gap-y-1" style={{ borderColor: localStyles?.border?.borderColor || "#e5e7eb" }}>
-                        {itemsToDisplay.map((item) => {
+                        {sub.items.map((item: any) => {
                           // Find all offers for this item
                           const itemOffers =
                             offers?.filter(
@@ -1278,6 +1319,8 @@ const Compact = ({
                           );
                         })}
                       </div>
+                      </div>
+                      ))}
                     </section>
                   );
                 })}
