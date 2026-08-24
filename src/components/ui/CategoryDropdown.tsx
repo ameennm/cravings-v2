@@ -108,10 +108,22 @@ export const CategoryDropdown = ({
     })();
   }, [userData, fetchMenu, fetchCategoryTree, hasLoaded]);
 
-  const selected = useMemo(
-    () => categories.find((c) => c.name === value) || null,
-    [categories, value],
-  );
+  // Match the incoming value tolerantly. Callers pass a category NAME, but the
+  // item being edited carries the RAW stored name ("lunch_special") while this
+  // list — sourced from fetchCategoryTree — holds the FORMATTED name
+  // ("Lunch Special"). A plain `c.name === value` therefore never matched on
+  // edit, so neither the category NOR the subcategory ever pre-filled. Fall back
+  // to a normalised (formatted, case-insensitive) comparison so raw or formatted
+  // values both resolve.
+  const norm = (s: string) => formatDisplayName(String(s ?? "")).toLowerCase();
+  const selected = useMemo(() => {
+    if (!value) return null;
+    return (
+      categories.find((c) => c.name === value) ||
+      categories.find((c) => norm(c.name) === norm(value)) ||
+      null
+    );
+  }, [categories, value]);
 
   // Mirror the incoming value into the parent select: an item filed on a child
   // must show its group above, not blank.
