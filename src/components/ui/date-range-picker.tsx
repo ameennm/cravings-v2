@@ -13,6 +13,16 @@ interface DateRangePickerProps {
   initialDateFrom?: Date
   initialDateTo?: Date
   align?: 'start' | 'center' | 'end'
+  /**
+   * Open the calendar as soon as this mounts.
+   *
+   * For callers that render the picker only once a "Custom" range is chosen:
+   * choosing Custom IS the request to pick dates, so making the user hit the
+   * button afterwards is a second click for a decision they already made.
+   * Mount-time only (Radix defaultOpen), so the popover stays uncontrolled and
+   * closing it behaves exactly as before.
+   */
+  defaultOpen?: boolean
 }
 
 export function DateRangePicker({
@@ -21,24 +31,44 @@ export function DateRangePicker({
   initialDateFrom = addDays(new Date(), -7),
   initialDateTo = new Date(),
   align = 'center',
+  defaultOpen = false,
 }: DateRangePickerProps) {
   const [dateRange, setDateRange] = React.useState<DateRange | undefined>({
     from: initialDateFrom,
     to: initialDateTo,
   })
 
+  // Held in a ref, and NOT a dependency below.
+  //
+  // Depending on `onUpdate` directly is an infinite render loop for any caller
+  // that passes an inline arrow: a new identity every render re-fires the
+  // effect, the callback sets state in the parent, the parent re-renders, and
+  // the arrow is new again. AdminV3Analytics did exactly that and the page died
+  // with "Maximum update depth exceeded" the moment a custom range appeared.
+  // Callers should not have to memoise a callback to avoid crashing a component.
+  const onUpdateRef = React.useRef(onUpdate)
   React.useEffect(() => {
-    if (dateRange?.from && dateRange?.to) {
-      onUpdate({
-        startDate: dateRange.from,
-        endDate: dateRange.to,
-      })
-    }
-  }, [dateRange, onUpdate])
+    onUpdateRef.current = onUpdate
+  })
+
+  // Emit only when the range VALUE changed. `dateRange` is a fresh object on
+  // every pick, so identity alone would re-announce a range nobody changed —
+  // which is the other half of the same loop when a parent stores what it
+  // receives.
+  const lastSentRef = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    const from = dateRange?.from
+    const to = dateRange?.to
+    if (!from || !to) return
+    const key = `${from.getTime()}|${to.getTime()}`
+    if (lastSentRef.current === key) return
+    lastSentRef.current = key
+    onUpdateRef.current({ startDate: from, endDate: to })
+  }, [dateRange])
 
   return (
     <div className={cn('grid gap-2', className)}>
-      <Popover>
+      <Popover defaultOpen={defaultOpen}>
         <PopoverTrigger asChild>
           <Button
             id="date"

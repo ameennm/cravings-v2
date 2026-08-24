@@ -343,6 +343,15 @@ export function AdminV3Analytics() {
     startDate: subDays(new Date(), 7),
     endDate: new Date(),
   });
+
+  // Stable identity. The picker no longer depends on this (see
+  // date-range-picker.tsx), but an inline arrow here is what caused the
+  // render loop in the first place — matching admin-v2, which memoised it.
+  const handleDateRangeUpdate = React.useCallback(
+    (r: { startDate: Date; endDate: Date }) =>
+      setDateRange({ startDate: r.startDate, endDate: r.endDate }),
+    [],
+  );
   const [reportData, setReportData] = React.useState<any>(null);
   const [scanData, setScanData] = React.useState<any>(null);
   const [loading, setLoading] = React.useState(true);
@@ -765,6 +774,19 @@ export function AdminV3Analytics() {
             { value: "custom", label: "Custom" },
           ]}
         />
+        {/* Sits with the range tabs, not after the status filter: it belongs to
+            the Custom option that reveals it, and appearing two controls away
+            read as an unrelated field. Opens on mount — picking Custom is
+            already the request to choose dates. */}
+        {activeTab === "custom" && (
+          <DateRangePicker
+            align="start"
+            defaultOpen
+            initialDateFrom={dateRange.startDate}
+            initialDateTo={dateRange.endDate}
+            onUpdate={handleDateRangeUpdate}
+          />
+        )}
         <SegmentedTabs<StatusFilter>
           fill
           value={orderStatusFilter}
@@ -774,14 +796,6 @@ export function AdminV3Analytics() {
             { value: "non_cancelled", label: "All except cancelled" },
           ]}
         />
-        {activeTab === "custom" && (
-          <DateRangePicker
-            align="start"
-            initialDateFrom={dateRange.startDate}
-            initialDateTo={dateRange.endDate}
-            onUpdate={(r) => setDateRange({ startDate: r.startDate, endDate: r.endDate })}
-          />
-        )}
 
         <div className="flex items-center gap-2 lg:ml-auto">
           <AdminV3Button

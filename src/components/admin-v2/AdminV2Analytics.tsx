@@ -587,6 +587,7 @@ export function AdminV2Analytics() {
         </Tabs>
         {activeTab === "custom" && (
           <DateRangePicker
+            defaultOpen
             initialDateFrom={dateRange.startDate}
             initialDateTo={dateRange.endDate}
             onUpdate={handleDateRangeUpdate}
