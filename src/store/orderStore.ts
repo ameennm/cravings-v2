@@ -865,7 +865,11 @@ interface OrderState {
     orderId: string,
     paymentMethod: string,
     orders: Order[],
-    setOrders: (orders: Order[]) => void
+    setOrders: (orders: Order[]) => void,
+    /** `markPaid` also flips is_paid. Recording HOW money arrived and recording
+     *  THAT it arrived are separate facts, so this stays opt-in per caller
+     *  rather than being implied by every payment-method write. */
+    opts?: { markPaid?: boolean }
   ) => Promise<void>;
   setPartnerOrders: (orders: Order[]) => void;
 }
@@ -1243,14 +1247,27 @@ const useOrderStore = create(
         orderId: string,
         paymentMethod: string,
         orders: Order[],
-        setOrders: (orders: Order[]) => void
+        setOrders: (orders: Order[]) => void,
+        opts?: { markPaid?: boolean }
       ) => {
+        const markPaid = opts?.markPaid === true;
         try {
+          // is_paid is only in the _set when the caller asked for it, so the
+          // print-bill prompt and the v2 screens keep writing the method alone.
+          //
+          // Inlined as a literal rather than a $isPaid variable on purpose:
+          // Hasura rejects a declared-but-unused variable outright
+          // ("unexpected variables in variableValues"), so a conditional _set
+          // plus an always-declared variable fails EVERY non-markPaid call.
           const response = await fetchFromHasura(
             `mutation UpdateOrderPaymentMethod($orderId: uuid!, $paymentMethod: String!) {
-                update_orders_by_pk(pk_columns: {id: $orderId}, _set: {payment_method: $paymentMethod}) {
+                update_orders_by_pk(
+                  pk_columns: {id: $orderId},
+                  _set: {payment_method: $paymentMethod${markPaid ? ", is_paid: true" : ""}}
+                ) {
                   id
                   payment_method
+                  is_paid
                 }
               }`,
             { orderId, paymentMethod }
@@ -1259,7 +1276,15 @@ const useOrderStore = create(
           if (response.errors) throw new Error(response.errors[0].message);
 
           const updatedOrders = orders.map((order) =>
-            order.id === orderId ? { ...order, payment_method: paymentMethod as any } : order
+            order.id === orderId
+              ? {
+                  ...order,
+                  payment_method: paymentMethod as any,
+                  // Mirror the write locally or the Payment card keeps reading
+                  // "Pending" off stale state until the next refetch.
+                  ...(markPaid ? { is_paid: true } : {}),
+                }
+              : order
           );
 
           setOrders(updatedOrders);

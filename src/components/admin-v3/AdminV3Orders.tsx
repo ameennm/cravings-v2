@@ -504,10 +504,21 @@ export function AdminV3Orders() {
     setOrderToPrint(null);
   };
 
+  // Setting the method by hand from the order's Payment card means the money is
+  // in — the partner is recording a payment they just took, not planning one. So
+  // it settles the order rather than leaving the card reading "Pending" next to a
+  // method that is already filled in, which is the state that had staff chasing
+  // payments they had already collected.
+  //
+  // Scoped to this one entry point on purpose: handlePaymentChosen below records
+  // a method too, but only to put it on a bill that is about to print, which is
+  // not the same claim.
   const setPaymentMethod = async (orderId: string, method: string) => {
     try {
-      await updateOrderPaymentMethod(orderId, method, lookupOrders, setPagedOrdersOnly);
-      toast.success("Payment method recorded");
+      await updateOrderPaymentMethod(orderId, method, lookupOrders, setPagedOrdersOnly, {
+        markPaid: true,
+      });
+      toast.success("Marked paid");
     } catch (error) {
       console.error("[V3 orders] payment method update failed:", error);
       toast.error("Couldn't record the payment method");
