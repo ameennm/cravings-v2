@@ -90,11 +90,18 @@ export default function UserProfilePage() {
     }
   }, [authLoading, userData, user, router]);
 
+  // Recent orders only — the full history lives behind "View all orders".
+  // This page groups by restaurant and shows at most five per restaurant, so a
+  // small window is plenty; it used to subscribe to the customer's entire
+  // history just to render this summary.
+  const RECENT_ORDER_WINDOW = 20;
+  const RECENT_PER_STORE = 5;
+
   useEffect(() => {
     if (userData?.id) {
       const unsubscribe = subscribeUserOrders(() => {
         setLoading(false);
-      });
+      }, RECENT_ORDER_WINDOW);
       return () => unsubscribe();
     }
   }, [userData?.id, subscribeUserOrders]);
@@ -373,12 +380,10 @@ export default function UserProfilePage() {
                   <div key={partnerId} className="rounded-xl overflow-hidden shadow-sm bg-white border border-gray-200">
                     <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-gray-50">
                       <h3 className="font-semibold text-sm text-gray-900">{storeName}</h3>
-                      <span className="text-xs text-gray-500">
-                        {orders.length} order{orders.length !== 1 ? "s" : ""}
-                      </span>
+                      <span className="text-xs text-gray-500">Recent</span>
                     </div>
                     <div>
-                      {orders.slice(0, 5).map((order, idx) => {
+                      {orders.slice(0, RECENT_PER_STORE).map((order, idx) => {
                         const statusDisplay = getStatusDisplay(order);
                         const foodTotal = (order.items || []).reduce(
                           (sum: number, item: any) => sum + item.price * item.quantity, 0
@@ -387,7 +392,7 @@ export default function UserProfilePage() {
                           <Link
                             key={order.id}
                             href={`/order/${order.id}`}
-                            className={`px-4 py-3 flex items-center justify-between transition-colors ${idx < Math.min(orders.length, 5) - 1 ? "border-b border-gray-100" : ""
+                            className={`px-4 py-3 flex items-center justify-between transition-colors ${idx < Math.min(orders.length, RECENT_PER_STORE) - 1 ? "border-b border-gray-100" : ""
                               }`}
                           >
                             <div className="flex-1 min-w-0">
@@ -412,14 +417,12 @@ export default function UserProfilePage() {
                           </Link>
                         );
                       })}
-                      {orders.length > 5 && (
-                        <Link
-                          href="/my-orders"
-                          className="px-4 py-3 text-center text-sm font-medium transition-colors block text-orange-500 border-t border-gray-100"
-                        >
-                          View all orders
-                        </Link>
-                      )}
+                      <Link
+                        href="/my-orders"
+                        className="px-4 py-3 text-center text-sm font-medium transition-colors block text-orange-500 border-t border-gray-100"
+                      >
+                        View all orders
+                      </Link>
                     </div>
                   </div>
                 ),

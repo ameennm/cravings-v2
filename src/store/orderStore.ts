@@ -40,6 +40,7 @@ import {
   subscriptionQuery,
   upcomingPrebookingsSubscription,
   userSubscriptionQuery,
+  userPartnerScopedOrdersSubscription,
 } from "@/api/orders";
 import { toast } from "sonner";
 import { subscribeToHasura } from "@/lib/hasuraSubscription";
@@ -843,7 +844,11 @@ interface OrderState {
   ) => () => void;
   partnerOrders: Order[];
   userOrders: Order[];
-  subscribeUserOrders: (callback?: (orders: Order[]) => void) => () => void;
+  subscribeUserOrders: (
+    callback?: (orders: Order[]) => void,
+    limit?: number,
+    partnerId?: string
+  ) => () => void;
   deleteOrder: (orderId: string) => Promise<boolean>;
   updateOrderStatus: (
     orders: Order[],
@@ -1283,12 +1288,21 @@ const useOrderStore = create(
         set({ coordinates: coords });
       },
 
-      subscribeUserOrders: (callback) => {
+      // `limit` bounds how much history the live socket carries. Callers render
+      // a page at a time and raise it as the customer asks for more; the old
+      // unbounded subscription re-sent every order they had ever placed.
+      // `partnerId` narrows to one restaurant server-side, for the pages that
+      // only ever show that restaurant's orders.
+      subscribeUserOrders: (callback, limit = 10, partnerId) => {
         const userId = useAuthStore.getState().userData?.id;
 
         const unsubscribe = subscribeToHasura({
-          query: userSubscriptionQuery,
-          variables: { user_id: userId },
+          query: partnerId
+            ? userPartnerScopedOrdersSubscription
+            : userSubscriptionQuery,
+          variables: partnerId
+            ? { user_id: userId, partner_id: partnerId, limit }
+            : { user_id: userId, limit },
           onNext: (data) => {
             const allOrders = data.data?.orders.map((order: any) => ({
               id: order.id,
@@ -1331,6 +1345,11 @@ const useOrderStore = create(
                 price: i.item?.offers?.[0]?.offer_price || i.item?.price || 0,
                 category: i.item?.category,
                 is_freebie: i.item?.is_freebie || false,
+                // Checkout stamps the flag onto the item snapshot; `menu`
+                // covers orders placed before it did. Without this the bill
+                // re-taxes tax-inclusive items.
+                tax_inclusive:
+                  i.item?.tax_inclusive ?? i.menu?.tax_inclusive ?? false,
               })),
               review: order.reviews?.[0]
                 ? {
@@ -2981,11 +3000,16 @@ const useOrderStore = create(
         // pendingCheckoutOpen is a transient one-shot intent — never persist it.
         // lastAddedItem / lastItemAddedAt are transient add-to-cart signals for
         // the recommendation sheet — persisting them would fire it on reload.
+        // userOrders is server state: every page that reads it opens a live
+        // subscription on mount, so persisting it bought nothing and cost a
+        // full parse of the customer's order history — line items and all — on
+        // every single page load that touched this store.
         const {
           orderType: _orderType,
           pendingCheckoutOpen: _pco,
           lastAddedItem: _lai,
           lastItemAddedAt: _liat,
+          userOrders: _userOrders,
           ...rest
         } = state as any;
         return rest;

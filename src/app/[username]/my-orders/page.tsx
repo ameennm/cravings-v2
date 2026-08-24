@@ -92,17 +92,27 @@ const Page = () => {
     };
   }, [username]);
 
-  useEffect(() => {
-    if (userData?.id) {
-      const unsubscribe = subscribeUserOrders(() => {
-        setLoading(false);
-      });
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
+  // One row past the current page, so "is there a next page" is answerable
+  // without counting the whole history.
+  const fetchLimit = currentPage * itemsPerPage + 1;
 
-      return () => {
-        unsubscribe();
-      };
-    }
-  }, [userData]);
+  useEffect(() => {
+    if (!userData?.id || !partnerId) return;
+
+    const unsubscribe = subscribeUserOrders(
+      () => {
+        setLoading(false);
+      },
+      fetchLimit,
+      partnerId,
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [userData?.id, partnerId, fetchLimit, subscribeUserOrders]);
 
   const handleEditOrder = (order: any) => {
     setOrder({
@@ -125,29 +135,24 @@ const Page = () => {
     setEditOrderModalOpen(true);
   };
 
-  // Only this restaurant's orders — never orders from other restaurants.
+  // Only this restaurant's orders — the subscription is already scoped to this
+  // partner, but the store is shared with the all-restaurants pages, so filter
+  // again in case those left a wider list behind.
   const restaurantOrders = useMemo(() => {
     if (!partnerId) return [];
-    return userOrders
-      .filter((order) => {
-        const oPartner = (order as any).partnerId || (order as any).partner_id;
-        return oPartner === partnerId;
-      })
-      .sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
+    return userOrders.filter((order) => {
+      const oPartner = (order as any).partnerId || (order as any).partner_id;
+      return oPartner === partnerId;
+    });
   }, [userOrders, partnerId]);
 
   const displayStoreName =
     storeName || (restaurantOrders[0]?.partner as any)?.store_name || "Orders";
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
-
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentOrders = restaurantOrders.slice(indexOfFirstItem, indexOfLastItem);
-  const totalPages = Math.ceil(restaurantOrders.length / itemsPerPage);
+  const hasNextPage = restaurantOrders.length > indexOfLastItem;
 
   const dateLabel = (iso: string) => {
     const d = new Date(iso);
@@ -348,8 +353,9 @@ const Page = () => {
           </div>
         )}
 
-        {/* Pagination Controls */}
-        {totalPages > 1 && (
+        {/* Pagination Controls. Older pages are only fetched when asked for, so
+            there is no total to show — only whether a next page exists. */}
+        {(currentPage > 1 || hasNextPage) && (
           <div className="flex justify-center items-center gap-4 mt-8">
             <Button
               variant="outline"
@@ -360,13 +366,13 @@ const Page = () => {
               Previous
             </Button>
             <span className="text-sm font-medium text-gray-900">
-              Page {currentPage} of {totalPages}
+              Page {currentPage}
             </span>
             <Button
               variant="outline"
               size="sm"
               onClick={() => handlePageChange(currentPage + 1)}
-              disabled={currentPage === totalPages}
+              disabled={!hasNextPage}
             >
               Next
             </Button>

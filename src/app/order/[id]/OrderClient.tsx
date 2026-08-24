@@ -26,7 +26,6 @@ import { UpiPaymentScreen } from "@/components/hotelDetail/placeOrder/UpiPayment
 import { createCashfreeOrderForPartner, markOrderAsPaid, setOrderCashfreeId } from "@/app/actions/cashfree";
 import { createRazorpayOrderForPartner, verifyRazorpayPayment, markRazorpayOrderPaidSimple } from "@/app/actions/razorpayPartner";
 import { verifyCashfreePaymentSettled } from "@/lib/cashfreeVerify";
-import { load as loadCashfree } from "@cashfreepayments/cashfree-js";
 import { isCustomDomainHost } from "@/lib/domain-utils";
 import dynamic from "next/dynamic";
 
@@ -125,6 +124,66 @@ const GET_ORDER_QUERY = `
   }
 `;
 
+// Same field set as the subscription, over plain HTTP. Used to paint the page
+// without waiting on the websocket handshake.
+const GET_ORDER_ONESHOT = GET_ORDER_QUERY.replace("subscription GetOrder", "query GetOrder");
+
+/**
+ * Shape one `orders_by_pk` row into the store's Order. Shared by the one-shot
+ * HTTP fetch and the live subscription so the two can never drift apart.
+ */
+const mapOrderRow = (order: any): Order => ({
+    id: order?.id,
+    totalPrice: order?.total_price,
+    createdAt: order?.created_at,
+    tableNumber: order?.table_number,
+    qrId: order?.qr_id,
+    status: order?.status,
+    status_history: order?.status_history,
+    display_id: order?.display_id,
+    type: order?.type,
+    scheduled_date: order?.scheduled_date ?? null,
+    scheduled_time: order?.scheduled_time ?? null,
+    scheduled_time_to: order?.scheduled_time_to ?? null,
+    booking_persons: order?.booking_persons ?? null,
+    phone: order?.phone,
+    notes: order?.notes,
+    deliveryAddress: order?.delivery_address,
+    delivery_location: order?.delivery_location,
+    partnerId: order?.partner_id,
+    partner: order?.partner,
+    userId: order?.user_id,
+    gstIncluded: order?.gst_included,
+    extraCharges: order?.extra_charges || [],
+    discounts: order?.discounts || [],
+    user: order?.user,
+    delivery_boy_id: order?.delivery_boy_id,
+    assigned_at: order?.assigned_at,
+    delivery_boy: order?.delivery_boy,
+    delivery_agent: order?.delivery_agent ?? null,
+    delivery_provider: order?.delivery_provider ?? null,
+    delivery_provider_state: order?.delivery_provider_state ?? null,
+    delivery_provider_meta: order?.delivery_provider_meta ?? null,
+    delivery_provider_order_id: order?.delivery_provider_order_id ?? null,
+    delivery_provider_last_event_at: order?.delivery_provider_last_event_at ?? null,
+    is_paid: order?.is_paid || false,
+    items: order?.order_items.map((i: any) => ({
+        id: i.item.id,
+        quantity: i.quantity,
+        name: i.item?.name || "Unknown",
+        price: i.item?.offers?.[0]?.offer_price || i.item?.price || 0,
+        category: i.menu?.category,
+    })),
+    review: order?.reviews?.[0]
+        ? {
+              id: order.reviews[0].id,
+              rating: order.reviews[0].rating,
+              comment: order.reviews[0].comment,
+              created_at: order.reviews[0].created_at,
+          }
+        : null,
+});
+
 const OrderClient = () => {
     const params = useParams();
     const orderId = params.id as string;
@@ -219,63 +278,38 @@ const OrderClient = () => {
     useEffect(() => {
         if (!orderId) return;
 
+        let cancelled = false;
+        // The websocket handshake (connect + connection_init/ack) runs before the
+        // first subscription payload can arrive, which left the page on a spinner
+        // for hundreds of ms — seconds on a flaky mobile link. Race a plain HTTP
+        // read against it: whichever lands first paints, and the subscription
+        // owns every update from then on.
+        let liveDataArrived = false;
+        let anyDataArrived = false;
+
+        fetchFromHasura(GET_ORDER_ONESHOT, { id: orderId })
+            .then((data) => {
+                if (cancelled || liveDataArrived) return;
+                if (data?.orders_by_pk) {
+                    setOrder(mapOrderRow(data.orders_by_pk));
+                    anyDataArrived = true;
+                    setLoading(false);
+                }
+            })
+            // Silent: the subscription is still the source of truth and will
+            // report a real failure through onError below.
+            .catch(() => { });
+
         const unsubscribe = subscribeToHasura({
             query: GET_ORDER_QUERY,
             variables: { id: orderId },
             onNext: (data) => {
-                if (data?.data.orders_by_pk) {
-                    const order = data.data.orders_by_pk;
-                    setOrder({
-                        id: order?.id,
-                        totalPrice: order?.total_price,
-                        createdAt: order?.created_at,
-                        tableNumber: order?.table_number,
-                        qrId: order?.qr_id,
-                        status: order?.status,
-                        status_history: order?.status_history,
-                        display_id: order?.display_id,
-                        type: order?.type,
-                        scheduled_date: order?.scheduled_date ?? null,
-                        scheduled_time: order?.scheduled_time ?? null,
-                        scheduled_time_to: order?.scheduled_time_to ?? null,
-                        booking_persons: order?.booking_persons ?? null,
-                        phone: order?.phone,
-                        notes: order?.notes,
-                        deliveryAddress: order?.delivery_address,
-                        delivery_location: order?.delivery_location,
-                        partnerId: order?.partner_id,
-                        partner: order?.partner,
-                        userId: order?.user_id,
-                        gstIncluded: order?.gst_included,
-                        extraCharges: order?.extra_charges || [],
-                        discounts: order?.discounts || [],
-                        user: order?.user,
-                        delivery_boy_id: order?.delivery_boy_id,
-                        assigned_at: order?.assigned_at,
-                        delivery_boy: order?.delivery_boy,
-                        delivery_agent: order?.delivery_agent ?? null,
-                        delivery_provider: order?.delivery_provider ?? null,
-                        delivery_provider_state: order?.delivery_provider_state ?? null,
-                        delivery_provider_meta: order?.delivery_provider_meta ?? null,
-                        delivery_provider_order_id: order?.delivery_provider_order_id ?? null,
-                        delivery_provider_last_event_at: order?.delivery_provider_last_event_at ?? null,
-                        is_paid: order?.is_paid || false,
-                        items: order?.order_items.map((i: any) => ({
-                            id: i.item.id,
-                            quantity: i.quantity,
-                            name: i.item?.name || "Unknown",
-                            price: i.item?.offers?.[0]?.offer_price || i.item?.price || 0,
-                            category: i.menu?.category,
-                        })),
-                        review: order?.reviews?.[0]
-                            ? {
-                                  id: order.reviews[0].id,
-                                  rating: order.reviews[0].rating,
-                                  comment: order.reviews[0].comment,
-                                  created_at: order.reviews[0].created_at,
-                              }
-                            : null,
-                    });
+                if (cancelled) return;
+                liveDataArrived = true;
+                if (data?.data?.orders_by_pk) {
+                    setOrder(mapOrderRow(data.data.orders_by_pk));
+                    anyDataArrived = true;
+                    setError(null);
                 } else {
                     setError("Order not found");
                 }
@@ -283,12 +317,17 @@ const OrderClient = () => {
             },
             onError: (error) => {
                 console.error("Error fetching order data:", error);
-                setError("Failed to load order data");
-                setLoading(false);
+                // A dropped socket after the HTTP read succeeded is not a page
+                // failure — keep showing the order rather than an error screen.
+                if (!anyDataArrived) {
+                    setError("Failed to load order data");
+                    setLoading(false);
+                }
             },
         });
 
         return () => {
+            cancelled = true;
             unsubscribe();
         };
     }, [orderId]);
@@ -572,6 +611,8 @@ ${itemsText}
             }
 
             const cashfreeMode = process.env.NEXT_PUBLIC_CASHFREE_ENV === "PRODUCTION" ? "production" : "sandbox";
+            // Pulled in on demand — keeps the checkout SDK out of the first paint.
+            const { load: loadCashfree } = await import("@cashfreepayments/cashfree-js");
             const cashfree = await loadCashfree({ mode: cashfreeMode as "sandbox" | "production" });
 
             const result: any = await cashfree.checkout({

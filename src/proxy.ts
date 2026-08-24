@@ -365,6 +365,10 @@ export async function proxy(request: NextRequest) {
         "/profile",
         "/admin/orders",
         "/admin/captain-management",
+        // Partners place orders on their own storefront (testing, staff meals).
+        // Without this the order list bounced them to the dashboard, so the only
+        // order they could reach was whichever /order/<id> they still had open.
+        "/my-orders",
       ],
       redirect: "/",
     },
@@ -376,6 +380,8 @@ export async function proxy(request: NextRequest) {
         "/profile",
         "/superadmin/create-partner",
         "/test",
+        // Same as partners above — superadmins order from live storefronts too.
+        "/my-orders",
       ],
       redirect: "/",
     },

@@ -43,6 +43,9 @@ const mapRowToOrder = (row: any): any => ({
     price: i.item?.offers?.[0]?.offer_price || i.item?.price || 0,
     category: i.item?.category,
     is_freebie: i.item?.is_freebie || false,
+    // Checkout stamps the flag onto the item snapshot; `menu` covers orders
+    // placed before it did. Without this the bill re-taxes tax-inclusive items.
+    tax_inclusive: i.item?.tax_inclusive ?? i.menu?.tax_inclusive ?? false,
   })),
 });
 

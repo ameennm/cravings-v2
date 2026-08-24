@@ -113,27 +113,35 @@ export default function RestaurantUserProfilePage() {
     }
   }, [authLoading, userData, user, router]);
 
-  useEffect(() => {
-    if (userData?.id) {
-      const unsubscribe = subscribeUserOrders(() => {
-        setLoading(false);
-      });
-      return () => unsubscribe();
-    }
-  }, [userData?.id, subscribeUserOrders]);
+  // The profile only ever shows the most recent handful; the full history lives
+  // behind "View all orders". Fetch one extra so we know whether to offer it.
+  const RECENT_ORDER_COUNT = 5;
 
-  // Only this restaurant's orders — never orders from other restaurants.
+  useEffect(() => {
+    if (!userData?.id || !partnerId) return;
+    const unsubscribe = subscribeUserOrders(
+      () => {
+        setLoading(false);
+      },
+      RECENT_ORDER_COUNT + 1,
+      partnerId,
+    );
+    return () => unsubscribe();
+  }, [userData?.id, partnerId, subscribeUserOrders]);
+
+  // Only this restaurant's orders — the subscription is already scoped to this
+  // partner, but the store is shared with the all-restaurants pages, so filter
+  // again in case those left a wider list behind.
   const restaurantOrders = useMemo(() => {
     if (!partnerId) return [];
-    return userOrders
-      .filter((order) => {
-        const oPartner = (order as any).partnerId || (order as any).partner_id;
-        return oPartner === partnerId;
-      })
-      .sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
+    return userOrders.filter((order) => {
+      const oPartner = (order as any).partnerId || (order as any).partner_id;
+      return oPartner === partnerId;
+    });
   }, [userOrders, partnerId]);
+
+  const recentOrders = restaurantOrders.slice(0, RECENT_ORDER_COUNT);
+  const hasMoreOrders = restaurantOrders.length > RECENT_ORDER_COUNT;
 
   // Prefer the store name/currency from the resolved partner, but fall back to
   // whatever the orders carry (covers the brief window before resolution).
@@ -380,13 +388,11 @@ export default function RestaurantUserProfilePage() {
               {displayStoreName && (
                 <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-gray-50">
                   <h3 className="font-semibold text-sm text-gray-900">{displayStoreName}</h3>
-                  <span className="text-xs text-gray-500">
-                    {restaurantOrders.length} order{restaurantOrders.length !== 1 ? "s" : ""}
-                  </span>
+                  <span className="text-xs text-gray-500">Recent</span>
                 </div>
               )}
               <div>
-                {restaurantOrders.map((order, idx) => {
+                {recentOrders.map((order, idx) => {
                   const statusDisplay = getStatusDisplay(order);
                   const foodTotal = (order.items || []).reduce(
                     (sum: number, item: any) => sum + item.price * item.quantity, 0
@@ -395,7 +401,7 @@ export default function RestaurantUserProfilePage() {
                     <Link
                       key={order.id}
                       href={`/order/${order.id}`}
-                      className={`px-4 py-3 flex items-center justify-between transition-colors ${idx < restaurantOrders.length - 1 ? "border-b border-gray-100" : ""
+                      className={`px-4 py-3 flex items-center justify-between transition-colors ${idx < recentOrders.length - 1 ? "border-b border-gray-100" : ""
                         }`}
                     >
                       <div className="flex-1 min-w-0">
@@ -420,6 +426,14 @@ export default function RestaurantUserProfilePage() {
                     </Link>
                   );
                 })}
+                {hasMoreOrders && (
+                  <Link
+                    href={`${restaurantPath}/my-orders`}
+                    className="px-4 py-3 text-center text-sm font-medium transition-colors block text-orange-500 border-t border-gray-100"
+                  >
+                    View all orders
+                  </Link>
+                )}
               </div>
             </div>
           )}

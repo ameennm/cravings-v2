@@ -43,17 +43,23 @@ const Page = () => {
     setReviewOrder(null);
   };
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
+  // Ask for one row past the current page so we can tell "there is another page"
+  // from "this is the end" without a separate count query.
+  const fetchLimit = currentPage * itemsPerPage + 1;
+
   useEffect(() => {
     if (userData?.id) {
-      const unsubscribe = subscribeUserOrders((orders) => {
+      const unsubscribe = subscribeUserOrders(() => {
         setLoading(false);
-      });
+      }, fetchLimit);
 
       return () => {
         unsubscribe();
       };
     }
-  }, [userData]);
+  }, [userData?.id, fetchLimit, subscribeUserOrders]);
 
   const handleEditOrder = (order: any) => {
     setOrder({
@@ -76,13 +82,10 @@ const Page = () => {
     setEditOrderModalOpen(true);
   };
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
-
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentOrders = userOrders.slice(indexOfFirstItem, indexOfLastItem);
-  const totalPages = Math.ceil(userOrders.length / itemsPerPage);
+  const hasNextPage = userOrders.length > indexOfLastItem;
 
   const handlePageChange = (pageNumber: number) => {
     setCurrentPage(pageNumber);
@@ -252,8 +255,10 @@ const Page = () => {
           </div>
         )}
 
-        {/* Pagination Controls */}
-        {totalPages > 1 && (
+        {/* Pagination Controls. There is no total page count any more — older
+            pages are only fetched when asked for, so all we know is whether one
+            more row exists past the page on screen. */}
+        {(currentPage > 1 || hasNextPage) && (
           <div className="flex justify-center items-center gap-4 mt-8">
             <Button
               variant="outline"
@@ -264,13 +269,13 @@ const Page = () => {
               Previous
             </Button>
             <span className="text-sm font-medium text-gray-900">
-              Page {currentPage} of {totalPages}
+              Page {currentPage}
             </span>
             <Button
               variant="outline"
               size="sm"
               onClick={() => handlePageChange(currentPage + 1)}
-              disabled={currentPage === totalPages}
+              disabled={!hasNextPage}
             >
               Next
             </Button>

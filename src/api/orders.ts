@@ -806,12 +806,9 @@ subscription GetDraftOrders($partner_id: uuid!) {
 }
 `;
 
-export const userSubscriptionQuery = `
-subscription GetUserOrders($user_id: uuid!) {
-  orders(
-    where: { user_id: { _eq: $user_id }, deletion_status: { _eq: 0 }, status: { _neq: "expired" } }
-    order_by: { created_at: desc }
-  ) {
+// Fields every customer-facing order list renders. Shared by the two
+// subscriptions below so a field added for one list shows up in both.
+const USER_ORDER_FIELDS = `
     id
     total_price
     created_at
@@ -841,6 +838,7 @@ subscription GetUserOrders($user_id: uuid!) {
       currency
       country
       store_name
+      name
     }
     gst_included
     extra_charges
@@ -853,11 +851,7 @@ subscription GetUserOrders($user_id: uuid!) {
     delivery_boy {
       id
       name
-      tax_inclusive
       phone
-      current_lat
-      current_lng
-      location_updated_at
     }
     delivery_provider
     delivery_provider_state
@@ -867,25 +861,57 @@ subscription GetUserOrders($user_id: uuid!) {
       phone
       email
     }
-    partner {
-      name
-    }
     order_items {
       id
       quantity
       item
       menu {
+        tax_inclusive
         category {
           name
         }
       }
     }
-    reviews {
+    reviews(limit: 1) {
       id
       rating
       comment
       created_at
     }
+`;
+
+// The customer's orders, newest first. `$limit` is required: this used to be an
+// unbounded subscription, so a regular customer re-downloaded their entire order
+// history — every line item, every review — on page load and again on every
+// touched row. Callers ask for the page they actually render.
+export const userSubscriptionQuery = `
+subscription GetUserOrders($user_id: uuid!, $limit: Int!) {
+  orders(
+    where: { user_id: { _eq: $user_id }, deletion_status: { _eq: 0 }, status: { _neq: "expired" } }
+    order_by: { created_at: desc }
+    limit: $limit
+  ) {
+    ${USER_ORDER_FIELDS}
+  }
+}
+`;
+
+// Same rows, narrowed to one restaurant. The storefront-scoped pages used to
+// take the unbounded list and filter it in the browser, which meant downloading
+// every other restaurant's orders to throw them away.
+export const userPartnerScopedOrdersSubscription = `
+subscription GetUserPartnerScopedOrders($user_id: uuid!, $partner_id: uuid!, $limit: Int!) {
+  orders(
+    where: {
+      user_id: { _eq: $user_id }
+      partner_id: { _eq: $partner_id }
+      deletion_status: { _eq: 0 }
+      status: { _neq: "expired" }
+    }
+    order_by: { created_at: desc }
+    limit: $limit
+  ) {
+    ${USER_ORDER_FIELDS}
   }
 }
 `;
@@ -913,7 +939,6 @@ subscription UserPartnerOrders($user_id: uuid!, $partner_id: uuid!, $limit: Int!
       country
       store_name
       name
-      tax_inclusive
     }
     gst_included
     extra_charges
@@ -923,6 +948,7 @@ subscription UserPartnerOrders($user_id: uuid!, $partner_id: uuid!, $limit: Int!
       quantity
       item
       menu {
+        tax_inclusive
         category {
           name
           id
@@ -961,7 +987,6 @@ query UserPartnerOrdersPage($user_id: uuid!, $partner_id: uuid!, $limit: Int!, $
       country
       store_name
       name
-      tax_inclusive
     }
     gst_included
     extra_charges
@@ -971,6 +996,7 @@ query UserPartnerOrdersPage($user_id: uuid!, $partner_id: uuid!, $limit: Int!, $
       quantity
       item
       menu {
+        tax_inclusive
         category {
           name
           id
