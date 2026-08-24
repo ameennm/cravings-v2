@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   BarChart3,
+  BookOpen,
   CalendarClock,
   ChevronRight,
   ExternalLink,
@@ -111,11 +112,13 @@ export function QuickActionsCard() {
 
   const tiles: QuickAction[] = [
     ...QUICK_ACTIONS,
-    // View Menu, Contact Us and Integrations were dropped: the storefront is one
-    // tap from View Website, support lives in Help & Support, and Integrations is
-    // a Settings section reachable from the sidebar.
+    // View Menu → the customer storefront menu at /<username> (no /home, which
+    // is the marketing website). View Website keeps the /home marketing page.
     ...(username
-      ? [{ label: "View Website", icon: ExternalLink, href: `/${username}/home` }]
+      ? [
+          { label: "View Menu", icon: BookOpen, href: `/${username}` },
+          { label: "View Website", icon: ExternalLink, href: `/${username}/home` },
+        ]
       : []),
   ];
 
