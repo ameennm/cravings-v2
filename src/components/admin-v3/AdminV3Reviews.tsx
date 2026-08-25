@@ -21,6 +21,8 @@ import { useAuthStore, type Partner } from "@/store/authStore";
 import { safeTz } from "@/lib/partnerTime";
 import { cn } from "@/lib/utils";
 import { AdminV3Button, StatusPill, V3Card } from "./ui/primitives";
+import { ReviewSettingsDialog } from "@/components/ReviewSettingsDialog";
+import { Settings } from "lucide-react";
 
 /**
  * admin-v3 Reviews.
@@ -196,6 +198,7 @@ export function AdminV3Reviews() {
   const [filter, setFilter] = React.useState<Filter>("all");
   const [query, setQuery] = React.useState("");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [reviewSettingsOpen, setReviewSettingsOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (!partner?.id) return;
@@ -293,6 +296,7 @@ export function AdminV3Reviews() {
 
   return (
     <div className="flex flex-col gap-3.5 pb-10 pt-5 lg:px-[clamp(14px,3vw,28px)]">
+      <ReviewSettingsDialog open={reviewSettingsOpen} onOpenChange={setReviewSettingsOpen} />
       {/* ------------------------------------------------------ summary card */}
       <V3Card className="flex flex-wrap items-center gap-x-5 gap-y-4 p-4">
         <div className="flex min-w-[118px] flex-none flex-col gap-[5px]">
@@ -395,6 +399,14 @@ export function AdminV3Reviews() {
             {heading}
           </span>
           <StatusPill tone="outline">Newest first</StatusPill>
+          <AdminV3Button
+            variant="small"
+            className="h-[30px] gap-1.5 px-2.5 text-[12.5px]"
+            onClick={() => setReviewSettingsOpen(true)}
+          >
+            <Settings size={14} strokeWidth={2} />
+            Review Settings
+          </AdminV3Button>
         </div>
 
         {loading ? (

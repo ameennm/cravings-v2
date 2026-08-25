@@ -17,6 +17,9 @@ import { fetchFromHasura } from "@/lib/hasuraClient";
 import { useAuthStore, Partner } from "@/store/authStore";
 import { getPartnerReviewsQuery } from "@/api/reviews";
 import { AdminV2ReviewDetail, ReviewDetail } from "./AdminV2ReviewDetail";
+import { Button } from "@/components/ui/button";
+import { ReviewSettingsDialog } from "@/components/ReviewSettingsDialog";
+import { Settings } from "lucide-react";
 
 type ReviewRow = ReviewDetail;
 
@@ -51,6 +54,7 @@ export function AdminV2Reviews() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReviewRow | null>(null);
+  const [reviewSettingsOpen, setReviewSettingsOpen] = useState(false);
   const partner = userData as Partner | null;
   const currency = partner?.currency || "₹";
 
@@ -96,12 +100,24 @@ export function AdminV2Reviews() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold">Reviews</h1>
-        <p className="text-sm text-muted-foreground">
-          Customer reviews from delivery and takeaway orders.
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold">Reviews</h1>
+          <p className="text-sm text-muted-foreground">
+            Customer reviews from delivery and takeaway orders.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          className="shrink-0 gap-1.5"
+          onClick={() => setReviewSettingsOpen(true)}
+        >
+          <Settings className="h-4 w-4" />
+          Review Settings
+        </Button>
       </div>
+
+      <ReviewSettingsDialog open={reviewSettingsOpen} onOpenChange={setReviewSettingsOpen} />
 
       <div className="grid grid-cols-2 gap-4 md:max-w-md">
         <Card>

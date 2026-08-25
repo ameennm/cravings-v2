@@ -47,6 +47,7 @@ interface ProfileDraft {
   menuLanguages: string[];
   instagram: string;
   facebook: string;
+  googleReview: string;
 }
 
 /** social_links is jsonb, but very old rows hold a bare Instagram URL string. */
@@ -89,6 +90,7 @@ function read(partner: any): ProfileDraft {
     menuLanguages: Array.isArray(sf?.menuLanguages) ? [...sf.menuLanguages] : [],
     instagram: social?.instagram || "",
     facebook: social?.facebook || "",
+    googleReview: social?.googleReview || "",
   };
 }
 
@@ -114,6 +116,14 @@ function build(d: ProfileDraft, partner: any): Record<string, unknown> {
   // Read-modify-write both blobs: other sections own other keys in them.
   const sf = parseJson(partner?.storefront_settings);
   const social = readSocial(partner?.social_links);
+  const nextSocial: Record<string, any> = {
+    ...social,
+    instagram: d.instagram,
+    facebook: d.facebook,
+  };
+  // Drop the key when cleared so getSocialLinks reads it as unset.
+  if (d.googleReview.trim()) nextSocial.googleReview = d.googleReview.trim();
+  else delete nextSocial.googleReview;
 
   const updates: Record<string, unknown> = {
     store_name: d.store_name,
@@ -134,7 +144,7 @@ function build(d: ProfileDraft, partner: any): Record<string, unknown> {
       languageSwitcher: d.languageSwitcher,
       menuLanguages: d.menuLanguages,
     }),
-    social_links: { ...social, instagram: d.instagram, facebook: d.facebook },
+    social_links: nextSocial,
   };
 
   // Only send a pin we actually have — writing [0,0] would drop a store into
@@ -147,13 +157,14 @@ function build(d: ProfileDraft, partner: any): Record<string, unknown> {
 
 /* ------------------------------------------------------------------ screen */
 
-export type ProfileTab = "details" | "address" | "region" | "social";
+export type ProfileTab = "details" | "address" | "region" | "social" | "reviews";
 
 export const PROFILE_TABS: { value: ProfileTab; label: string }[] = [
   { value: "details", label: "Details" },
   { value: "address", label: "Address" },
   { value: "region", label: "Currency & Language" },
   { value: "social", label: "Social" },
+  { value: "reviews", label: "Review" },
 ];
 
 export function ProfileSection({ tab }: { tab: ProfileTab }) {
@@ -497,6 +508,31 @@ export function ProfileSection({ tab }: { tab: ProfileTab }) {
             </div>
           </div>
         ) : null}
+      </SettingsCard>
+    );
+  }
+
+  if (tab === "reviews") {
+    return (
+      <SettingsCard>
+        <FieldRow>
+          <TextField
+            label="Google review link"
+            hint="4–5★ reviewers are invited to review you on Google"
+            value={draft.googleReview}
+            onChange={(v) => patch({ googleReview: v })}
+            placeholder="https://g.page/r/…/review"
+            type="url"
+            inputMode="url"
+            translateNo
+            basis="100%"
+          />
+        </FieldRow>
+        <Note>
+          When a customer rates an order 4 or 5 stars, they&apos;re invited to
+          review you on Google. Find the link in Google Business Profile → Ask for
+          reviews. Leave it empty to turn the prompt off.
+        </Note>
       </SettingsCard>
     );
   }

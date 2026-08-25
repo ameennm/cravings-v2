@@ -4,7 +4,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { v4 as uuidv4 } from "uuid";
 import { toast } from "sonner";
-import { ImagePlus, Loader2, Star, X } from "lucide-react";
+import { ExternalLink, ImagePlus, Loader2, Star, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { fetchFromHasura } from "@/lib/hasuraClient";
@@ -13,6 +13,7 @@ import { Order } from "@/store/orderStore";
 import { insertOrderReviewMutation } from "@/api/reviews";
 import { Notification } from "@/app/actions/notification";
 import { uploadFileToS3 } from "@/app/actions/aws-s3";
+import { readGoogleReviewLink } from "@/components/ReviewSettingsDialog";
 
 interface OrderReviewModalProps {
   order: Order;
@@ -98,6 +99,10 @@ export function OrderReviewModal({ order, onSubmitted, onClose }: OrderReviewMod
   const [submitting, setSubmitting] = React.useState(false);
   const [photos, setPhotos] = React.useState<LocalPhoto[]>([]);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  // Set once a 4–5★ review is saved AND the store has a Google review link — the
+  // modal then shows the "review us on Google" step instead of closing.
+  const [googleUrl, setGoogleUrl] = React.useState<string | null>(null);
+  const pendingReviewRef = React.useRef<Parameters<OrderReviewModalProps["onSubmitted"]>[0] | null>(null);
 
   const storeName = order.partner?.store_name || "this restaurant";
   const trimmedComment = comment.trim();
@@ -185,13 +190,13 @@ export function OrderReviewModal({ order, onSubmitted, onClose }: OrderReviewMod
       const inserted = res?.insert_reviews_one;
       if (!inserted) throw new Error("Failed to save review");
 
-      onSubmitted({
+      const reviewPayload = {
         id: inserted.id,
         rating: inserted.rating,
         comment: inserted.comment ?? null,
         photo_urls: inserted.photo_urls ?? null,
         created_at: inserted.created_at,
-      });
+      };
       toast.success("Thanks for your review!");
       const displayId = (order as any).display_id || order.id.slice(0, 8);
       Notification.partner
@@ -202,6 +207,31 @@ export function OrderReviewModal({ order, onSubmitted, onClose }: OrderReviewMod
           trimmedComment.length > 0 ? trimmedComment : null,
         )
         .catch(() => {});
+
+      // Happy customer (4–5★) → invite a Google review, but only if the store
+      // actually set a link. Keep the modal open on that step; onSubmitted (which
+      // closes it) fires only once they act on it. Any lookup error just skips
+      // the prompt and finishes normally.
+      if (rating >= 4) {
+        let gLink = "";
+        try {
+          const pr: any = await fetchFromHasura(
+            `query GReview($id: uuid!) { partners_by_pk(id: $id) { social_links } }`,
+            { id: order.partnerId },
+          );
+          gLink = readGoogleReviewLink(pr?.partners_by_pk);
+        } catch {
+          /* ignore — no Google prompt */
+        }
+        if (gLink) {
+          pendingReviewRef.current = reviewPayload;
+          setGoogleUrl(gLink);
+          setSubmitting(false);
+          return;
+        }
+      }
+
+      onSubmitted(reviewPayload);
     } catch (err) {
       console.error(err);
       toast.error("Couldn't submit review. Please try again.");
@@ -265,6 +295,47 @@ export function OrderReviewModal({ order, onSubmitted, onClose }: OrderReviewMod
             </button>
           </header>
 
+          {/* 4–5★ + the store set a Google link → invite a Google review. */}
+          {googleUrl && (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-orange-100">
+                <Star className="h-8 w-8 fill-orange-500 text-orange-500" />
+              </div>
+              <h2 className="mt-4 text-xl font-extrabold tracking-tight text-gray-900">
+                Thanks for the {rating}-star rating!
+              </h2>
+              <p className="mt-2 text-sm text-gray-500">
+                Would you share it on Google too? It takes a few seconds and really
+                helps {storeName}.
+              </p>
+              <a
+                href={googleUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  const r = pendingReviewRef.current;
+                  if (r) onSubmitted(r);
+                }}
+                className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 text-sm font-extrabold tracking-tight text-white shadow-lg shadow-orange-500/30 transition active:scale-[0.99]"
+              >
+                <ExternalLink className="h-4 w-4" />
+                Review us on Google
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  const r = pendingReviewRef.current;
+                  if (r) onSubmitted(r);
+                }}
+                className="mt-3 text-sm font-semibold text-gray-500 hover:text-gray-700 transition"
+              >
+                Maybe later
+              </button>
+            </div>
+          )}
+
+          {!googleUrl && (
+          <>
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-5 py-6">
             <div className="text-center">
@@ -426,6 +497,8 @@ export function OrderReviewModal({ order, onSubmitted, onClose }: OrderReviewMod
               )}
             </button>
           </footer>
+          </>
+          )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

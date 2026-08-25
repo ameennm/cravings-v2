@@ -134,7 +134,12 @@ const SECTIONS: SectionDef[] = [
     // "Accepting orders" is deliberately dropped: it is the master open/closed
     // switch, and the header already carries it on every screen — a second copy
     // one level deep in Settings was only ever a duplicate.
-    tabs: () => [...PROFILE_TABS, ...HOURS_TABS.filter((t) => t.value !== "status")],
+    // Review sits LAST — after the profile tabs and the hours tabs.
+    tabs: () => [
+      ...PROFILE_TABS.filter((t) => t.value !== "reviews"),
+      ...HOURS_TABS.filter((t) => t.value !== "status"),
+      ...PROFILE_TABS.filter((t) => t.value === "reviews"),
+    ],
     meta: (p) => p?.currency || "₹",
   },
   {

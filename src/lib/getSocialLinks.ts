@@ -25,7 +25,9 @@ export const getSocialLinks = (hoteldata: HotelData): SocialLinks => {
     facebook: socialLinksData?.facebook || undefined,
     whatsapp: (hoteldata?.whatsapp_numbers?.[0] || hoteldata?.phone) ? `https://wa.me/${hoteldata?.country_code || "+91"}${hoteldata?.whatsapp_numbers?.[0] ? hoteldata.whatsapp_numbers[0]?.number : hoteldata?.phone
       }` : undefined,
-    googleReview: undefined,
+    // Partner-set Google review URL (Review settings). Shown to a customer who
+    // leaves a 4–5★ review, and on the storefront "rate us" surfaces.
+    googleReview: socialLinksData?.googleReview || undefined,
     // Build a proper "open in Maps" URL (place_id / name / coords first, raw
     // location string only as last resort) so the link works even though
     // partners.location now holds a plain address rather than a Maps URL.
