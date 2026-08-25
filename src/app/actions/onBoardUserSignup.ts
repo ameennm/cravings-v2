@@ -3,7 +3,7 @@
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { partnerMutation } from "@/api/auth";
 import { addCategory } from "@/api/category";
-import { addMenu } from "@/api/menu";
+import { insertMenuInChunks } from "@/lib/insertMenuInChunks";
 import { setAuthCookie } from "@/app/auth/actions";
 import { INSERT_QR_CODE } from "@/api/qrcodes";
 import {
@@ -188,9 +188,10 @@ export const onBoardUserSignup = async (
         }).filter(item => item !== null);
 
         if (menuPayload.length > 0) {
-            await fetchFromHasura(addMenu, {
-                menu: menuPayload
-            });
+            // Batched, not one giant mutation — a 49-item menu made Hasura
+            // answer 500 with an empty body and the signup lost the whole menu.
+            // See src/lib/insertMenuInChunks.ts.
+            await insertMenuInChunks(menuPayload as Record<string, unknown>[]);
         }
 
         // Send Welcome Email

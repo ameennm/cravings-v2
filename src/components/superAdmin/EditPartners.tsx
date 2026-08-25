@@ -50,6 +50,9 @@ import { provisionDefaultFlows, provisionLoyaltyFlows } from "@/app/actions/prov
 import { syncPoolRestaurant } from "@/app/actions/deliveryPoolAdmin";
 import { Trash2, ArrowLeft, Copy } from "lucide-react";
 
+/** Rows per page. ~40KB — inside the size this Hasura instance truncates at. */
+const PARTNERS_PAGE_SIZE = 50;
+
 interface PartnerWithDetails extends Partner {
   place_id?: string;
   currency: string;
@@ -104,8 +107,20 @@ const EditPartners = () => {
   // Which partner's dashboard is being opened, so only that row shows a spinner.
   const [enteringId, setEnteringId] = useState<string | null>(null);
   const [partners, setPartners] = useState<PartnerWithDetails[]>([]);
+  // 50 rows is ~40KB — comfortably inside the response size this Hasura
+  // instance truncates at, with room for partners whose delivery_rules grow.
+  const [totalPartners, setTotalPartners] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
   // Seed the search box from the URL so a typed-and-reloaded list keeps its filter.
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
+  // The search box now drives a query, so it waits for a pause in typing.
+  const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 350);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+  // A new search starts at page 1, or you land on page 4 of two results.
+  useEffect(() => setCurrentPage(1), [debouncedSearch]);
   const [loading, setLoading] = useState(true);
   const [selectedPartner, setSelectedPartner] = useState<PartnerWithDetails | null>(null);
   const [featureFlags, setFeatureFlags] = useState<FeatureFlags | null>(null);
@@ -126,12 +141,36 @@ const EditPartners = () => {
   const [statsLoading, setStatsLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const getAllPartners = async () => {
+  /**
+   * ONE page of partners, searched and counted by the database.
+   *
+   * This used to fetch every partner in a single query — 1,091 rows carrying
+   * `delivery_rules` and `feature_flags` each — and filter them in the browser.
+   * That response is 130,847 bytes and gets TRUNCATED in transit (nginx in
+   * front of Hasura announces a Content-Length it then fails to deliver), so
+   * the list was failing to load outright. A 50-row page is ~40KB, well inside
+   * the boundary, and the search moved into SQL so it still reaches every
+   * partner rather than only the ones already downloaded.
+   */
+  const getAllPartners = async (
+    page: number = currentPage,
+    search: string = debouncedSearch,
+  ) => {
     setLoading(true);
     try {
+      const q = search.trim();
+      const where = q
+        ? { store_name: { _ilike: `%${q}%` } }
+        : {};
       const res = await fetchFromHasura(
-        `query {
-          partners {
+        `query EditPartnersPage($where: partners_bool_exp!, $limit: Int!, $offset: Int!) {
+          partners_aggregate(where: $where) { aggregate { count } }
+          partners(
+            where: $where
+            order_by: { store_name: asc }
+            limit: $limit
+            offset: $offset
+          ) {
             id
             name
             email
@@ -157,11 +196,17 @@ const EditPartners = () => {
             feature_flags
             delivery_rules
           }
-        }`
+        }`,
+        {
+          where,
+          limit: PARTNERS_PAGE_SIZE,
+          offset: (page - 1) * PARTNERS_PAGE_SIZE,
+        },
       );
 
       if (res) {
         setPartners(res.partners);
+        setTotalPartners(res.partners_aggregate?.aggregate?.count ?? 0);
       }
     } catch (error) {
       console.error("Error fetching partners:", error);
@@ -171,12 +216,8 @@ const EditPartners = () => {
     }
   };
 
-  const searchPartner = () => {
-    if (!searchQuery) return partners;
-    return partners.filter((partner) =>
-      (partner.store_name || "").toLowerCase().includes(searchQuery.toLowerCase())
-    );
-  };
+  // Already searched and paged by Postgres.
+  const searchPartner = () => partners;
 
   const updatePartner = async (partnerId: string, updates: Partial<PartnerWithDetails>) => {
     try {
@@ -566,9 +607,14 @@ For any support or clarification, please contact us anytime.`;
     }
   };
 
+  // Reload whenever the page or the (debounced) search changes — both are part
+  // of the query now, not a filter applied after the fact.
   useEffect(() => {
-    getAllPartners();
-  }, []);
+    getAllPartners(currentPage, debouncedSearch);
+    // getAllPartners is redefined every render; depending on it would refetch
+    // on every keystroke rather than on the values that actually change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage, debouncedSearch]);
 
   // Restore the open partner from the URL once partners are loaded (e.g. after a reload).
   useEffect(() => {
@@ -1100,6 +1146,41 @@ For any support or clarification, please contact us anytime.`;
               ))}
             </TableBody>
           </Table>
+
+          {/* Paged server-side: the whole list is 1,091 partners and its
+              response is truncated in transit, so the page IS the query. */}
+          {totalPartners > PARTNERS_PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+              <span className="text-sm text-muted-foreground">
+                Showing {(currentPage - 1) * PARTNERS_PAGE_SIZE + 1}–
+                {Math.min(currentPage * PARTNERS_PAGE_SIZE, totalPartners)} of{" "}
+                {totalPartners} partners
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={currentPage <= 1 || loading}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="text-sm tabular-nums">
+                  {currentPage} / {Math.max(1, Math.ceil(totalPartners / PARTNERS_PAGE_SIZE))}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    currentPage * PARTNERS_PAGE_SIZE >= totalPartners || loading
+                  }
+                  onClick={() => setCurrentPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </>
       )}
 
