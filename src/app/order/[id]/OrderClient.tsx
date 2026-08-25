@@ -16,7 +16,7 @@ import { getOrderLoyaltyInfo } from "@/app/actions/loyalty";
 import { LoyaltyPointsBadge } from "@/components/loyalty/LoyaltyPointsBadge";
 import { getStatusDisplay } from "@/lib/getStatusDisplay";
 import { getFeatures } from "@/lib/getFeatures";
-import { ArrowLeft, MessageCircle, CreditCard, Phone, Truck, Loader2, Star, Bike, Store, MapPin, Receipt, Package, User, StickyNote, ShoppingBag, XCircle, ChevronDown, CalendarClock } from "lucide-react";
+import { ArrowLeft, MessageCircle, CreditCard, Phone, Truck, Loader2, Star, Bike, Store, MapPin, Receipt, Package, User, StickyNote, ShoppingBag, XCircle, ChevronDown, CalendarClock, Copy, Check } from "lucide-react";
 import { formatPrebookDateLabel, formatPrebookSlotLabel, parsePrebookingSettings } from "@/lib/prebooking";
 import { OrderReviewModal } from "@/components/OrderReviewModal";
 import { CancelOrderDialog } from "@/components/CancelOrderDialog";
@@ -205,6 +205,7 @@ const OrderClient = () => {
     const params = useParams();
     const orderId = params.id as string;
     const [order, setOrder] = useState<Order | null>(null);
+    const [refCopied, setRefCopied] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [showUpiScreen, setShowUpiScreen] = useState(false);
@@ -435,6 +436,12 @@ const OrderClient = () => {
     // leaks the store's order count ("#14" = the 14th order ever). customerOrderRef
     // uses short_id, falling back to the first 8 chars of the uuid.
     const orderRef = order ? customerOrderRef(order as any) : "";
+    // The store's accent, so the courier buttons + copy controls match the
+    // partner's brand rather than a default green. Falls back to the app orange.
+    const brandColor =
+        (order?.partner?.theme as any)?.colors?.accent ||
+        (order?.partner?.theme as any)?.accent ||
+        "#f97316";
 
     const statusDisplay = getStatusDisplay(order as Order);
     const isCompleted = order?.status === "completed" || order?.status === "cancelled";
@@ -918,9 +925,31 @@ ${itemsText}
                                         <p className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">
                                             Order ID
                                         </p>
-                                        <p className="mt-0.5 text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-gray-900 truncate">
-                                            {orderRef}
-                                        </p>
+                                        {/* Tap to copy — the customer pastes this into a
+                                            courier booking, so it has to be big and easy
+                                            to grab, not a tiny caption. */}
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                try {
+                                                    await navigator.clipboard.writeText(orderRef);
+                                                    setRefCopied(true);
+                                                    setTimeout(() => setRefCopied(false), 1600);
+                                                } catch {
+                                                    /* clipboard blocked — value is on screen */
+                                                }
+                                            }}
+                                            className="mt-0.5 flex items-center gap-2 max-w-full active:opacity-70 transition-opacity"
+                                        >
+                                            <span className="text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-gray-900 truncate">
+                                                {orderRef}
+                                            </span>
+                                            {refCopied ? (
+                                                <Check className="h-5 w-5 shrink-0 text-green-600" />
+                                            ) : (
+                                                <Copy className="h-5 w-5 shrink-0 text-gray-400" />
+                                            )}
+                                        </button>
                                     </div>
                                     {isPaid && (
                                         <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-green-100 text-green-700 whitespace-nowrap flex-shrink-0">
@@ -996,6 +1025,8 @@ ${itemsText}
                                             orderRef={{ id: order.id }}
                                             dropAddress={order.deliveryAddress ?? null}
                                             deliveryLocation={order.delivery_location}
+                                            accent={brandColor}
+                                            withLinks
                                         />
                                     )}
                                 <SelfCourierPanel
@@ -1407,8 +1438,10 @@ ${itemsText}
                             )}
                         </div>
 
-                        {/* Card: Delivery details (delivery only) */}
-                        {order?.type === "delivery" && (
+                        {/* Card: Delivery details — only for a REAL delivery. A
+                            takeaway (incl. a pickup order stored as type
+                            "delivery" with no address) has nothing to show here. */}
+                        {order?.type === "delivery" && !!order?.deliveryAddress?.trim() && (
                             <div className="bg-white rounded-2xl shadow-sm p-4 sm:p-5">
                                 <div className="flex items-center gap-2 mb-3">
                                     <MapPin className="h-4 w-4 text-gray-700" />
