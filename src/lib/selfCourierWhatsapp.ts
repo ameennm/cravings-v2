@@ -86,8 +86,12 @@ export async function sendSelfCourierReadyMessage(input: {
     to,
     [
       { kind: "text", text: "*If you can't pick it up yourself, you can book Uber, Porter, Rapido or any other courier to collect it.*" },
-      { kind: "text", text: orderHandoverRef(order) },
-      { kind: "text", text: pickupAddress },
+      // "Order ID: <id>" — labelled so the customer and the delivery person both
+      // know what it is; still one clean line to copy and paste.
+      { kind: "text", text: `Order ID: ${orderHandoverRef(order)}` },
+      // Address first (clean to copy), then an "⬆️" line naming it — kept in the
+      // same message since the label sits below and doesn't touch the address.
+      { kind: "text", text: `${pickupAddress}\n⬆️ Pickup address` },
     ],
     sendToken,
   );
