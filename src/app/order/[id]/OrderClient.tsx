@@ -46,11 +46,6 @@ const PoolRiderPanel = dynamic(
   { ssr: false },
 );
 
-const SelfCourierPanel = dynamic(
-  () => import("@/components/SelfCourierPanel"),
-  { ssr: false },
-);
-
 const SelfCourierSteps = dynamic(
   () => import("@/components/SelfCourierSteps"),
   { ssr: false },
@@ -1026,13 +1021,10 @@ ${itemsText}
                                             dropAddress={order.deliveryAddress ?? null}
                                             deliveryLocation={order.delivery_location}
                                             accent={brandColor}
+                                            variant="receipt"
                                             withLinks
                                         />
                                     )}
-                                <SelfCourierPanel
-                                    order={order as never}
-                                    partner={order.partner as never}
-                                />
                             </div>
                         )}
 
