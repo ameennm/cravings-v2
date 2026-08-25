@@ -72,15 +72,15 @@ const SETTINGS_ENTRIES: SearchEntry[] = [
   { label: "Delivery", crumb: "Settings › Ordering › Order types", view: "Settings", sg: "ordering", ss: "types" },
   { label: "Takeaway", crumb: "Settings › Ordering › Order types", view: "Settings", sg: "ordering", ss: "types" },
   { label: "Dine-in", crumb: "Settings › Ordering › Order types", view: "Settings", sg: "ordering", ss: "types" },
-  { label: "Packaging charge", crumb: "Settings › Ordering › Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
-  { label: "Charged", crumb: "Settings › Ordering › Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
+  { label: "Packaging charge", crumb: "Settings › Ordering › Parcel Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
+  { label: "Charged", crumb: "Settings › Ordering › Parcel Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
   { label: "Let customers order for later", crumb: "Settings › Ordering › Prebooking", view: "Settings", sg: "ordering", ss: "scheduled" },
   { label: "Let customers book a table", crumb: "Settings › Ordering › Prebooking", view: "Settings", sg: "ordering", ss: "scheduled" },
   { label: "Notice needed", crumb: "Settings › Ordering › Prebooking", view: "Settings", sg: "ordering", ss: "scheduled" },
   { label: "Slot length", crumb: "Settings › Ordering › Prebooking", view: "Settings", sg: "ordering", ss: "scheduled" },
   { label: "How far ahead", crumb: "Settings › Ordering › Prebooking", view: "Settings", sg: "ordering", ss: "scheduled" },
-  { label: "Ask for the customer’s name", crumb: "Settings › Ordering › Checkout", view: "Settings", sg: "ordering", ss: "checkout" },
-  { label: "Require full address details", crumb: "Settings › Ordering › Checkout", view: "Settings", sg: "ordering", ss: "checkout" },
+  { label: "Ask for the customer’s name", crumb: "Settings › Ordering › Order Rules", view: "Settings", sg: "ordering", ss: "checkout" },
+  { label: "Require full address details", crumb: "Settings › Ordering › Order Rules", view: "Settings", sg: "ordering", ss: "checkout" },
   { label: "Radius", crumb: "Settings › Ordering › Delivery", view: "Settings", sg: "ordering", ss: "delivery" },
   { label: "Minimum order", crumb: "Settings › Ordering › Delivery", view: "Settings", sg: "ordering", ss: "delivery" },
   { label: "Base charge", crumb: "Settings › Ordering › Delivery", view: "Settings", sg: "ordering", ss: "delivery" },
@@ -155,9 +155,9 @@ const SETTINGS_ENTRIES: SearchEntry[] = [
   { label: "Layout", crumb: "Settings › Printing", view: "Settings", sg: "printing", ss: "layout" },
   { label: "Auto-print", crumb: "Settings › Printing", view: "Settings", sg: "printing", ss: "auto" },
   { label: "Order types", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "types" },
-  { label: "Charges", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "takeaway" },
+  { label: "Parcel Charges", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "takeaway" },
   { label: "Prebooking", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "scheduled" },
-  { label: "Checkout", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "checkout" },
+  { label: "Order Rules", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "checkout" },
   { label: "Delivery", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "delivery" },
   { label: "Porter & Rapido", crumb: "Settings › Ordering", view: "Settings", sg: "ordering", ss: "bridge" }
 ];
@@ -171,8 +171,8 @@ const SETTINGS_ENTRIES: SearchEntry[] = [
  * they have no `if (tab === …)` block to be found in.
  */
 const EXTRA_ENTRIES: SearchEntry[] = [
-  { label: "Round the total", crumb: "Settings › Ordering › Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
-  { label: "Round off", crumb: "Settings › Ordering › Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
+  { label: "Round the total", crumb: "Settings › Ordering › Parcel Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
+  { label: "Round off", crumb: "Settings › Ordering › Parcel Charges", view: "Settings", sg: "ordering", ss: "takeaway" },
 
   // Sub-pages, reached from a button on their tab.
   { label: "Logo & banners", crumb: "Settings › Appearance › Brand", view: "Settings", sg: "storefront", ss: "brand" },

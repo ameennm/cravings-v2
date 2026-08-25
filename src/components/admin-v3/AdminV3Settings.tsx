@@ -140,7 +140,7 @@ const SECTIONS: SectionDef[] = [
   {
     key: "ordering",
     name: "Ordering",
-    hint: "Order types, packing charges, prebooking, checkout rules and delivery.",
+    hint: "Order types, delivery, parcel charges, order rules and prebooking.",
     icon: ShoppingBag,
     keywords: "delivery takeaway dine-in packing parcel prebooking slot radius minimum order rider bridge porter rapido",
     tabs: (f) => orderingTabs(f),

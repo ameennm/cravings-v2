@@ -231,15 +231,19 @@ export type OrderingTab =
 export function orderingTabs(
   features: FeatureFlags | null,
 ): { value: OrderingTab; label: string }[] {
+  // Order chosen for how a partner sets up a store: what they sell, how it
+  // reaches the customer, what it costs, then the rules each order follows.
+  // Internal tab VALUES are unchanged (deep links and order-lock's alias point
+  // at "takeaway"/"checkout") — only the labels and the order shown differ.
   return [
     { value: "types" as const, label: "Order types" },
-    { value: "takeaway" as const, label: "Charges" },
-    ...(settingsTabVisible("ordering", "scheduled", features)
-      ? [{ value: "scheduled" as const, label: "Prebooking" }]
-      : []),
-    { value: "checkout" as const, label: "Checkout" },
     ...(settingsTabVisible("ordering", "delivery", features)
       ? [{ value: "delivery" as const, label: "Delivery" }]
+      : []),
+    { value: "takeaway" as const, label: "Parcel Charges" },
+    { value: "checkout" as const, label: "Order Rules" },
+    ...(settingsTabVisible("ordering", "scheduled", features)
+      ? [{ value: "scheduled" as const, label: "Prebooking" }]
       : []),
     ...(settingsTabVisible("ordering", "bridge", features)
       ? [{ value: "bridge" as const, label: "Porter & Rapido" }]
