@@ -196,6 +196,7 @@ const Q_LAST_ORDER_BY_PHONE = `
       order_by: { created_at: desc }
       limit: 1
     ) {
+      id
       type
       total_price
       delivery_address
@@ -1455,6 +1456,12 @@ export function buildMessageRunVars(
         : "",
     reorder_items: reorderItems,
     reorder_total: reorderTotal,
+    // Review link for the customer's LAST order here — so a "Rate your order"
+    // keyword/button flow (which runs with no order context of its own) can hand
+    // them a working link that rates their most recent order. Empty for a
+    // first-time customer, so the flow can hide the option. Same menuthere.com
+    // /review/<id> page the order-completed flow's {{review_url}} points at.
+    review_link: lastOrder?.id ? `https://menuthere.com/review/${lastOrder.id}` : "",
     // Catalogue. Empty when the partner has no catalogue or nothing synced yet,
     // which is exactly the condition the send_catalog node degrades on — so a
     // flow with a catalogue node still works for a partner without one.
@@ -1748,6 +1755,10 @@ async function startNewRun(
   // "...below to order from *Table 1*" vs "...below to order". Interpolating
   // {{table_name}} directly would leave a dangling "from" on the no-match path.
   sysVars.table_phrase = tableLabelOverride ? ` from *${tableLabelOverride}*` : "";
+  // The WhatsApp profile name, so keyword/button flows (e.g. "Rate your order")
+  // can greet the customer by name like the order-triggered flows do. Empty when
+  // WhatsApp gives no profile name, so {{customer_name}} renders blank not literal.
+  sysVars.customer_name = contactName ?? "";
   const state: RunState = { flowId: matched.id, variables: sysVars, stepCount: 0, version: 0 };
   const outbound: Outbound[] = [];
   const { parkedNodeId, completed, sleepMs } = executeForward(graph, startId, state, outbound);
