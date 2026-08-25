@@ -43,6 +43,7 @@ import {
 import { ArrowLeft, Printer } from "lucide-react";
 import { printKotAndBill, type PrintDoc } from "@/lib/printOrder";
 import { PasswordProtectionModal } from "../PasswordProtectionModal";
+import { isRealDeliveryOrder } from "@/lib/ownDriverDispatch";
 
 interface POSCartSidebarProps {
     onMobileBack?: () => void;
@@ -552,11 +553,19 @@ export function POSCartSidebar({ onMobileBack, initialViewMode = "current" }: PO
         // there either blocks the print or trains staff to pick a wrong value;
         // it is recorded afterwards from the order's Payment Details card.
         const needsBill = docs.includes("bill");
-        const isDelivery =
-            activeOrderData.type === "delivery" ||
-            (typeof activeOrderData.deliveryAddress === "string" &&
-                activeOrderData.deliveryAddress.trim().length > 0);
-        if (needsBill && !activeOrderData.payment_method && !isDelivery) {
+        // TAKEAWAY IS STORED AS type "delivery" WITH NO ADDRESS — the same test
+        // this component uses a few lines below to label the order. The old
+        // condition matched on the type alone, so every takeaway counted as a
+        // delivery and skipped the chooser: the counter printed a takeaway bill
+        // with no payment method and nothing ever asked for one. 723 of 3320 POS
+        // takeaway orders have no payment method, against 156 of 2926 dine-in.
+        //
+        // The exemption is about who collects the money, not the type string. On
+        // a real delivery the rider collects at the door or it was paid online,
+        // so nobody at the counter can know it yet. A takeaway is handed over at
+        // that counter, by the person printing the bill — exactly the case the
+        // chooser exists for.
+        if (needsBill && !activeOrderData.payment_method && !isRealDeliveryOrder(activeOrderData as any)) {
             setPendingPrintDocs(docs);
             setIsSelectingPaymentMethod(true);
             return;
