@@ -236,6 +236,16 @@ export default function SelfCourierSteps({
     names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] ?? "";
   const ref = orderRef ? orderHandoverRef(orderRef) : null;
 
+  // Checkout body, before the order exists. Named apps are woven into the
+  // sentence rather than shown as a "Book with" call-to-action: nothing can be
+  // booked yet (the restaurant has to accept first, and there is no Order ID to
+  // paste), so a button here would only invite a booking that fails. Positive on
+  // purpose — "if you can't pick it up, book …" reads as a helpful option.
+  const brandNamesOr = brandNames || "a parcel courier";
+  const checkoutBody = isPickup
+    ? `If you can't pick it up, book ${brandNamesOr} to bring it to your doorstep — you pay the courier directly.`
+    : `You can book your own ride with ${brandNamesOr} — you pay the courier directly.`;
+
   // Street + landmark on one line; coordinates and phone are for the courier
   // app's form, not for reading, so they ride the copy button only.
   const pickupText = pickup.lines
@@ -246,9 +256,9 @@ export default function SelfCourierSteps({
   /* ------------------------------------------------------------- receipt */
 
   if (variant === "receipt") {
+    // Order ID first: it is the one thing the customer must quote, and putting
+    // it above the addresses means it is the first thing their thumb reaches.
     const rows: { label: string; value: React.ReactNode; hint?: string; copy?: string; mono?: boolean }[] = [
-      { label: "PICKUP", value: pickupText || pickup.lines[0]?.value, copy: pickup.copyText },
-      ...(drop ? [{ label: "DROP", value: drop.text, copy: drop.copyText }] : []),
       {
         label: "ORDER ID",
         value: ref ?? undefined,
@@ -256,6 +266,8 @@ export default function SelfCourierSteps({
         copy: ref ?? undefined,
         mono: true,
       },
+      { label: "PICKUP", value: pickupText || pickup.lines[0]?.value, copy: pickup.copyText },
+      ...(drop ? [{ label: "DROP", value: drop.text, copy: drop.copyText }] : []),
     ];
 
     return (
@@ -369,6 +381,35 @@ export default function SelfCourierSteps({
     );
   }
 
+  // CHECKOUT — the order does not exist yet, so there is nothing to copy. Show
+  // the plan positively and promise where the details will land, instead of
+  // empty Pickup/Drop/Order ID rows or a "Book with…" button that can't fire.
+  if (!ref) {
+    return (
+      <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
+        <div className="px-4 pt-4 pb-2 text-xs font-semibold tracking-wide text-gray-500">
+          {SELF_COURIER_COPY.label}
+        </div>
+        <div className="px-4 pb-4">
+          <p className="text-sm font-bold text-gray-900">
+            {isPickup ? SELF_COURIER_COPY.titlePickup : SELF_COURIER_COPY.title}
+          </p>
+          <p className="mt-1 text-xs leading-[1.5] text-gray-500">{checkoutBody}</p>
+          <div
+            className="mt-3 rounded-xl px-3 py-2.5 text-[11.5px] leading-[1.5] text-gray-600"
+            style={{ backgroundColor: `${accent}0F` }}
+          >
+            We&apos;ll message you on{" "}
+            <span className="font-semibold text-gray-800">WhatsApp</span> the moment
+            it&apos;s ready — with your{" "}
+            <span className="font-bold text-gray-900">Order ID</span> and the pickup
+            address to send the courier.
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
       <div className="px-4 pt-4 pb-2 text-xs font-semibold tracking-wide text-gray-500">
@@ -429,6 +470,16 @@ export default function SelfCourierSteps({
       </div>
 
       <div className="divide-y divide-gray-100 border-t border-gray-100">
+        {/* Order ID first — the one value the customer must quote, so it sits
+            above the addresses where their thumb reaches first. */}
+        <Row
+          label={SELF_COURIER_COPY.steps.ref}
+          value={ref}
+          hint={SELF_COURIER_COPY.steps.refHint}
+          copyText={ref}
+          accent={accent}
+          mono
+        />
         <Row
           label={SELF_COURIER_COPY.steps.pickup}
           value={pickupText || pickup.lines[0]?.value}
@@ -443,14 +494,6 @@ export default function SelfCourierSteps({
             accent={accent}
           />
         )}
-        <Row
-          label={SELF_COURIER_COPY.steps.ref}
-          value={ref ?? undefined}
-          hint={ref ? SELF_COURIER_COPY.steps.refHint : SELF_COURIER_COPY.steps.refPending}
-          copyText={ref ?? undefined}
-          accent={accent}
-          mono={!!ref}
-        />
       </div>
     </div>
   );

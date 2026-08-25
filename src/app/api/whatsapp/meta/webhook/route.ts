@@ -24,6 +24,8 @@ import {
 } from "@/lib/whatsappCatalogOrder";
 import { buildOrderLink } from "@/lib/whatsappFlow/orderLink";
 import { toLocalPhone } from "@/lib/whatsappFlow/silentUser";
+import { parseSelfCourierButtonId } from "@/lib/selfCourier";
+import { replySelfCourierAddress } from "@/lib/selfCourierWhatsapp";
 
 // Marketing opt-out / opt-in: a customer who replies STOP is added to the
 // partner's blocklist (excluded from ALL of that partner's broadcasts — enforced
@@ -1145,10 +1147,31 @@ export async function POST(req: NextRequest) {
               await removeOptOut(partner.partner_id, msg.from);
             }
 
+            // A tapped "Pickup address" / "Drop address" button from the
+            // food-ready courier message: answer it with just that address and
+            // do NOT also run the partner's flows for the same tap. The order id
+            // rides inside the button id, so no stored run is needed.
+            const courierBtn = parseSelfCourierButtonId(flowInput?.replyId);
+            if (runWaEnabled && courierBtn && phoneNumberId) {
+              try {
+                await replySelfCourierAddress({
+                  partnerId: runPartnerId,
+                  phoneNumberId,
+                  to: msg.from,
+                  orderId: courierBtn.orderId,
+                  kind: courierBtn.kind,
+                  sendToken: runSendToken,
+                });
+              } catch (e) {
+                console.error("self-courier address reply failed:", e);
+              }
+            }
+
             // Run the partner's WhatsApp flows for this inbound. Idempotent and
             // self-contained; never let it throw out of the webhook loop. Skipped
-            // entirely when WhatsApp Ordering is OFF for this partner.
-            if (runWaEnabled && flowInput && msg.id && phoneNumberId) {
+            // entirely when WhatsApp Ordering is OFF for this partner, or when the
+            // tap above already handled it.
+            if (runWaEnabled && !courierBtn && flowInput && msg.id && phoneNumberId) {
               // "I want to order from table 5" → link straight to that table's
               // QR page. Only a TEXT inbound is parsed (a button label must
               // never be table-matched), and the lookup is skipped entirely

@@ -530,15 +530,23 @@ export function buildDropPayload(input: {
 /* ------------------------------------------------------------ whatsapp block */
 
 /**
- * The same instructions, as a WhatsApp message block.
+ * The order-PLACED heads-up, as a WhatsApp text block appended to {{bill}}.
  *
- * Returns "" for every order that is not a customer-courier one, which is what
- * makes it safe to append to a variable every partner's flow already renders.
+ * A reassurance, NOT a call to action: nothing can be booked yet (the kitchen
+ * still has to make the food), so this only tells the customer what will happen
+ * and hands them the Order ID to keep. The actionable part — the addresses,
+ * behind copy buttons — arrives in the food-ready message (buildSelfCourierReady
+ * *). Deliberately no address dump here: pasting a pickup address into a courier
+ * an hour before the food is ready just gets a rider sent to wait.
+ *
+ * Positive throughout: "if you can't pick it up, you can book your own courier"
+ * frames it as an option the customer has, never as the restaurant failing to
+ * deliver. Returns "" for any order that is not a customer-courier one, which is
+ * what makes it safe to append to a variable every partner's flow renders.
  */
 export function buildSelfCourierWhatsappBlock(input: {
   partner: Parameters<typeof buildPickupPayload>[0]["partner"];
-  order: { display_id?: string | number | null; id?: string | null };
-  drop: { copyText: string } | null;
+  order: { display_id?: string | number | null; id?: string | null; type?: string | null; delivery_address?: string | null };
 }): string {
   const pickup = buildPickupPayload({
     partner: input.partner,
@@ -547,28 +555,62 @@ export function buildSelfCourierWhatsappBlock(input: {
   });
   if (!pickup.usableAddress) return "";
   const ref = orderHandoverRef(input.order);
+  const isPickup = isTakeawayOrder(input.order);
+  const intro = isPickup
+    ? "If you can't pick it up yourself, you can book Uber, Porter or Rapido to bring it to your door — you pay the courier directly."
+    : "You can book your own ride with Uber, Porter or Rapido — you pay the courier directly.";
 
-  const lines = [
+  return [
     "",
     "",
-    `🛵 *${SELF_COURIER_COPY.title}*`,
-    SELF_COURIER_COPY.subtitle,
+    `🛵 *${isPickup ? SELF_COURIER_COPY.titlePickup : SELF_COURIER_COPY.title}*`,
+    intro,
     "",
-    `*1. Book a courier* — Uber Parcel, Porter or Rapido.`,
+    `*${SELF_COURIER_COPY.steps.ref}:* ${ref}`,
     "",
-    `*2. ${SELF_COURIER_COPY.steps.pickup}*`,
-    pickup.copyText,
-  ];
-  if (input.drop?.copyText) {
-    lines.push("", `*3. ${SELF_COURIER_COPY.steps.drop}*`, input.drop.copyText);
-  }
-  lines.push(
+    "We'll message you here the moment your food is ready — with the pickup address to send your courier. Book then, not now.",
+  ].join("\n");
+}
+
+/**
+ * The food-READY message body, sent with interactive "Pickup address" / "Drop
+ * address" buttons (see the order-event route). Positive and actionable: the
+ * food is ready, so booking a courier is now the right next step.
+ */
+export function buildSelfCourierReadyBody(input: {
+  order: { id?: string | null; type?: string | null; delivery_address?: string | null };
+}): string {
+  const isPickup = isTakeawayOrder(input.order);
+  const ref = orderHandoverRef(input.order);
+  const intro = isPickup
+    ? "Your food is ready! 🎉 If you can't pick it up yourself, book Uber, Porter or Rapido to bring it to you — you pay the courier directly."
+    : "Your food is ready! 🎉 Book your own ride with Uber, Porter or Rapido to collect it — you pay the courier directly.";
+  return [
+    intro,
     "",
-    `*${input.drop?.copyText ? 4 : 3}. ${SELF_COURIER_COPY.steps.ref}*`,
-    ref,
-    SELF_COURIER_COPY.steps.refHint,
-  );
-  return lines.join("\n");
+    `*${SELF_COURIER_COPY.steps.ref}:* ${ref}  (add this as a note when booking)`,
+    "",
+    "Tap a button below to get the address to paste into the courier app. Choose Parcel, not a passenger ride.",
+  ].join("\n");
+}
+
+/** Button ids for the food-ready address buttons. The FULL order id rides in
+ *  the id (WhatsApp allows 256 chars) so the webhook can answer a tap by looking
+ *  the order up directly — no stored flow run to depend on. */
+export const SELF_COURIER_BTN = {
+  pickup: "sc_pu",
+  drop: "sc_do",
+} as const;
+
+/** Parse a tapped address-button id back into { kind, orderId }. Null if it
+ *  isn't one of ours, so the webhook falls through to normal flow routing. */
+export function parseSelfCourierButtonId(
+  id: string | null | undefined,
+): { kind: "pickup" | "drop"; orderId: string } | null {
+  if (!id) return null;
+  const m = /^sc_(pu|do):([a-z0-9-]+)$/i.exec(id);
+  if (!m) return null;
+  return { kind: m[1].toLowerCase() === "pu" ? "pickup" : "drop", orderId: m[2] };
 }
 
 /**
@@ -609,23 +651,22 @@ export function selfCourierStepsVisible(input: {
  * message, so a customer who reads all three is told the same thing three times
  * rather than three different things.
  *
- * "Doesn't offer delivery" is deliberate and partner-wide: switching self-courier
- * on means we neither charge for delivery nor book a rider, so from the
- * customer's side this restaurant does not deliver. Anything softer ("if they
- * can't deliver…") invites them to wait for a driver who is never dispatched.
+ * Framed as an OPTION the customer has, never as a limitation of the restaurant.
+ * "This restaurant doesn't deliver" tested as a negative that made people abandon
+ * — the customer reads it as the store being lesser. "You can book the ride
+ * yourself" is the same fact told as something they get to do. Nothing here
+ * promises a driver we dispatch, so the positive wording strands no one.
  */
 export const SELF_COURIER_COPY = {
   /** Uppercase section label, matching the checkout's other cards. */
   label: "COURIER PICKUP",
-  /** Delivery: the customer expected us to bring it, and we will not. */
-  title: "This restaurant doesn't deliver",
-  /** Pickup: they already chose to collect, so this is an extra option and
-   *  telling them the store "doesn't deliver" answers a question never asked. */
-  titlePickup: "Can't collect it yourself?",
-  /** ONE line. Everything else the customer needs is a labelled value with a
-   *  copy button next to it — prose explaining what "pickup address" means is
-   *  just something else to read. */
-  subtitle: "Book a parcel courier to collect it. You pay the courier directly.",
+  /** Delivery: they wanted it brought to them, and they still can — themselves. */
+  title: "Book your own delivery",
+  /** Pickup: they chose to collect, so this is an extra way to still get it home. */
+  titlePickup: "Want it delivered to your door?",
+  /** ONE line. The apps are named on the buttons (order page) or woven into the
+   *  checkout body, so this stays a single positive sentence, never a caveat. */
+  subtitle: "You can book the ride yourself — you pay the courier directly.",
   book: "Book with",
   /** Under the buttons, small: picking wrong books a passenger ride, not a parcel. */
   chooseHint: "Choose Parcel, not a passenger ride.",
@@ -633,8 +674,8 @@ export const SELF_COURIER_COPY = {
     pickup: "Pickup",
     drop: "Drop",
     ref: "Order ID",
-    refHint: "Add as a note when booking",
-    refPending: "You'll get this after placing the order",
+    refHint: "Add this as a note when booking",
+    refPending: "Shared once you place the order",
   },
   copy: "Copy",
   copied: "Copied",

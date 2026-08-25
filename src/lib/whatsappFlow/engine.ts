@@ -1124,7 +1124,7 @@ async function getPartnerSendToken(
   }
 }
 
-async function dispatch(
+export async function dispatch(
   partnerId: string,
   phoneNumberId: string,
   to: string,

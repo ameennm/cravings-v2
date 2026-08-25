@@ -1,0 +1,138 @@
+/**
+ * Self-courier WhatsApp: the food-ready message with address buttons, and the
+ * answer to a tapped button.
+ *
+ * The customer-booked courier only becomes actionable once the food is ready, so
+ * that is when we message them — with two interactive buttons, "Pickup address"
+ * and "Drop address". Tapping one replies with JUST that address, ready to paste
+ * into the courier app. The order id rides inside the button id, so a tap is
+ * answered by looking the order up directly; nothing has to be kept in a flow
+ * run between the message and the tap (which may be minutes later).
+ *
+ * Both paths go through the flow engine's `dispatch`, so they resolve the
+ * partner's send token and land in the Inbox exactly like every other message.
+ */
+
+import { fetchFromHasura } from "@/lib/hasuraClient";
+import { dispatch } from "@/lib/whatsappFlow/engine";
+import {
+  SELF_COURIER_BTN,
+  buildDropPayload,
+  buildPickupPayload,
+  buildSelfCourierReadyBody,
+  isTakeawayOrder,
+  selfCourierStepsVisible,
+} from "@/lib/selfCourier";
+
+/** Partner fields buildPickupPayload needs to format a pickup address. */
+const PARTNER_ADDRESS_FIELDS = `
+  store_name location location_details district place_id geo_location phone country_code delivery_rules
+`;
+
+type CourierOrder = {
+  id?: string | null;
+  type?: string | null;
+  delivery_address?: string | null;
+  delivery_location?: unknown;
+  partner?: Parameters<typeof buildPickupPayload>[0]["partner"] & {
+    delivery_rules?: unknown;
+  };
+};
+
+/**
+ * The food-ready message with "Pickup address" / "Drop address" buttons.
+ *
+ * Self-gates on the same predicate the storefront card uses, so a partner who
+ * doesn't offer a courier for this order type — or whose address a courier app
+ * could not route to — sends nothing. Drop button only on a delivery order that
+ * actually carries a destination.
+ */
+export async function sendSelfCourierReadyMessage(input: {
+  partnerId: string;
+  phoneNumberId: string;
+  to: string;
+  order: CourierOrder;
+  sendToken?: string;
+}): Promise<void> {
+  const { partnerId, phoneNumberId, to, order, sendToken } = input;
+  if (!order?.id) return;
+
+  const orderType = isTakeawayOrder(order) ? "takeaway" : order.type;
+  if (!selfCourierStepsVisible({ partner: order.partner, orderType })) return;
+
+  // Nothing a courier could pick up from → no message.
+  const pickup = buildPickupPayload({ partner: order.partner, order: { id: order.id }, includeRef: false });
+  if (!pickup.usableAddress) return;
+
+  const drop =
+    order.type === "delivery"
+      ? buildDropPayload({ address: order.delivery_address, deliveryLocation: order.delivery_location })
+      : null;
+
+  const items = [
+    { id: `${SELF_COURIER_BTN.pickup}:${order.id}`, label: "Pickup address" },
+    ...(drop ? [{ id: `${SELF_COURIER_BTN.drop}:${order.id}`, label: "Drop address" }] : []),
+  ];
+
+  await dispatch(
+    partnerId,
+    phoneNumberId,
+    to,
+    [{ kind: "buttons", text: buildSelfCourierReadyBody({ order }), items }],
+    sendToken,
+  );
+}
+
+const Q_COURIER_ORDER = `
+  query CourierOrder($id: uuid!) {
+    orders_by_pk(id: $id) {
+      id type delivery_address delivery_location partner_id
+      partner { ${PARTNER_ADDRESS_FIELDS} }
+    }
+  }
+`;
+
+/**
+ * Answer a tapped "Pickup address" / "Drop address" button with just that
+ * address, so the customer can copy it straight into the courier app.
+ *
+ * Looks the order up by the id carried in the button; scoped to the partner the
+ * message came from so a stray id can't read another store's order. Returns
+ * false (and sends nothing) when the address isn't usable.
+ */
+export async function replySelfCourierAddress(input: {
+  partnerId: string;
+  phoneNumberId: string;
+  to: string;
+  orderId: string;
+  kind: "pickup" | "drop";
+  sendToken?: string;
+}): Promise<boolean> {
+  const { partnerId, phoneNumberId, to, orderId, kind, sendToken } = input;
+
+  let order: CourierOrder & { partner_id?: string } = {};
+  try {
+    const res = await fetchFromHasura(Q_COURIER_ORDER, { id: orderId });
+    order = res?.orders_by_pk ?? {};
+  } catch (e) {
+    console.error("[self-courier] order lookup failed:", e);
+    return false;
+  }
+  // The tap must be for an order at the store whose number received it.
+  if (!order?.id || (order.partner_id && order.partner_id !== partnerId)) return false;
+
+  let text = "";
+  if (kind === "pickup") {
+    const pickup = buildPickupPayload({ partner: order.partner, order: { id: order.id }, includeRef: false });
+    if (!pickup.usableAddress) return false;
+    text = `📍 *Pickup address*\n\n${pickup.copyText}`;
+    if (pickup.mapsUrl) text += `\n\n🗺️ ${pickup.mapsUrl}`;
+  } else {
+    const drop = buildDropPayload({ address: order.delivery_address, deliveryLocation: order.delivery_location });
+    if (!drop) return false;
+    text = `📍 *Drop address*\n\n${drop.copyText}`;
+  }
+
+  await dispatch(partnerId, phoneNumberId, to, [{ kind: "text", text }], sendToken);
+  return true;
+}

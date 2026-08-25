@@ -7,11 +7,11 @@ import { isWhatsappEnabled } from "@/lib/whatsapp-features";
 import { displayChargeName } from "@/lib/chargeLabel";
 import { customerOrderRef } from "@/lib/customerOrderRef";
 import {
-  buildDropPayload,
   buildSelfCourierWhatsappBlock,
   isTakeawayOrder,
   selfCourierStepsVisible,
 } from "@/lib/selfCourier";
+import { sendSelfCourierReadyMessage } from "@/lib/selfCourierWhatsapp";
 import { getDispatchTracking } from "@/app/actions/porterBridge";
 
 // Receives the Hasura event trigger on `orders` (INSERT/UPDATE). On a new order
@@ -350,11 +350,12 @@ export async function POST(req: NextRequest) {
       })
         ? buildSelfCourierWhatsappBlock({
             partner: order.partner,
-            order: { display_id: order.display_id, id: order.id },
-            drop: buildDropPayload({
-              address: order.delivery_address,
-              deliveryLocation: order.delivery_location,
-            }),
+            order: {
+              display_id: order.display_id,
+              id: order.id,
+              type: order.type,
+              delivery_address: order.delivery_address,
+            },
           })
         : "";
 
@@ -396,6 +397,29 @@ export async function POST(req: NextRequest) {
       customerPhone,
       variables,
     });
+
+    // Food's ready → the courier handoff is now actionable. Send the customer a
+    // message with "Pickup address" / "Drop address" buttons they can tap to get
+    // the address to paste into Uber/Porter/Rapido. Self-gates inside, and is a
+    // system message independent of the partner's own configured flows.
+    if (
+      fireStatus === "food_ready" &&
+      selfCourierStepsVisible({
+        partner: order.partner,
+        orderType: isTakeawayOrder(order) ? "takeaway" : order.type,
+      })
+    ) {
+      try {
+        await sendSelfCourierReadyMessage({
+          partnerId,
+          phoneNumberId,
+          to: customerPhone,
+          order,
+        });
+      } catch (e) {
+        console.error(`[order-event] self-courier ready message failed order=${order.id}:`, e);
+      }
+    }
 
     return NextResponse.json({ ok: true });
   } catch (e) {
