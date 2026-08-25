@@ -572,28 +572,6 @@ export function buildSelfCourierWhatsappBlock(input: {
   ].join("\n");
 }
 
-/**
- * The food-READY message body, sent with interactive "Pickup address" / "Drop
- * address" buttons (see the order-event route). Positive and actionable: the
- * food is ready, so booking a courier is now the right next step.
- */
-export function buildSelfCourierReadyBody(input: {
-  order: { id?: string | null; type?: string | null; delivery_address?: string | null };
-}): string {
-  const isPickup = isTakeawayOrder(input.order);
-  const ref = orderHandoverRef(input.order);
-  const intro = isPickup
-    ? "Your food is ready! 🎉 If you can't pick it up yourself, book Uber, Porter or Rapido to bring it to you — you pay the courier directly."
-    : "Your food is ready! 🎉 Book your own ride with Uber, Porter or Rapido to collect it — you pay the courier directly.";
-  return [
-    intro,
-    "",
-    `*${SELF_COURIER_COPY.steps.ref}:* ${ref}  (add this as a note when booking)`,
-    "",
-    "Tap a button below to get the address to paste into the courier app. Choose Parcel, not a passenger ride.",
-  ].join("\n");
-}
-
 /** Button ids for the food-ready address buttons. The FULL order id rides in
  *  the id (WhatsApp allows 256 chars) so the webhook can answer a tap by looking
  *  the order up directly — no stored flow run to depend on. */

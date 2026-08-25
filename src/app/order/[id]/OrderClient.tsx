@@ -915,14 +915,23 @@ ${itemsText}
                                 </span>
                             </div>
                             <div className="p-4 sm:p-5">
-                                <div className="flex items-end justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <p className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">
-                                            Order ID
-                                        </p>
+                                {/* Order ID and the restaurant share one row, split
+                                    down the middle — the store name used to be its
+                                    own card, which only ate vertical space. */}
+                                <div className="flex items-start">
+                                    <div className="min-w-0 flex-1 pr-4">
+                                        <div className="flex items-center gap-2">
+                                            <p className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">
+                                                Order ID
+                                            </p>
+                                            {isPaid && (
+                                                <span className="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-green-100 text-green-700">
+                                                    Paid
+                                                </span>
+                                            )}
+                                        </div>
                                         {/* Tap to copy — the customer pastes this into a
-                                            courier booking, so it has to be big and easy
-                                            to grab, not a tiny caption. */}
+                                            courier booking, so it stays big and easy to grab. */}
                                         <button
                                             type="button"
                                             onClick={async () => {
@@ -934,22 +943,30 @@ ${itemsText}
                                                     /* clipboard blocked — value is on screen */
                                                 }
                                             }}
-                                            className="mt-0.5 flex items-center gap-2 max-w-full active:opacity-70 transition-opacity"
+                                            className="mt-1 flex items-center gap-1.5 max-w-full active:opacity-70 transition-opacity"
                                         >
-                                            <span className="text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-gray-900 truncate">
+                                            <span className="text-xl sm:text-2xl font-extrabold font-mono tracking-tight text-gray-900 truncate">
                                                 {orderRef}
                                             </span>
                                             {refCopied ? (
-                                                <Check className="h-5 w-5 shrink-0 text-green-600" />
+                                                <Check className="h-[18px] w-[18px] shrink-0 text-green-600" />
                                             ) : (
-                                                <Copy className="h-5 w-5 shrink-0 text-gray-400" />
+                                                <Copy className="h-[18px] w-[18px] shrink-0 text-gray-400" />
                                             )}
                                         </button>
                                     </div>
-                                    {isPaid && (
-                                        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-green-100 text-green-700 whitespace-nowrap flex-shrink-0">
-                                            Paid
-                                        </span>
+                                    {order?.partner?.store_name && (
+                                        <>
+                                            <div className="w-px self-stretch bg-gray-100" />
+                                            <div className="min-w-0 flex-1 pl-4">
+                                                <p className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">
+                                                    Ordered from
+                                                </p>
+                                                <p className="mt-1 text-base font-bold text-gray-900 leading-snug line-clamp-2">
+                                                    {order.partner.store_name}
+                                                </p>
+                                            </div>
+                                        </>
                                     )}
                                 </div>
                             {order?.status === "pending" && order?.userId && userData?.id === order.userId && (
@@ -980,28 +997,12 @@ ${itemsText}
                             </div>
                         </div>
 
-                        {/* Card: Restaurant */}
-                        {order?.partner?.store_name && (
-                            <div className="bg-white rounded-2xl shadow-sm p-4 flex items-center gap-3">
-                                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center">
-                                    <Store className="h-5 w-5 text-orange-600" />
-                                </div>
-                                <div className="min-w-0">
-                                    <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">
-                                        Ordered from
-                                    </p>
-                                    <p className="font-semibold text-gray-900 truncate">
-                                        {order.partner.store_name}
-                                    </p>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Customer-booked courier. Self-gating: the panel
-                            renders nothing unless the partner enabled it and
-                            this order is eligible (src/lib/selfCourier.ts). */}
+                        {/* Customer-booked courier. Self-gating: renders nothing
+                            unless the partner enabled it and this order is
+                            eligible (src/lib/selfCourier.ts). Full-width, matching
+                            every other card (no extra horizontal padding). */}
                         {order?.id && order?.partner && (
-                            <div className="px-4 sm:px-0 space-y-3">
+                            <>
                                 {/* How to get a courier — shown for the whole
                                     life of the order, not just once it is
                                     collectable, so the customer can arrange one
@@ -1025,7 +1026,7 @@ ${itemsText}
                                             withLinks
                                         />
                                     )}
-                            </div>
+                            </>
                         )}
 
                         {/* Porter delivery tracking — shown whenever the order

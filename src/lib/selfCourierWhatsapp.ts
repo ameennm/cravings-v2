@@ -16,11 +16,10 @@
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { dispatch } from "@/lib/whatsappFlow/engine";
 import {
-  SELF_COURIER_BTN,
   buildDropPayload,
   buildPickupPayload,
-  buildSelfCourierReadyBody,
   isTakeawayOrder,
+  orderHandoverRef,
   selfCourierStepsVisible,
 } from "@/lib/selfCourier";
 
@@ -40,12 +39,17 @@ type CourierOrder = {
 };
 
 /**
- * The food-ready message with "Pickup address" / "Drop address" buttons.
+ * The food-ready courier message — a plain, copy-paste-ready text.
+ *
+ * Deliberately NOT a "your food is ready" note (the partner's own flow already
+ * sends that) and deliberately NO buttons: the customer copies the whole message
+ * and pastes the Order ID and pickup address straight into a courier app. Each
+ * value sits on its own line with an "⬆️" label under it, so the line above is
+ * clean to copy and it is still obvious what each one is.
  *
  * Self-gates on the same predicate the storefront card uses, so a partner who
  * doesn't offer a courier for this order type — or whose address a courier app
- * could not route to — sends nothing. Drop button only on a delivery order that
- * actually carries a destination.
+ * could not route to — sends nothing.
  */
 export async function sendSelfCourierReadyMessage(input: {
   partnerId: string;
@@ -64,23 +68,25 @@ export async function sendSelfCourierReadyMessage(input: {
   const pickup = buildPickupPayload({ partner: order.partner, order: { id: order.id }, includeRef: false });
   if (!pickup.usableAddress) return;
 
-  const drop =
-    order.type === "delivery"
-      ? buildDropPayload({ address: order.delivery_address, deliveryLocation: order.delivery_location })
-      : null;
+  // Address ONLY — street + landmark (coords only if there is no street line).
+  let pickupAddress = pickup.lines
+    .filter((l) => l.label === "Address" || l.label === "Landmark")
+    .map((l) => l.value)
+    .join(", ");
+  if (!pickupAddress) pickupAddress = pickup.lines.find((l) => l.label === "Coordinates")?.value ?? "";
+  if (!pickupAddress.trim()) return;
 
-  const items = [
-    { id: `${SELF_COURIER_BTN.pickup}:${order.id}`, label: "Pickup address" },
-    ...(drop ? [{ id: `${SELF_COURIER_BTN.drop}:${order.id}`, label: "Drop address" }] : []),
-  ];
+  const text = [
+    "*If you can't pick it up yourself, you can book Uber, Porter, Rapido or any other courier to collect it.*",
+    "",
+    orderHandoverRef(order),
+    "⬆️ Order ID",
+    "",
+    pickupAddress,
+    "⬆️ Pickup address",
+  ].join("\n");
 
-  await dispatch(
-    partnerId,
-    phoneNumberId,
-    to,
-    [{ kind: "buttons", text: buildSelfCourierReadyBody({ order }), items }],
-    sendToken,
-  );
+  await dispatch(partnerId, phoneNumberId, to, [{ kind: "text", text }], sendToken);
 }
 
 const Q_COURIER_ORDER = `
