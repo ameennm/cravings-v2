@@ -156,75 +156,25 @@ export function computeDeliveryBenefit(
 }
 
 /**
- * THIRD-PARTY (Porter/Rapido) FREE NEAR-ZONE.
+ * The delivery benefit to apply at checkout over a base fare, for EVERY delivery
+ * source — own rider, delivery agent, or the Porter/Rapido live quote. This is the
+ * single decision the checkout memo makes, extracted so the checkout price, the
+ * cart nudge and the settings preview can never disagree.
  *
- * A separate, value-agnostic rule for stores that charge the live bridge quote:
- * inside a small radius the store eats the courier fare so nearby customers get
- * free delivery, and everyone beyond the radius pays the quote. Unlike hybrid
- * booking it never switches to an own rider — it only waives the near fare.
- * Applied only in the Porter charge path at checkout.
- */
-
-/** The free near-zone radius in km, or 0 when off. */
-export function thirdPartyFreeKm(rules: DeliveryRules | null | undefined): number {
-  const km = Number(rules?.porter_free_km);
-  return Number.isFinite(km) && km > 0 ? km : 0;
-}
-
-/**
- * True when a live-quote order sits inside the free near-zone (distance <= N km).
- * Unknown distance → false (money-safe: only waive a fare we can confirm is inside
- * the zone; an unmeasured drop pays the quote).
- */
-export function isWithinThirdPartyFreeZone(
-  rules: DeliveryRules | null | undefined,
-  distanceKm: number | null | undefined,
-): boolean {
-  const freeKm = thirdPartyFreeKm(rules);
-  if (freeKm <= 0) return false;
-  const d = Number(distanceKm);
-  if (!Number.isFinite(d) || d <= 0) return false;
-  return d <= freeKm;
-}
-
-/**
- * The delivery benefit to actually apply at checkout, combining BOTH perks over a
- * base fare — regardless of who's delivering. This is the single decision the
- * checkout memo makes, extracted so it's testable for every source:
- *
- *  - `isThirdPartyCharge = false` → NORMAL delivery (own rider / agent / custom
- *    pricing). Only the value-based free/reduced perk applies (the Porter
- *    near-zone is meaningless when the store already controls the fare).
- *  - `isThirdPartyCharge = true`  → the customer is charged the live third-party
- *    (Porter/Rapido) quote. The value-based perk applies AND, inside the free
- *    near-zone, the fare is fully waived (the store absorbs the courier fee).
- *
- * The two perks compose to the customer's best outcome: a full waiver (near-zone)
- * beats a reduction, so it wins when it applies. The "unlock" celebration only
- * fires when the value perk was actually earned by cart value — being nearby is
- * not an unlock, so it shows the FREE line without confetti (qualifies=false).
+ * There is exactly ONE perk: the value-based free/reduced rule (`computeDeliveryBenefit`),
+ * gated by the partner's Free / Reduced Delivery settings (min order + distance cap,
+ * or "any distance"). It applies uniformly no matter who delivers. A partner who
+ * wants "free within N km for everyone" expresses it by setting the order-value
+ * threshold to 0 with a km cap of N — so no separate, order-value-agnostic
+ * near-zone rule is needed (that rule was removed because it silently overrode this
+ * one for Porter partners).
  */
 export function resolveDeliveryBenefit(args: {
   rules: DeliveryRules | null | undefined;
   subtotalMajor: number;
   distanceKm: number | null | undefined;
   baseFare: number;
-  isThirdPartyCharge: boolean;
 }): DeliveryBenefit {
-  const { rules, subtotalMajor, distanceKm, baseFare, isThirdPartyCharge } = args;
-
-  const valueBenefit = computeDeliveryBenefit(rules, subtotalMajor, distanceKm, baseFare);
-  const originalFare = Math.max(0, Number(baseFare) || 0);
-
-  if (isThirdPartyCharge && originalFare > 0 && isWithinThirdPartyFreeZone(rules, distanceKm)) {
-    return {
-      finalFare: 0,
-      benefit: "free",
-      originalFare,
-      qualifies: valueBenefit.qualifies,
-      amountToUnlock: 0,
-    };
-  }
-
-  return valueBenefit;
+  const { rules, subtotalMajor, distanceKm, baseFare } = args;
+  return computeDeliveryBenefit(rules, subtotalMajor, distanceKm, baseFare);
 }

@@ -69,6 +69,14 @@ interface OrderingDraft {
   delivery_rate: number;
   free_delivery_enabled: boolean;
   free_delivery_min_order: number;
+  /** Max road distance (km) the perk covers. Ignored when free_delivery_any_distance. */
+  free_delivery_max_km: number;
+  /** true → qualifying order value earns the perk at any distance (within the radius). */
+  free_delivery_any_distance: boolean;
+  /** "free" waives the fee; "reduced" takes free_delivery_discount off it. */
+  free_delivery_mode: "free" | "reduced";
+  /** Amount off the fee in "reduced" mode. */
+  free_delivery_discount: number;
   hide_delivery_charge: boolean;
   /** delivery_rules.two_way_charge — bills the round trip. */
   two_way_charge: boolean;
@@ -138,6 +146,10 @@ function read(partner: any): OrderingDraft {
     delivery_rate: num(partner?.delivery_rate, 0),
     free_delivery_enabled: !!r.free_delivery_enabled,
     free_delivery_min_order: num(r.free_delivery_min_order, 0),
+    free_delivery_max_km: num(r.free_delivery_max_km, 0),
+    free_delivery_any_distance: !!r.free_delivery_any_distance,
+    free_delivery_mode: r.free_delivery_mode === "reduced" ? "reduced" : "free",
+    free_delivery_discount: num(r.free_delivery_discount, 0),
     hide_delivery_charge: !!r.hide_delivery_charge,
     two_way_charge: !!r.two_way_charge,
     pool_pickup_otp: !!r.pool_pickup_otp,
@@ -189,6 +201,10 @@ function build(d: OrderingDraft, partner: any): Record<string, unknown> {
       first_km_range: { km: d.first_km, rate: d.first_km_rate },
       free_delivery_enabled: d.free_delivery_enabled,
       free_delivery_min_order: d.free_delivery_min_order,
+      free_delivery_max_km: d.free_delivery_max_km,
+      free_delivery_any_distance: d.free_delivery_any_distance,
+      free_delivery_mode: d.free_delivery_mode,
+      free_delivery_discount: d.free_delivery_discount,
       hide_delivery_charge: d.hide_delivery_charge,
       two_way_charge: d.two_way_charge,
       pool_pickup_otp: d.pool_pickup_otp,
@@ -633,26 +649,144 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
             </Note>
           ) : null}
           <ToggleRow
-            title="Free delivery over a value"
+            title="Free / reduced delivery"
             desc={
               draft.free_delivery_enabled
-                ? `Orders of ${currency}${draft.free_delivery_min_order} or more are delivered free.`
-                : "Deliver free once the basket passes an amount you set."
+                ? "Reward bigger orders — waive or cut the delivery fee by order value and distance."
+                : "Reward bigger orders — waive or cut the delivery fee once the basket passes an amount you set."
             }
             checked={draft.free_delivery_enabled}
-            onChange={(v) => patch({ free_delivery_enabled: v })}
+            onChange={(v) =>
+              patch(
+                v
+                  ? {
+                      free_delivery_enabled: true,
+                      // Seed a distance so turning it on is never a silent no-op
+                      // (0 + "within a distance" = perk off at checkout).
+                      free_delivery_max_km:
+                        draft.free_delivery_max_km > 0
+                          ? draft.free_delivery_max_km
+                          : Math.max(1, Math.floor(draft.delivery_radius || 5)),
+                      free_delivery_mode: draft.free_delivery_mode || "free",
+                    }
+                  : { free_delivery_enabled: false },
+              )
+            }
             divider
           />
-          {draft.free_delivery_enabled ? (
-            <FieldRow>
-              <NumberField
-                label="Free above"
-                hint={currency}
-                value={draft.free_delivery_min_order}
-                onChange={(v) => patch({ free_delivery_min_order: v })}
-              />
-            </FieldRow>
-          ) : null}
+          {draft.free_delivery_enabled
+            ? (() => {
+                const anyDistance = draft.free_delivery_any_distance;
+                const mode = draft.free_delivery_mode === "reduced" ? "reduced" : "free";
+                const maxKm = Number(draft.free_delivery_max_km) || 0;
+                const minOrder = Number(draft.free_delivery_min_order) || 0;
+                const discount = Number(draft.free_delivery_discount) || 0;
+                const radius = Number(draft.delivery_radius) || 0;
+                const where = anyDistance ? "at any distance" : `within ${maxKm} km`;
+                const perk = mode === "free" ? "free delivery" : `${currency}${discount} off delivery`;
+                const notReady = !anyDistance && maxKm <= 0;
+                const noDiscount = mode === "reduced" && discount <= 0;
+                return (
+                  <div className="space-y-4 pb-3">
+                    <FieldRow>
+                      <NumberField
+                        label="Order value to unlock"
+                        hint={`${currency} · leave 0 for any order`}
+                        value={draft.free_delivery_min_order}
+                        onChange={(v) => patch({ free_delivery_min_order: v })}
+                      />
+                    </FieldRow>
+
+                    <div className="space-y-2">
+                      <Segmented
+                        value={anyDistance ? "any" : "within"}
+                        onChange={(v) => patch({ free_delivery_any_distance: v === "any" })}
+                        options={[
+                          { value: "within", label: "Within a distance" },
+                          { value: "any", label: "Any distance" },
+                        ]}
+                      />
+                      {anyDistance ? (
+                        <p className="text-[12px] leading-[1.5] text-zinc-400 dark:text-zinc-500">
+                          Applies at any distance within your delivery radius — best for rewarding big orders.
+                        </p>
+                      ) : (
+                        <FieldRow>
+                          <NumberField
+                            label="Only up to"
+                            hint="km"
+                            value={draft.free_delivery_max_km}
+                            onChange={(v) => patch({ free_delivery_max_km: v })}
+                            basis="150px"
+                          />
+                        </FieldRow>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <Segmented
+                        value={mode}
+                        onChange={(v) =>
+                          patch(
+                            v === "reduced"
+                              ? {
+                                  free_delivery_mode: "reduced",
+                                  free_delivery_discount:
+                                    draft.free_delivery_discount > 0 ? draft.free_delivery_discount : 20,
+                                }
+                              : { free_delivery_mode: "free" },
+                          )
+                        }
+                        options={[
+                          { value: "free", label: "Make it FREE" },
+                          { value: "reduced", label: "Reduce by amount" },
+                        ]}
+                      />
+                      {mode === "reduced" ? (
+                        <FieldRow>
+                          <NumberField
+                            label="Reduce delivery fee by"
+                            hint={currency}
+                            value={draft.free_delivery_discount}
+                            onChange={(v) => patch({ free_delivery_discount: v })}
+                            basis="150px"
+                          />
+                        </FieldRow>
+                      ) : null}
+                    </div>
+
+                    {notReady ? (
+                      <p className="text-[12px] font-medium text-amber-600 dark:text-amber-500">
+                        Set a distance, or choose &ldquo;Any distance&rdquo; — otherwise the perk stays off.
+                      </p>
+                    ) : noDiscount ? (
+                      <p className="text-[12px] font-medium text-amber-600 dark:text-amber-500">
+                        Enter an amount to reduce the delivery fee by.
+                      </p>
+                    ) : (
+                      <div className="rounded-xl border-2 border-orange-300 bg-orange-50 px-4 py-3 dark:border-orange-500/40 dark:bg-orange-500/10">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-orange-500">
+                          This is what you&apos;ve set up
+                        </p>
+                        <p className="mt-1 text-lg font-bold leading-snug text-orange-900 dark:text-orange-200">
+                          {minOrder > 0
+                            ? `Orders of ${currency}${minOrder}+ get ${perk} ${where}.`
+                            : `All orders get ${perk} ${where}.`}
+                        </p>
+                      </div>
+                    )}
+                    {!anyDistance && radius > 0 && maxKm >= radius ? (
+                      <p className="text-[12px] font-medium text-amber-600 dark:text-amber-500">
+                        This covers your whole delivery area ({radius} km).
+                      </p>
+                    ) : null}
+                    <p className="text-[12px] leading-[1.5] text-zinc-400 dark:text-zinc-500">
+                      On live-quote delivery (Porter/Rapido), your store covers the courier fare for free/reduced orders.
+                    </p>
+                  </div>
+                );
+              })()
+            : null}
           <ToggleRow
             title="Hide the delivery charge"
             desc={'Shows an "extra delivery charges apply" note instead of a line on the bill.'}

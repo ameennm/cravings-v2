@@ -103,7 +103,6 @@ function rulesFromPartner(data: any): DeliveryRules {
         porter_dispatch_trigger: stored.porter_dispatch_trigger || "accepted",
         porter_dispatch_delay_min: stored.porter_dispatch_delay_min ?? 0,
         porter_pricing_mode: stored.porter_pricing_mode || "porter",
-        porter_free_km: stored.porter_free_km ?? 0,
         free_delivery_enabled: stored.free_delivery_enabled ?? false,
         free_delivery_min_order: stored.free_delivery_min_order ?? 0,
         free_delivery_max_km: stored.free_delivery_max_km ?? 0,
@@ -1456,37 +1455,10 @@ export function DeliverySettings() {
                                         If no third-party rider is available when a customer orders, the order is <strong>still placed</strong> using your Custom delivery pricing (the distance / fixed rate below), and you&apos;ll be asked to deliver it yourself. Keep that pricing set so the fallback charge is correct.
                                     </p>
 
-                                    {/* Free near-zone for third-party pricing: within N km the store
-                                        absorbs the courier fare (any order value); beyond it the
-                                        customer pays the live quote. NOT the own-rider hybrid split. */}
-                                    {(deliveryRules.porter_pricing_mode || "custom") === "porter" && (
-                                        <div className="mt-3 border-t border-orange-100 pt-3 space-y-2">
-                                            <Label className="text-sm">Free delivery within (km)</Label>
-                                            <Input
-                                                type="number"
-                                                min={0}
-                                                step="0.5"
-                                                className="max-w-[160px]"
-                                                placeholder="e.g. 5"
-                                                value={deliveryRules.porter_free_km ?? ""}
-                                                onChange={(e) =>
-                                                    setDeliveryRules((prev) => ({
-                                                        ...prev,
-                                                        porter_free_km: e.target.value === "" ? undefined : Math.max(0, Number(e.target.value)),
-                                                    }))
-                                                }
-                                            />
-                                            {Number(deliveryRules.porter_free_km ?? 0) > 0 ? (
-                                                <p className="text-xs text-muted-foreground">
-                                                    Nearby customers get <strong>free delivery</strong> up to {Number(deliveryRules.porter_free_km)} km — you cover the courier fare. Beyond {Number(deliveryRules.porter_free_km)} km they pay the third-party price. Order value doesn&apos;t matter.
-                                                </p>
-                                            ) : (
-                                                <p className="text-xs text-muted-foreground">
-                                                    0 or blank = customers pay the third-party price at every distance.
-                                                </p>
-                                            )}
-                                        </div>
-                                    )}
+                                    {/* Free delivery for nearby customers lives in ONE place now — the
+                                        "Free / Reduced Delivery" section below. To give free delivery
+                                        within N km for any order value, set the order value there to 0
+                                        and the distance to N. */}
                                 </div>
 
                                 {/* Hybrid booking — the distance ladder. Lives with the
@@ -1894,11 +1866,14 @@ export function DeliverySettings() {
                                                 const where = anyDistance ? "at any distance" : `within ${maxKm} km`;
                                                 const perk = mode === "free" ? "free delivery" : `${currencySymbol}${discount} off delivery`;
                                                 return (
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {minOrder > 0
-                                                            ? `Orders of ${currencySymbol}${minOrder}+ get ${perk} ${where}.`
-                                                            : `All orders get ${perk} ${where}.`}
-                                                    </p>
+                                                    <div className="rounded-xl border-2 border-orange-300 bg-orange-50 px-4 py-3">
+                                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-orange-500">This is what you&apos;ve set up</p>
+                                                        <p className="mt-1 text-lg font-bold leading-snug text-orange-900 sm:text-xl">
+                                                            {minOrder > 0
+                                                                ? `Orders of ${currencySymbol}${minOrder}+ get ${perk} ${where}.`
+                                                                : `All orders get ${perk} ${where}.`}
+                                                        </p>
+                                                    </div>
                                                 );
                                             })()}
                                             {!anyDistance && radius > 0 && maxKm >= radius && (

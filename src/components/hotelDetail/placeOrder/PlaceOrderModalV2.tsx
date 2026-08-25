@@ -1497,15 +1497,14 @@ const PlaceOrderModalV2 = ({
     } else if (deliveryInfo?.cost && !deliveryInfo?.isOutOfRange) {
       baseFare = deliveryInfo.cost;
     }
-    // Combine the value-based perk (every source) with the third-party free
-    // near-zone (Porter/Rapido live quote only). Pure + unit-tested for both the
-    // normal-delivery and third-party paths — see resolveDeliveryBenefit.
+    // Apply the value-based free/reduced-delivery perk over whichever base fare
+    // this source produced — own rider, agent, or the Porter/Rapido live quote.
+    // Pure + unit-tested — see resolveDeliveryBenefit.
     return resolveDeliveryBenefit({
       rules: hotelData?.delivery_rules,
       subtotalMajor: subtotal,
       distanceKm: deliveryInfo?.distance,
       baseFare,
-      isThirdPartyCharge: usePorterForCharge,
     });
   }, [
     isQrScan,

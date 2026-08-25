@@ -574,8 +574,7 @@ const OrderDrawer = ({
         ? deliveryInfo.cost
         : 0;
     // Apply the value-based free/reduced-delivery perk to the WhatsApp order too,
-    // so its fee matches what the in-app checkout charges. A WhatsApp order is own
-    // delivery (no live third-party quote), so isThirdPartyCharge is false.
+    // so its fee matches what the in-app checkout charges.
     const deliveryCharge =
       rawDeliveryCharge > 0
         ? resolveDeliveryBenefit({
@@ -583,7 +582,6 @@ const OrderDrawer = ({
             subtotalMajor: baseTotal,
             distanceKm: deliveryInfo?.distance,
             baseFare: rawDeliveryCharge,
-            isThirdPartyCharge: false,
           }).finalFare
         : 0;
     const parcelCharge =

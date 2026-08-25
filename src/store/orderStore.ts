@@ -267,16 +267,11 @@ export interface DeliveryRules {
    *  porter_bridge partners) or "custom" (the partner's own delivery_rules
    *  pricing). Absent = "porter". */
   porter_pricing_mode?: "custom" | "porter";
-  /** THIRD-PARTY FREE NEAR-ZONE — only meaningful when `porter_pricing_mode` is
-   *  "porter" (the customer is charged the live bridge quote). Within this many
-   *  road-km of the store the delivery is FREE to the customer (ANY order value)
-   *  and the restaurant absorbs the courier fare; beyond it the customer pays the
-   *  live quote as normal. 0/absent = off (the quote is charged at every distance).
-   *
-   *  Distinct from `hybrid_booking`: that hands FAR orders to the restaurant's OWN
-   *  rider. This never switches the rider — it only waives the near fare and keeps
-   *  third-party pricing beyond the free zone. Consumed by src/lib/freeDelivery.ts
-   *  (isWithinThirdPartyFreeZone) and applied in the checkout Porter charge path. */
+  /** @deprecated Removed — the Porter "free near-zone" silently overrode the
+   *  value-based Free / Reduced Delivery perk for Porter partners. That single
+   *  perk (free_delivery_*) now governs every delivery source; "free within N km
+   *  for any order value" is expressed there as min order 0 + a km cap of N. Any
+   *  legacy value left in the stored blob is ignored. Do not reintroduce. */
   porter_free_km?: number;
   /** HYBRID BOOKING — route each delivery by distance.
    *
