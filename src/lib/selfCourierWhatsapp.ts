@@ -76,17 +76,21 @@ export async function sendSelfCourierReadyMessage(input: {
   if (!pickupAddress) pickupAddress = pickup.lines.find((l) => l.label === "Coordinates")?.value ?? "";
   if (!pickupAddress.trim()) return;
 
-  const text = [
-    "*If you can't pick it up yourself, you can book Uber, Porter, Rapido or any other courier to collect it.*",
-    "",
-    orderHandoverRef(order),
-    "⬆️ Order ID",
-    "",
-    pickupAddress,
-    "⬆️ Pickup address",
-  ].join("\n");
-
-  await dispatch(partnerId, phoneNumberId, to, [{ kind: "text", text }], sendToken);
+  // THREE separate WhatsApp messages (dispatch sends each array item as its own
+  // message): the prompt, then the Order ID alone, then the pickup address
+  // alone. Kept apart on purpose — the customer long-presses the ID message or
+  // the address message and copies the whole thing, with nothing else to trim.
+  await dispatch(
+    partnerId,
+    phoneNumberId,
+    to,
+    [
+      { kind: "text", text: "*If you can't pick it up yourself, you can book Uber, Porter, Rapido or any other courier to collect it.*" },
+      { kind: "text", text: orderHandoverRef(order) },
+      { kind: "text", text: pickupAddress },
+    ],
+    sendToken,
+  );
 }
 
 const Q_COURIER_ORDER = `
