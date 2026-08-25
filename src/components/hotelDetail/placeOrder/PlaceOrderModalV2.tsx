@@ -911,6 +911,10 @@ const PlaceOrderModalV2 = ({
         );
   // Store-wide order-type availability (Order Types settings tab).
   const offered = parseOrderTypesEnabled((hotelData as any)?.order_types_enabled);
+  // Self-courier stores don't deliver — every order is a pickup the customer
+  // either collects or sends their own courier for. So checkout offers ONE
+  // "Pickup" option (stored as takeaway) instead of a Delivery/Takeaway choice.
+  const pickupOnly = selfCourierReplacesDelivery(hotelData);
   const isDineIn = orderType === "dine_in";
   // Dine-in table reservation: dine-in offered + slot booking turned on.
   const allowDineInReservation = slotBookingEnabled && !isQrScan && offered.dine_in;
@@ -920,11 +924,13 @@ const PlaceOrderModalV2 = ({
   // so it can never be auto-selected below.
   const availableOrderTypes = useMemo<("delivery" | "takeaway" | "dine_in")[]>(() => {
     const list: ("delivery" | "takeaway" | "dine_in")[] = [];
-    if (offered.delivery && isDeliveryOpen) list.push("delivery");
-    if (offered.takeaway && isTakeawayOpen) list.push("takeaway");
+    // Pickup-only stores never offer delivery — the single "Pickup" option is
+    // takeaway under the hood.
+    if (!pickupOnly && offered.delivery && isDeliveryOpen) list.push("delivery");
+    if (isTakeawayOpen && (pickupOnly || offered.takeaway)) list.push("takeaway");
     if (allowDineInReservation) list.push("dine_in");
     return list;
-  }, [offered.delivery, offered.takeaway, allowDineInReservation, isDeliveryOpen, isTakeawayOpen]);
+  }, [pickupOnly, offered.delivery, offered.takeaway, allowDineInReservation, isDeliveryOpen, isTakeawayOpen]);
 
   // When the modal is open and no order type is selected yet, auto-select the
   // first available one. Skipped for QR scans (order type is table-driven there).
@@ -934,6 +940,13 @@ const PlaceOrderModalV2 = ({
     if (availableOrderTypes.length === 0) return;
     setOrderType(availableOrderTypes[0]);
   }, [isQrScan, open_place_order_modal, orderType, availableOrderTypes, setOrderType]);
+
+  // Pickup-only store: a "delivery" carried in from a saved session / onboarding
+  // link has no meaning here (there is no delivery), so collapse it to the
+  // pickup (takeaway) it will actually be fulfilled as.
+  useEffect(() => {
+    if (pickupOnly && orderType === "delivery") setOrderType("takeaway");
+  }, [pickupOnly, orderType, setOrderType]);
 
   // Compute delivery distance + cost when a delivery address is ALREADY set on
   // open — e.g. chosen in the onboarding flow. Without this the charge/distance
@@ -4103,12 +4116,18 @@ const PlaceOrderModalV2 = ({
                 <div className="text-xs font-semibold text-gray-500 tracking-wide mb-3">ORDER TYPE</div>
                 <div className="flex gap-2">
                   {([
-                    ...(offered.delivery
-                      ? [{ type: "delivery" as const, label: "Delivery", icon: Bike, open: isDeliveryOpen }]
-                      : []),
-                    ...(offered.takeaway
-                      ? [{ type: "takeaway" as const, label: "Takeaway", icon: ShoppingBag, open: isTakeawayOpen }]
-                      : []),
+                    // Pickup-only: one "Pickup" button (takeaway under the hood),
+                    // no Delivery. Otherwise the usual Delivery/Takeaway choice.
+                    ...(pickupOnly
+                      ? [{ type: "takeaway" as const, label: "Pickup", icon: ShoppingBag, open: isTakeawayOpen }]
+                      : [
+                          ...(offered.delivery
+                            ? [{ type: "delivery" as const, label: "Delivery", icon: Bike, open: isDeliveryOpen }]
+                            : []),
+                          ...(offered.takeaway
+                            ? [{ type: "takeaway" as const, label: "Takeaway", icon: ShoppingBag, open: isTakeawayOpen }]
+                            : []),
+                        ]),
                     ...(allowDineInReservation
                       ? [{ type: "dine_in" as const, label: "Dine-in", icon: Users, open: true }]
                       : []),

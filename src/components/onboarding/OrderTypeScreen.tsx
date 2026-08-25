@@ -45,6 +45,9 @@ interface OrderTypeScreenProps {
   /** "Opens tomorrow at 9:00 AM" when the schedule is what closed it. Null
    *  after a manual close — there is no reopening time to promise. */
   storeClosedNote?: string | null;
+  /** Self-courier store: the only lane is "Pickup" (takeaway under the hood).
+   *  Relabels the takeaway option and the closed-state copy accordingly. */
+  pickupOnly?: boolean;
 }
 
 // Compact grid tile used when `gridSelect` is on — tapping it selects that
@@ -122,7 +125,11 @@ export default function OrderTypeScreen({
   gridSelect = false,
   storeClosed = false,
   storeClosedNote = null,
+  pickupOnly = false,
 }: OrderTypeScreenProps) {
+  // Self-courier stores present a single "Pickup" lane (the takeaway type).
+  const takeawayLabel = pickupOnly ? "Pickup" : "Takeaway";
+  const takeawaySub = pickupOnly ? "Collect it, or book your own courier" : "Pick up from an outlet";
   const phoneHref = socialLinks?.phone ? `tel:${socialLinks.phone}` : null;
   const whatsappHref = socialLinks?.whatsapp || null;
   const instagramHref = socialLinks?.instagram || null;
@@ -279,7 +286,8 @@ export default function OrderTypeScreen({
               </span>
             </div>
             <h1 className="mt-2 text-xl lg:text-2xl font-semibold tracking-tight text-gray-900">
-              {storeClosedNote ?? "We’re not taking orders right now"}
+              {storeClosedNote ??
+                (pickupOnly ? "Pickup not available right now" : "We’re not taking orders right now")}
             </h1>
             <p className="mt-1.5 text-[13px] text-gray-500">
               Have a look around — you can order as soon as we open.
@@ -318,8 +326,8 @@ export default function OrderTypeScreen({
             {hasOrdering && (
               <GridOptionTile
                 Icon={Store}
-                label="Takeaway"
-                sub="Pick up from an outlet"
+                label={takeawayLabel}
+                sub={takeawaySub}
                 open={takeawayOpenNow}
                 accent={accent}
                 closedNote={closedNoteFor(
@@ -414,8 +422,8 @@ export default function OrderTypeScreen({
                 <Store className="w-5 h-5" style={{ color: mode === "takeaway" && takeawayOpenNow ? "#fff" : "#111827" }} />
               </div>
               <div className="flex-1 text-left">
-                <p className="text-base font-semibold text-gray-900 tracking-tight">Takeaway</p>
-                <p className="text-[13px] text-gray-500 mt-0.5">Pick up from an outlet</p>
+                <p className="text-base font-semibold text-gray-900 tracking-tight">{takeawayLabel}</p>
+                <p className="text-[13px] text-gray-500 mt-0.5">{takeawaySub}</p>
                 {!takeawayOpenNow && (storeClosed || takeawayTimeAllowed) && (
                   <p className={`text-xs mt-1.5 flex items-center gap-1 ${storeClosed ? "text-gray-400" : "text-red-500"}`}>
                     <Clock className="w-3 h-3" />
@@ -504,7 +512,7 @@ export default function OrderTypeScreen({
               className="w-full h-[48px] rounded-[14px] text-white font-semibold text-base flex items-center justify-center transition active:scale-[0.98] disabled:opacity-40"
               style={{ backgroundColor: accent }}
             >
-              Continue with {mode === "delivery" ? "Delivery" : mode === "takeaway" ? "Takeaway" : "Dine-in"}
+              Continue with {mode === "delivery" ? "Delivery" : mode === "takeaway" ? takeawayLabel : "Dine-in"}
             </button>
           )}
          </div>

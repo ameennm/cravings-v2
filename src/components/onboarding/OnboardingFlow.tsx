@@ -24,6 +24,7 @@ import { useAuthStore } from "@/store/authStore";
 import type { SavedAddress } from "../hotelDetail/placeOrder/AddressManagementModal";
 import { brandColorToHex } from "@/lib/brandColor";
 import { getPartnerMapsUrl } from "@/lib/getPartnerMapsUrl";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
 import type { BranchContext, BranchOutlet } from "@/api/branches";
 import { local, session } from "@/lib/safeStorage";
 
@@ -127,7 +128,11 @@ export default function OnboardingFlow({
   const isBackNav = !forceStart && searchParams?.get("back") === "true";
   const features = getFeatures(featureFlags);
   const offered = parseOrderTypesEnabled(hotelData?.order_types_enabled);
-  const hasDelivery = features.delivery.enabled && offered.delivery;
+  // Self-courier stores don't deliver: onboarding never asks delivery/takeaway,
+  // it just enters the menu as a "Pickup" (takeaway) order. Delivery is forced
+  // off here so no delivery tile or address step can appear.
+  const pickupOnly = selfCourierReplacesDelivery(hotelData);
+  const hasDelivery = !pickupOnly && features.delivery.enabled && offered.delivery;
   const hasStorefront = features.storefront.enabled;
   const hasNewOnboarding = features.newonboarding.enabled;
 
@@ -157,7 +162,9 @@ export default function OnboardingFlow({
   // tile selects that type directly (no "Continue" button). Default = list.
   const orderTypeGridSelect = !!rawStorefront?.orderTypeGridSelect;
 
-  const hasOrdering = features.ordering.enabled && offered.takeaway;
+  // Pickup counts as ordering (takeaway under the hood), so a self-courier store
+  // always has the pickup lane even if the takeaway order-type flag is off.
+  const hasOrdering = pickupOnly || (features.ordering.enabled && offered.takeaway);
   // Dine-in table reservation: offered + prebooking feature on.
   const slotBookingEnabled = parsePrebookingSettings(hotelData?.prebooking_settings)?.slot_booking_enabled !== false;
   const hasDineIn = offered.dine_in && features.prebooking.enabled && slotBookingEnabled;
@@ -557,6 +564,24 @@ export default function OnboardingFlow({
     ? null
     : describeNextOpen(storeSchedule, localNow(hotelTimezone || "Asia/Kolkata").date);
 
+  // Pickup-only store, doors open: don't ask Delivery/Takeaway — set the pickup
+  // order type and go straight to the menu. When closed we let the order-type
+  // screen render instead, which shows "Pickup not available right now" with a
+  // Browse-menu CTA. Runs only on the orderType step so a storefront splash (and
+  // the outlet picker) still show first.
+  const pickupAutoEntered = useRef(false);
+  useEffect(() => {
+    if (!pickupOnly || dismissed || closing) return;
+    if (step !== "orderType" || storeClosed) return;
+    if (pickupAutoEntered.current) return;
+    pickupAutoEntered.current = true;
+    setOrderType("takeaway");
+    setSessionOrderType(partnerId, "takeaway");
+    dismissWithAnimation();
+    // dismissWithAnimation / setOrderType are stable enough; ref-guarded anyway.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickupOnly, dismissed, closing, step, storeClosed, partnerId]);
+
   if (dismissed) return null;
 
   // V6 bottom-sheet onboarding: a single popup with order-type tabs + the
@@ -666,6 +691,7 @@ export default function OnboardingFlow({
             gridSelect={orderTypeGridSelect}
             storeClosed={storeClosed}
             storeClosedNote={storeClosedNote}
+            pickupOnly={pickupOnly}
           />
         )}
 
