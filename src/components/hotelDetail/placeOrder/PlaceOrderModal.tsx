@@ -1117,6 +1117,7 @@ const OrderTypeCard = ({
   allowDineIn = false,
   offeredDelivery = true,
   offeredTakeaway = true,
+  pickupOnly = false,
   timezone = "Asia/Kolkata",
 }: {
   orderType: "takeaway" | "delivery" | "dine_in" | null;
@@ -1127,6 +1128,8 @@ const OrderTypeCard = ({
   allowDineIn?: boolean;
   offeredDelivery?: boolean;
   offeredTakeaway?: boolean;
+  /** Self-courier store: one "Pickup" lane (takeaway), no delivery. */
+  pickupOnly?: boolean;
   timezone?: string;
 }) => {
   // Store hours are evaluated in the RESTAURANT's timezone (passed in), not the
@@ -1142,11 +1145,18 @@ const OrderTypeCard = ({
     dine_in: { allowed: true },
   };
 
-  const types: ("delivery" | "takeaway" | "dine_in")[] = [
-    ...(offeredDelivery ? (["delivery"] as const) : []),
-    ...(offeredTakeaway ? (["takeaway"] as const) : []),
-    ...(allowDineIn ? (["dine_in"] as const) : []),
-  ];
+  // Pickup-only stores don't deliver — a single "Pickup" lane (takeaway under
+  // the hood) instead of a Delivery/Takeaway choice.
+  const types: ("delivery" | "takeaway" | "dine_in")[] = pickupOnly
+    ? [
+        "takeaway",
+        ...(allowDineIn ? (["dine_in"] as const) : []),
+      ]
+    : [
+        ...(offeredDelivery ? (["delivery"] as const) : []),
+        ...(offeredTakeaway ? (["takeaway"] as const) : []),
+        ...(allowDineIn ? (["dine_in"] as const) : []),
+      ];
 
   return (
     <div className="flex flex-col gap-2">
@@ -1166,7 +1176,7 @@ const OrderTypeCard = ({
                 : { backgroundColor: "color-mix(in srgb, var(--pom-accent, #ea580c) 12%, transparent)", color: "var(--pom-text-muted)" }
               }
             >
-              {ORDER_TYPE_LABELS[type]}
+              {pickupOnly && type === "takeaway" ? "Pickup" : ORDER_TYPE_LABELS[type]}
             </button>
           );
         })}
@@ -3032,11 +3042,18 @@ const PlaceOrderModal = ({
   // are excluded, so they can never be auto-selected below.
   const availableOrderTypes = useMemo<("delivery" | "takeaway" | "dine_in")[]>(() => {
     const list: ("delivery" | "takeaway" | "dine_in")[] = [];
-    if (offered.delivery && isDeliveryAvailable) list.push("delivery");
-    if (offered.takeaway && isTakeawayAvailable) list.push("takeaway");
+    // Pickup-only store: no delivery lane; the single "Pickup" is takeaway.
+    if (!selfCourierNoDelivery && offered.delivery && isDeliveryAvailable) list.push("delivery");
+    if (isTakeawayAvailable && (selfCourierNoDelivery || offered.takeaway)) list.push("takeaway");
     if (allowDineInReservation) list.push("dine_in");
     return list;
-  }, [offered.delivery, offered.takeaway, allowDineInReservation, isDeliveryAvailable, isTakeawayAvailable]);
+  }, [selfCourierNoDelivery, offered.delivery, offered.takeaway, allowDineInReservation, isDeliveryAvailable, isTakeawayAvailable]);
+
+  // Pickup-only: collapse a carried-in "delivery" (saved session / onboarding
+  // link) to the pickup it will actually be fulfilled as.
+  useEffect(() => {
+    if (selfCourierNoDelivery && orderType === "delivery") setOrderType("takeaway");
+  }, [selfCourierNoDelivery, orderType, setOrderType]);
 
   // When the modal is open and no order type is selected yet, auto-select an
   // available one. Prefer the saved onboarding choice, but only if it is
@@ -4756,6 +4773,7 @@ const PlaceOrderModal = ({
                       allowDineIn={allowDineInReservation}
                       offeredDelivery={offered.delivery}
                       offeredTakeaway={offered.takeaway}
+                      pickupOnly={selfCourierNoDelivery}
                       timezone={(hotelData as any)?.timezone || "Asia/Kolkata"}
                     />
                   </div>
