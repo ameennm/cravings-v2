@@ -113,14 +113,23 @@ const EditPartners = () => {
   const [currentPage, setCurrentPage] = useState(1);
   // Seed the search box from the URL so a typed-and-reloaded list keeps its filter.
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
-  // The search box now drives a query, so it waits for a pause in typing.
-  const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(searchQuery), 350);
-    return () => clearTimeout(t);
-  }, [searchQuery]);
-  // A new search starts at page 1, or you land on page 4 of two results.
-  useEffect(() => setCurrentPage(1), [debouncedSearch]);
+  /**
+   * What is actually being queried, as opposed to what is typed.
+   *
+   * Searching now runs on Enter or the Search button, not while typing. The
+   * search hits the database, and firing it per keystroke meant "supreme" was
+   * seven queries of which only the last mattered — and the list shuffling
+   * under the cursor between them.
+   */
+  const [submittedSearch, setSubmittedSearch] = useState(searchQuery);
+
+  const runSearch = (value: string = searchQuery) => {
+    const q = value.trim();
+    // Back to page 1, or you land on page 4 of a two-result search.
+    setCurrentPage(1);
+    setSubmittedSearch(q);
+    updateUrlParams({ q: q || null });
+  };
   const [loading, setLoading] = useState(true);
   const [selectedPartner, setSelectedPartner] = useState<PartnerWithDetails | null>(null);
   const [featureFlags, setFeatureFlags] = useState<FeatureFlags | null>(null);
@@ -133,7 +142,6 @@ const EditPartners = () => {
   const [lockDirty, setLockDirty] = useState(false);
   const { countries, locationData } = useLocationStore();
   const [countryCodeSearch, setCountryCodeSearch] = useState("");
-  const searchUrlTimeout = useRef<NodeJS.Timeout | null>(null);
 
   // Delete-confirmation state. Stats are fetched lazily only when delete is clicked.
   const [deleteTarget, setDeleteTarget] = useState<PartnerWithDetails | null>(null);
@@ -154,7 +162,7 @@ const EditPartners = () => {
    */
   const getAllPartners = async (
     page: number = currentPage,
-    search: string = debouncedSearch,
+    search: string = submittedSearch,
   ) => {
     setLoading(true);
     try {
@@ -257,13 +265,9 @@ const EditPartners = () => {
   };
 
   // Persist the typed search term in the URL (debounced to avoid a navigation per keystroke).
-  const handleSearchChange = (value: string) => {
-    setSearchQuery(value);
-    if (searchUrlTimeout.current) clearTimeout(searchUrlTimeout.current);
-    searchUrlTimeout.current = setTimeout(() => {
-      updateUrlParams({ q: value || null });
-    }, 300);
-  };
+  // Typing only updates the box; the URL follows a SEARCH, so a shared link
+  // always reproduces the results the sharer was looking at.
+  const handleSearchChange = (value: string) => setSearchQuery(value);
 
   /** delivery_rules is usually an object, but tolerate a stringified blob. */
   const readDeliveryRules = (raw: unknown): Record<string, any> => {
@@ -610,11 +614,11 @@ For any support or clarification, please contact us anytime.`;
   // Reload whenever the page or the (debounced) search changes — both are part
   // of the query now, not a filter applied after the fact.
   useEffect(() => {
-    getAllPartners(currentPage, debouncedSearch);
+    getAllPartners(currentPage, submittedSearch);
     // getAllPartners is redefined every render; depending on it would refetch
     // on every keystroke rather than on the values that actually change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage, debouncedSearch]);
+  }, [currentPage, submittedSearch]);
 
   // Restore the open partner from the URL once partners are loaded (e.g. after a reload).
   useEffect(() => {
@@ -1089,13 +1093,33 @@ For any support or clarification, please contact us anytime.`;
         <div>Loading partners...</div>
       ) : (
         <>
-          <div className="mb-6">
+          <div className="mb-6 flex max-w-md items-center gap-2">
             <Input
               placeholder="Search partners by name..."
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
-              className="max-w-md"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  runSearch();
+                }
+              }}
             />
+            <Button onClick={() => runSearch()} disabled={loading}>
+              Search
+            </Button>
+            {submittedSearch && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setSearchQuery("");
+                  runSearch("");
+                }}
+                disabled={loading}
+              >
+                Clear
+              </Button>
+            )}
           </div>
           <Table>
             <TableCaption>A list of partners and their details.</TableCaption>
