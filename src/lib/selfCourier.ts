@@ -97,10 +97,15 @@ export const SELF_COURIER_BRANDS: SelfCourierBrand[] = [
     slug: "uber",
     label: "Uber",
     subtitle: "Parcel",
-    // First because it books in a mobile browser with no app install at all —
-    // the only one of the three that works for someone on a desktop.
-    href: "https://m.uber.com/go/connect/home",
-    hint: "Choose Receive or Store pickup — not Send, or it collects from your address.",
+    // Uber's own mobile entry point. 301s to m.uber.com/go/looking, opens the
+    // app when installed and the mobile ride flow when not, and lands on the
+    // product picker — which is where the customer chooses Parcel. The older
+    // /go/connect/home deep-linked straight into Connect, but Uber has since
+    // dropped the "Connect" branding and its own flow now says "select Parcel".
+    // NOTE: both URLs answer 502 to curl regardless of user agent — that is
+    // Uber's bot protection, not a dead link. Verify on a real handset.
+    href: "https://m.uber.com/looking",
+    hint: "Pick Parcel from the product list — not a passenger ride.",
     // Design spec's ink, not pure black — softer against the card.
     color: "#141715",
     onColor: "#FFFFFF",
