@@ -27,6 +27,8 @@ import { Styles } from "@/screens/HotelMenuPage_v2";
 import { getGstAmount, calculateGstForItems, calculateDeliveryDistanceAndCost } from "../OrderDrawer";
 import { MenuPrice } from "../MenuPrice";
 import { getTakeawayAdjustment, takeawayChargeForItems, takeawayUnitAdjustment, type PriceAdjustment } from "@/lib/takeawayPricing";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
+import SelfCourierSteps from "@/components/SelfCourierSteps";
 import { computeParcelCharge } from "@/lib/parcelCharge";
 import { computeRoundOff, isRoundOffEnabled, billRowAmount } from "@/lib/roundOff";
 import { QrGroup } from "@/app/admin/qr-management/page";
@@ -370,6 +372,10 @@ const OrderStatusDialog = ({
   cashfreePaid,
   orderId,
   failReason,
+  hotelData,
+  orderType,
+  dropAddress,
+  accent,
 }: {
   status: "idle" | "loading" | "verifying" | "success" | "failed" | "processing";
   onClose: () => void;
@@ -380,6 +386,11 @@ const OrderStatusDialog = ({
   cashfreePaid?: boolean;
   orderId?: string;
   failReason?: string;
+  /** Only for the self-courier block on the success screen. */
+  hotelData?: unknown;
+  orderType?: string | null;
+  dropAddress?: string | null;
+  accent?: string;
 }) => {
   const [loadingText, setLoadingText] = useState("Getting your items...");
 
@@ -409,8 +420,15 @@ const OrderStatusDialog = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[7000] flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm"
+          /* Scrolls. The success state now carries the courier details, which
+             can be taller than the viewport, and a centred flex that is ALSO
+             the scroll container clips its own overflow at the top — you can
+             never scroll back up to it. The scrolling and the centring are
+             therefore split across two elements: this one scrolls, the inner
+             one centres via min-h-full. */
+          className="fixed inset-0 z-[7000] overflow-y-auto overscroll-contain bg-black/80 backdrop-blur-sm"
         >
+          <div className="flex min-h-full flex-col items-center justify-center px-4 py-8">
           {isLoading && (
             <motion.div
               key="loading"
@@ -468,6 +486,19 @@ const OrderStatusDialog = ({
                   Kindly make the payment using the WhatsApp QR code and share the payment confirmation screenshot to confirm your order.
                 </p>
               )}
+              {/* The order now EXISTS, so this is the first moment the customer
+                  can be handed a real Order ID to paste into a courier booking. */}
+              <div className="w-full mt-6 px-4 text-left">
+                <SelfCourierSteps
+                  partner={hotelData as never}
+                  orderType={orderType}
+                  orderRef={{ id: orderId || local.get("last-order-id") || null }}
+                  dropAddress={dropAddress}
+                  accent={accent}
+                  withLinks
+                />
+              </div>
+
               <div className="w-full mt-8 px-4 space-y-3">
                 {whatsappLink && !isPetpooja && !hasUpiQr && !cashfreePaid && (
                   <a href={whatsappLink} target="_blank" rel="noopener noreferrer">
@@ -572,6 +603,7 @@ const OrderStatusDialog = ({
               </div>
             </motion.div>
           )}
+          </div>
         </motion.div>
       )}
     </AnimatePresence>
@@ -768,7 +800,15 @@ const BillCard = ({
     )
     : 0;
 
-  const hideDeliveryCharge = hotelData?.delivery_rules?.hide_delivery_charge ?? false;
+  /**
+   * Self-courier makes the CUSTOMER the carrier, so this store never bills
+   * delivery. Unlike hide_delivery_charge — which the third-party pricing modes
+   * deliberately override — this one switches those modes off as well (see the
+   * three *ForCharge flags below), so nothing downstream can re-add a fee.
+   */
+  const selfCourierNoDelivery = selfCourierReplacesDelivery(hotelData);
+  const hideDeliveryCharge =
+    (hotelData?.delivery_rules?.hide_delivery_charge ?? false) || selfCourierNoDelivery;
   const useAgent = !!useAgentForCharge && !!agentQuote?.available;
   const agentPrice = useAgent && typeof agentQuote?.estimatedPrice === "number" ? agentQuote.estimatedPrice + DELIVERY_AGENT_PRICE_MARKUP : 0;
   const agentDistance = useAgent && typeof agentQuote?.distanceKm === "number" ? agentQuote.distanceKm : null;
@@ -899,7 +939,10 @@ const BillCard = ({
           </div>
         )}
 
-        {isDelivery && hideDeliveryCharge && !useAgent && (
+        {/* "Informed at delivery" is a promise to name a price later. A
+            self-courier store charges nothing at all, so it must not appear
+            there — the row is simply absent instead. */}
+        {isDelivery && hideDeliveryCharge && !selfCourierNoDelivery && !useAgent && (
           <div className="flex justify-between text-sm">
             <span style={{ color: "var(--pom-text-muted)" }}>Delivery Fee</span>
             <span className="font-semibold" style={{ color: "var(--pom-accent, #ea580c)" }}>
@@ -2514,7 +2557,19 @@ const PlaceOrderModal = ({
   const hybridAllows = (carrier: "own" | "bridge" | "shiprocket") =>
     hybridCarrier == null || hybridCarrier === carrier;
 
+  /**
+   * Self-courier makes the CUSTOMER the carrier, so this store never bills
+   * delivery — on the bill card, the sticky bar, the WhatsApp order text or the
+   * extra_charges the order is actually created with. All four are computed
+   * separately in this file (see the warning above _barDeliveryCharge), so they
+   * all read the one flag below rather than the raw column.
+   */
+  const selfCourierNoDelivery = selfCourierReplacesDelivery(hotelData);
+  const hideDeliveryChargeAll =
+    (hotelData?.delivery_rules?.hide_delivery_charge ?? false) || selfCourierNoDelivery;
+
   const useAgentForCharge =
+    !selfCourierNoDelivery &&
     !!hotelFeatures?.delivery_agent?.access &&
     !!hotelFeatures?.delivery_agent?.enabled &&
     hotelData?.delivery_rules?.use_delivery_agent_charge !== false &&
@@ -2610,6 +2665,7 @@ const PlaceOrderModal = ({
   // Mirrors the delivery_agent flow above for the porter_bridge feature.
   // Porter takes precedence over delivery_agent when both flags are on.
   const usePorterForCharge =
+    !selfCourierNoDelivery &&
     !!hotelFeatures?.porter_bridge?.access &&
     !!hotelFeatures?.porter_bridge?.enabled &&
     hybridAllows("bridge");
@@ -2622,7 +2678,11 @@ const PlaceOrderModal = ({
   // price: Shiprocket quotes only the band the partner gave it, and never one
   // where a rider is coming. Same helper as the v2 checkout and both dispatchers,
   // so every side answers this identically.
+  // NOTE the !selfCourierNoDelivery: this flag is true when the other two are
+  // FALSE, so disabling Porter and the agent would otherwise PROMOTE Shiprocket
+  // into pricing the delivery we just decided not to charge for.
   const useShiprocketForCharge =
+    !selfCourierNoDelivery &&
     !!hotelFeatures?.shiprocket?.access &&
     !!hotelFeatures?.shiprocket?.enabled &&
     !usePorterForCharge &&
@@ -3567,7 +3627,7 @@ const PlaceOrderModal = ({
     const deliveryCharge = (() => {
       if (isQrScan || orderType !== "delivery") return 0;
       if (
-        hotelData?.delivery_rules?.hide_delivery_charge &&
+        hideDeliveryChargeAll &&
         !useAgentForCharge &&
         !usePorterForCharge &&
         // ...and not when Shiprocket is pricing it either: the bill card, the
@@ -3891,7 +3951,7 @@ const PlaceOrderModal = ({
       if (
         !isQrScan &&
         orderType === "delivery" &&
-        (!(hotelData?.delivery_rules?.hide_delivery_charge) ||
+        (!hideDeliveryChargeAll ||
           usePorterForCharge ||
           useAgentForCharge ||
           useShiprocketForCharge)
@@ -4127,7 +4187,7 @@ const PlaceOrderModal = ({
         const amt = getExtraCharge(items || [], qrGroup.extra_charge, qrGroup.charge_type || "FLAT_FEE");
         if (amt > 0) extraCharges.push({ name: qrGroup.name, amount: amt, charge_type: qrGroup.charge_type || "FLAT_FEE" });
       }
-      if (!isQrScan && orderType === "delivery" && (!(hotelData?.delivery_rules?.hide_delivery_charge) || usePorterForCharge || useAgentForCharge || useShiprocketForCharge)) {
+      if (!isQrScan && orderType === "delivery" && (!hideDeliveryChargeAll || usePorterForCharge || useAgentForCharge || useShiprocketForCharge)) {
         const amt = usePorterForCharge
           ? (porterQuote?.available && typeof porterQuote.fare === "number"
               ? porterQuote.fare
@@ -4561,7 +4621,7 @@ const PlaceOrderModal = ({
   // Compute grand total for sticky bar
   const _barSubtotal = items?.reduce((acc, item) => acc + item.price * item.quantity, 0) || 0;
   const _barQrCharge = qrGroup?.extra_charge ? getExtraCharge(items || [], qrGroup.extra_charge, qrGroup.charge_type || "FLAT_FEE") : 0;
-  const _barHideDelivery = hotelData?.delivery_rules?.hide_delivery_charge ?? false;
+  const _barHideDelivery = hideDeliveryChargeAll;
   const _barDeliveryCharge = (() => {
     if (isQrScan || orderType !== "delivery") return 0;
     if (usePorterForCharge) {
@@ -5043,6 +5103,18 @@ const PlaceOrderModal = ({
 
               {/* Payment Method selector removed — now in bottom bar */}
 
+              {/* How this order actually reaches the customer, sat immediately
+                  above the bill — the same placement as the v2 checkout, so the
+                  two do not teach the flow in different orders. Self-gating. */}
+              {!isQrScan && (
+                <SelfCourierSteps
+                  partner={hotelData as never}
+                  orderType={orderType}
+                  dropAddress={orderType === "delivery" ? address : null}
+                  accent={themeStyles?.accent || undefined}
+                />
+              )}
+
               {/* Bill Details */}
               <div className="rounded-xl p-4" style={{ backgroundColor: "var(--pom-card-bg, white)", boxShadow: "var(--pom-card-shadow)", border: "1px solid var(--pom-card-border, #e7e5e4)" }}>
                 <BillCard
@@ -5364,6 +5436,10 @@ const PlaceOrderModal = ({
         cashfreePaid={cashfreePaid}
         orderId={orderId || local.get("last-order-id") || undefined}
         failReason={paymentFailReason}
+        hotelData={hotelData}
+        orderType={orderType}
+        dropAddress={orderType === "delivery" ? address : null}
+        accent={themeStyles?.accent || undefined}
       />
 
       {showUpiScreen && !cashfreePaid && (

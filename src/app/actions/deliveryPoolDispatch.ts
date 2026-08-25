@@ -13,6 +13,7 @@
  */
 
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
 import { notifyDeliveryPoolOrderReady, cancelDeliveryPoolOrder } from "@/lib/deliveryPool";
 
 type Result =
@@ -110,6 +111,16 @@ export async function dispatchDeliveryPool(orderId: string): Promise<Result> {
   if (!order.partner) return { ok: false, message: `partner missing on order ${orderId}` };
   if (!order.partner.feature_flags?.includes("delivery_pool-true")) {
     return { ok: false, status: 404, message: "delivery_pool not enabled" };
+  }
+  /**
+   * Self-courier replaces delivery entirely — the customer books their own.
+   * Returned BEFORE the coordinate checks below on purpose: those persist
+   * delivery_provider "menuthere_pool" with state "failed", which would both
+   * claim the order for a pool that never had it and make it look to the
+   * partner like a rider search failed, when in fact none was ever wanted.
+   */
+  if (selfCourierReplacesDelivery(order.partner)) {
+    return { ok: false, status: 404, message: "customers book their own courier at this store" };
   }
 
   const pickup = extractLatLng(order.partner.geo_location);

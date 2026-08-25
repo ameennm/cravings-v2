@@ -3,6 +3,7 @@
 import { getAuthCookie } from "@/app/auth/actions";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { cancelDispatch } from "./porterBridge";
+import { SELF_COURIER_PROVIDER } from "@/lib/selfCourier";
 
 /**
  * Cancel whatever is out delivering this order, on whichever system it lives.
@@ -70,6 +71,18 @@ async function cancelDispatches(orderId: string, reason: string): Promise<void> 
 
     if (!provider) return; // never dispatched anywhere
     if (state && DISPATCH_ALREADY_OVER.has(state)) return; // nothing live to withdraw
+
+    /**
+     * A customer-booked courier is not ours to cancel.
+     *
+     * We never booked it, we are not the payer, and no API of ours can withdraw
+     * it — the customer arranged it in Uber/Porter/Rapido with their own money
+     * and cancels it there. Without this the `else` below would treat
+     * "customer_self" as a bridge dispatch and fire cancelDispatch at an order
+     * that has no dispatchId, which is a wasted bridge round trip whose 404 we
+     * would then log as a failure.
+     */
+    if (provider === SELF_COURIER_PROVIDER) return;
 
     try {
       if (provider === "menuthere_pool") {

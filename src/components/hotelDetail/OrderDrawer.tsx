@@ -3,6 +3,7 @@ import { HotelData } from "@/app/hotels/[...id]/page";
 import { Styles } from "@/screens/HotelMenuPage_v2";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_DELIVERY_RADIUS_KM } from "@/lib/newPartnerDefaults";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
 import useOrderStore from "@/store/orderStore";
 import {
   pushEcommerceEvent,
@@ -560,7 +561,10 @@ const OrderDrawer = ({
           qrGroup.charge_type || "FLAT_FEE",
         )
       : 0;
-    const hideDeliveryCharge = hotelData?.delivery_rules?.hide_delivery_charge ?? false;
+    // Self-courier makes the customer the carrier, so we never bill delivery.
+    const hideDeliveryCharge =
+      (hotelData?.delivery_rules?.hide_delivery_charge ?? false) ||
+      selfCourierReplacesDelivery(hotelData);
     const rawDeliveryCharge =
       !isQrScan &&
       orderType === "delivery" &&

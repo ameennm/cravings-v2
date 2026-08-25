@@ -72,10 +72,20 @@ export interface SelfCourierBrand {
   /** Per-platform store links, when there is no working universal link. */
   storeHrefs?: { ios: string; android: string };
   hint: string;
+  /** The brand's own colour, for the button it sits on. */
+  color: string;
+  /** Text/icon colour that reads on `color`. */
+  onColor: string;
 }
 
 /**
  * Labels are DATA, not code.
+ *
+ * `href` / `storeHrefs` are retained but NO LONGER RENDERED anywhere: the
+ * customer-facing card names the apps in plain text instead. Sending someone
+ * out of a half-finished checkout — into an app store, in the store-link case —
+ * was an invitation to abandon the order. Kept because they are hard-won (see
+ * the Rapido note below) and a future surface may want them.
  *
  * Uber's Indian product is no longer branded "Uber Connect" — its own flow says
  * "select Parcel" — and after the June 2025 Karnataka bike-taxi order the
@@ -91,6 +101,9 @@ export const SELF_COURIER_BRANDS: SelfCourierBrand[] = [
     // the only one of the three that works for someone on a desktop.
     href: "https://m.uber.com/go/connect/home",
     hint: "Choose Receive or Store pickup — not Send, or it collects from your address.",
+    // Design spec's ink, not pure black — softer against the card.
+    color: "#141715",
+    onColor: "#FFFFFF",
   },
   {
     slug: "porter",
@@ -101,6 +114,9 @@ export const SELF_COURIER_BRANDS: SelfCourierBrand[] = [
     // so no user-agent sniffing.
     href: "https://porter.in/customerapplinks/",
     hint: "Choose Two-Wheeler.",
+    // Design spec. Porter's own stylesheet uses #0A57FF — indistinguishable.
+    color: "#1A55F0",
+    onColor: "#FFFFFF",
   },
   {
     slug: "rapido",
@@ -113,12 +129,18 @@ export const SELF_COURIER_BRANDS: SelfCourierBrand[] = [
       android: "https://play.google.com/store/apps/details?id=com.rapido.passenger",
     },
     hint: "Look for the Parcel tile — not every city has it.",
+    // Design spec. Rapido's own design system names #FFCA20 — a hair warmer.
+    // Black text either way: the yellow is far too light to read white on.
+    color: "#F5C518",
+    onColor: "#141715",
   },
   {
     slug: "other",
     label: "Another courier",
     subtitle: "",
     hint: "",
+    color: "#6B7280",
+    onColor: "#FFFFFF",
   },
 ];
 
@@ -189,11 +211,26 @@ export function hasSelfCourierRecord(order: {
 export function selfCourierPillLabel(order: {
   delivery_provider_meta?: unknown;
 }): string | null {
+  // Delegates so the label can never disagree with the one selfCourierPill
+  // gives the dashboards.
+  return selfCourierPill(order)?.label ?? null;
+}
+
+/**
+ * The same pill, plus the colour it should carry.
+ *
+ * Tones are the generic three both dashboards already speak — admin-v3 maps
+ * them onto StatusTone, admin-v2 onto its own badge classes — so the list pill
+ * cannot say "Pickup: Porter" in green on one screen and amber on the other.
+ */
+export function selfCourierPill(order: {
+  delivery_provider_meta?: unknown;
+}): { label: string; tone: "amber" | "red" | "neutral" } | null {
   const r = parseSelfCourier(order?.delivery_provider_meta);
   if (!r || r.stage === "offered") return null;
-  if (r.stage === "cancelled") return "Pickup cancelled";
-  if (r.stage === "no_show") return "Courier didn't arrive";
-  return `Pickup: ${r.providerLabel || brandLabel(r.provider)}`;
+  if (r.stage === "cancelled") return { label: "Pickup cancelled", tone: "neutral" };
+  if (r.stage === "no_show") return { label: "Courier didn't arrive", tone: "red" };
+  return { label: `Pickup: ${r.providerLabel || brandLabel(r.provider)}`, tone: "amber" };
 }
 
 /* ----------------------------------------------------------------- fairness */
@@ -253,15 +290,28 @@ export function isTakeawayOrder(order: {
   return order?.type === "delivery" && !addr?.trim();
 }
 
-/** "#142" — what the customer quotes at the counter. Identical to the
- *  orderNumber() both dashboards already show, so the two never disagree. */
+/**
+ * "edce2668" — what the customer quotes at the counter.
+ *
+ * The first 8 characters of the order's UUID, which is exactly what the
+ * "Order ID" column shows in BOTH dashboards (OrderIdShort defaults to
+ * length 8) and what `customerOrderRef` puts in every other WhatsApp message —
+ * verified in production: wherever orders.short_id is set it already equals
+ * left(id, 8), for all 5,848 of them. So the string the customer pastes into a
+ * courier booking, the string the counter reads back, and the string every
+ * other message shows are one and the same.
+ *
+ * NOT display_id, despite it being shorter and prettier: that is the store's
+ * sequential order count, and showing it tells every customer how much business
+ * the restaurant does. The WhatsApp flows already refuse to render it for that
+ * reason (see customerOrderRef).
+ */
 export function orderHandoverRef(order: {
+  /** Accepted so existing callers keep compiling; deliberately not read. */
   display_id?: string | number | null;
   id?: string | null;
 }): string {
-  return Number(order?.display_id) > 0
-    ? `#${order.display_id}`
-    : `#${String(order?.id ?? "").slice(0, 6)}`;
+  return String(order?.id ?? "").slice(0, 8);
 }
 
 /* ------------------------------------------------------------- partner opt-in */
@@ -299,6 +349,31 @@ export function readSelfCourierRules(partner: {
   };
 }
 
+/**
+ * Does this partner hand delivery to the customer entirely?
+ *
+ * When self-courier is switched on, WE ARE NOT THE CARRIER FOR ANY ORDER at
+ * this partner: no delivery charge is quoted or billed at checkout, and no
+ * Porter/Rapido/pool rider is ever booked. The customer arranges and pays their
+ * own courier, so charging them our delivery fee — or spending the partner's
+ * money on a rider they did not ask for — would both be wrong.
+ *
+ * DELIBERATELY partner-wide, not per-order. It is a product decision, taken
+ * knowing the cost: Kerala Specials ran a paid delivery operation (22 delivery
+ * orders and 7 bridge dispatches in the 60 days before this shipped) and stops
+ * charging for delivery the moment this flag is read. A partner who still wants
+ * to sell delivery must turn self-courier OFF.
+ *
+ * Read this rather than `delivery_rules.hide_delivery_charge`: that older flag
+ * is deliberately overridden by the third-party pricing modes, and this one is
+ * not — it turns those modes off instead.
+ */
+export function selfCourierReplacesDelivery(
+  partner: { delivery_rules?: unknown } | null | undefined,
+): boolean {
+  return readSelfCourierRules(partner ?? {}).enabled;
+}
+
 /* --------------------------------------------------------------- the pickup */
 
 export interface PickupPayload {
@@ -330,7 +405,11 @@ function usableLocationLine(location?: string | null): string | null {
 export function buildPickupPayload({
   partner,
   order,
+  includeRef = true,
 }: {
+  /** The stepped UI gives the order number its own step with its own copy
+   *  button, so it must not also be buried in the pickup block. */
+  includeRef?: boolean;
   partner: {
     store_name?: string | null;
     location?: string | null;
@@ -370,7 +449,7 @@ export function buildPickupPayload({
   if (fullPhone) lines.push({ label: "Phone", value: fullPhone });
 
   const ref = orderHandoverRef(order);
-  lines.push({ label: "Tell the counter", value: `order ${ref}` });
+  if (includeRef) lines.push({ label: "Tell the counter", value: `order ${ref}` });
 
   const mapsUrl = getPartnerMapsUrl({
     store_name: partner?.store_name ?? null,
@@ -387,7 +466,7 @@ export function buildPickupPayload({
     details,
     latLng,
     fullPhone ? `Phone: ${fullPhone}` : null,
-    `Order: ${ref}`,
+    includeRef ? `Order: ${ref}` : null,
     mapsUrl ? `Map: ${mapsUrl}` : null,
   ]
     .filter(Boolean)
@@ -402,6 +481,159 @@ export function buildPickupPayload({
     usableAddress: !!latLng || !!street,
   };
 }
+
+/* ------------------------------------------------------- checkout copy ---- */
+
+/* ----------------------------------------------------------------- the drop */
+
+/**
+ * The customer's own address, as a courier app wants it.
+ *
+ * Coordinates first for the same reason buildPickupPayload gives: courier apps
+ * run Places autocomplete and will resolve a pasted "lat,lng" even when they
+ * cannot parse the street text. Returns null when we have neither — a courier
+ * booking with no destination is worse than no button.
+ */
+export function buildDropPayload(input: {
+  address?: string | null;
+  coords?: { lat?: number | null; lng?: number | null } | null;
+  /** orders.delivery_location, GeoJSON [lng, lat]. */
+  deliveryLocation?: unknown;
+}): { text: string; copyText: string } | null {
+  const street = String(input?.address ?? "").trim();
+
+  let lat = typeof input?.coords?.lat === "number" ? input.coords.lat : null;
+  let lng = typeof input?.coords?.lng === "number" ? input.coords.lng : null;
+  if (lat == null || lng == null) {
+    const geo = asObject(input?.deliveryLocation);
+    const c = Array.isArray(geo?.coordinates) ? (geo.coordinates as number[]) : null;
+    // GeoJSON is [lng, lat] — swapping them sends the rider to another country.
+    if (c && typeof c[1] === "number" && typeof c[0] === "number") {
+      lat = c[1];
+      lng = c[0];
+    }
+  }
+  const latLng = lat != null && lng != null ? `${lat},${lng}` : null;
+
+  if (!street && !latLng) return null;
+  return {
+    text: street || latLng!,
+    copyText: [street || null, latLng].filter(Boolean).join("\n"),
+  };
+}
+
+/* ------------------------------------------------------------ whatsapp block */
+
+/**
+ * The same instructions, as a WhatsApp message block.
+ *
+ * Returns "" for every order that is not a customer-courier one, which is what
+ * makes it safe to append to a variable every partner's flow already renders.
+ */
+export function buildSelfCourierWhatsappBlock(input: {
+  partner: Parameters<typeof buildPickupPayload>[0]["partner"];
+  order: { display_id?: string | number | null; id?: string | null };
+  drop: { copyText: string } | null;
+}): string {
+  const pickup = buildPickupPayload({
+    partner: input.partner,
+    order: input.order,
+    includeRef: false,
+  });
+  if (!pickup.usableAddress) return "";
+  const ref = orderHandoverRef(input.order);
+
+  const lines = [
+    "",
+    "",
+    `🛵 *${SELF_COURIER_COPY.title}*`,
+    SELF_COURIER_COPY.subtitle,
+    "",
+    `*1. Book a courier* — Uber Parcel, Porter or Rapido.`,
+    "",
+    `*2. ${SELF_COURIER_COPY.steps.pickup}*`,
+    pickup.copyText,
+  ];
+  if (input.drop?.copyText) {
+    lines.push("", `*3. ${SELF_COURIER_COPY.steps.drop}*`, input.drop.copyText);
+  }
+  lines.push(
+    "",
+    `*${input.drop?.copyText ? 4 : 3}. ${SELF_COURIER_COPY.steps.ref}*`,
+    ref,
+    SELF_COURIER_COPY.steps.refHint,
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Will the courier card actually render for this order?
+ *
+ * The card self-gates, but the ORDER-CONFIRMATION SCREEN needs the same answer
+ * a step earlier, to choose its whole layout: a full-bleed celebration when
+ * there is nothing to hand over, a header-plus-receipt when there is. Two
+ * copies of this test would eventually disagree and leave a green screen with a
+ * card-shaped hole in it, so both call this.
+ */
+export function selfCourierStepsVisible(input: {
+  partner: { delivery_rules?: unknown } | null | undefined;
+  orderType?: string | null;
+  isQrScan?: boolean;
+}): boolean {
+  if (input.isQrScan) return false;
+  // Only a pickup or a delivery can be handed to a courier. A dine-in order is
+  // eaten at the table — it used to fall through this test and qualify, because
+  // the delivery branch below simply did not match it.
+  if (input.orderType !== "takeaway" && input.orderType !== "delivery") return false;
+  if (!selfCourierReplacesDelivery(input.partner)) return false;
+  const rules = readSelfCourierRules(input.partner ?? {});
+  if (input.orderType === "delivery" && rules.types !== "both") return false;
+  if (!rules.providers.length) return false;
+  // A store name alone is not something a courier app can route to.
+  return buildPickupPayload({
+    partner: input.partner as never,
+    order: {},
+    includeRef: false,
+  }).usableAddress;
+}
+
+/**
+ * The customer-facing story, in the order the customer does it.
+ *
+ * ONE copy source for the checkout card, the order-page card and the WhatsApp
+ * message, so a customer who reads all three is told the same thing three times
+ * rather than three different things.
+ *
+ * "Doesn't offer delivery" is deliberate and partner-wide: switching self-courier
+ * on means we neither charge for delivery nor book a rider, so from the
+ * customer's side this restaurant does not deliver. Anything softer ("if they
+ * can't deliver…") invites them to wait for a driver who is never dispatched.
+ */
+export const SELF_COURIER_COPY = {
+  /** Uppercase section label, matching the checkout's other cards. */
+  label: "COURIER PICKUP",
+  /** Delivery: the customer expected us to bring it, and we will not. */
+  title: "This restaurant doesn't deliver",
+  /** Pickup: they already chose to collect, so this is an extra option and
+   *  telling them the store "doesn't deliver" answers a question never asked. */
+  titlePickup: "Can't collect it yourself?",
+  /** ONE line. Everything else the customer needs is a labelled value with a
+   *  copy button next to it — prose explaining what "pickup address" means is
+   *  just something else to read. */
+  subtitle: "Book a parcel courier to collect it. You pay the courier directly.",
+  book: "Book with",
+  /** Under the buttons, small: picking wrong books a passenger ride, not a parcel. */
+  chooseHint: "Choose Parcel, not a passenger ride.",
+  steps: {
+    pickup: "Pickup",
+    drop: "Drop",
+    ref: "Order ID",
+    refHint: "Add as a note when booking",
+    refPending: "You'll get this after placing the order",
+  },
+  copy: "Copy",
+  copied: "Copied",
+} as const;
 
 /* ------------------------------------------------------- settings copy ---- */
 
@@ -428,3 +660,114 @@ export const SELF_COURIER_SETTING = {
   providersHint:
     "Only show apps that actually operate in your city. Rapido Parcel in particular is not available everywhere.",
 } as const;
+
+/* -------------------------------------------------------------- eligibility */
+
+/**
+ * May this order be handed to a customer-booked courier?
+ *
+ * ONE copy, imported by both the customer panel and the server action. The
+ * action used to carry its own and note that it "mirrors the panel's gate
+ * exactly" — a comment that only holds until someone edits one of them. The
+ * server still re-runs this against a freshly-read row, because a `"use server"`
+ * export is a public endpoint and the panel's opinion is not evidence.
+ */
+export const SELF_COURIER_OFFERABLE_STATUSES = ["food_ready", "ready", "dispatched"];
+
+export type SelfCourierGate =
+  | { ok: true }
+  | { ok: false; reason: string; message: string };
+
+export function selfCourierEligibility(
+  order: {
+    status?: string | null;
+    type?: string | null;
+    delivery_address?: string | null;
+    deliveryAddress?: string | null;
+    extra_charges?: Array<{ name?: string | null; amount?: number | string | null }> | null;
+    extraCharges?: Array<{ name?: string | null; amount?: number | string | null }> | null;
+    delivery_boy_id?: string | null;
+    delivery_agent?: unknown;
+    delivery_provider?: string | null;
+    delivery_provider_meta?: unknown;
+  } | null | undefined,
+  partner: { delivery_rules?: unknown } | null | undefined,
+  /** `forOffer` judges the PARTNER's "I can't deliver this one" instead of the
+   *  customer's confirm. Same rules, except the offered-record check inverts:
+   *  offering is what creates that record, so requiring it would be circular. */
+  opts?: { forOffer?: boolean },
+): SelfCourierGate {
+  if (!order) return { ok: false, reason: "not_found", message: "We couldn't find that order." };
+
+  const rules = readSelfCourierRules(partner ?? {});
+  if (!rules.enabled) {
+    return { ok: false, reason: "disabled", message: "This restaurant hasn't turned this on." };
+  }
+  if (!SELF_COURIER_OFFERABLE_STATUSES.includes(String(order.status))) {
+    return { ok: false, reason: "status", message: "This order isn't ready for collection yet." };
+  }
+  if (wouldChargeTwiceForDelivery(order)) {
+    return {
+      ok: false,
+      reason: "delivery_fee",
+      message: "You've already paid this restaurant for delivery.",
+    };
+  }
+
+  const existing = parseSelfCourier(order.delivery_provider_meta);
+  const takeaway = isTakeawayOrder(order);
+  if (opts?.forOffer) {
+    if (takeaway) {
+      return { ok: false, reason: "takeaway", message: "Pickup orders already offer this automatically." };
+    }
+    if (rules.types !== "both") {
+      return {
+        ok: false,
+        reason: "disabled",
+        message: "Turn on customer-booked couriers for delivery orders first.",
+      };
+    }
+    if (existing) {
+      return { ok: false, reason: "already", message: "This order already offers a courier." };
+    }
+  } else if (!takeaway && !(rules.types === "both" && existing?.stage === "offered")) {
+    return {
+      ok: false,
+      reason: "not_offered",
+      message: "The restaurant hasn't opened this option for this order.",
+    };
+  }
+
+  // One courier story per order. Anything else already arranged wins.
+  if (order.delivery_boy_id || order.delivery_agent) {
+    return { ok: false, reason: "rider_exists", message: "A rider is already assigned to this order." };
+  }
+  const meta = (asObject(order.delivery_provider_meta) ?? {}) as Record<string, unknown>;
+  if (meta.dispatchId) {
+    return { ok: false, reason: "dispatch_exists", message: "The restaurant is already booking a rider." };
+  }
+  if (order.delivery_provider && order.delivery_provider !== SELF_COURIER_PROVIDER) {
+    return { ok: false, reason: "provider_exists", message: "A courier is already arranged for this order." };
+  }
+
+  /**
+   * There is deliberately NO auto-dispatch exclusion here any more.
+   *
+   * This used to refuse any partner carrying porter_bridge/delivery_pool, so
+   * that writing delivery_provider_state could not strand a pending booking.
+   * Turning self-courier on now switches the bridge and the pool OFF for the
+   * whole store (selfCourierReplacesDelivery, enforced in
+   * loadPartnerDispatchCfg and dispatchDeliveryPool), so there is no booking
+   * left to collide with — and keeping the gate would have withheld the feature
+   * from exactly the partners who enabled it.
+   */
+
+  if ((existing?.events?.length ?? 0) >= MAX_SELF_COURIER_EVENTS) {
+    return {
+      ok: false,
+      reason: "too_many",
+      message: "This order has been updated too many times. Please call the restaurant.",
+    };
+  }
+  return { ok: true };
+}

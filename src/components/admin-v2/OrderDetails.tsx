@@ -78,6 +78,8 @@ import { useHasOwnDrivers } from "@/hooks/useHasOwnDrivers";
 import { shouldPickOwnDriverOnDispatch, isRealDeliveryOrder } from "@/lib/ownDriverDispatch";
 import ManualPorterBookButton from "./ManualPorterBookButton";
 import ManualPoolBookButton from "./ManualPoolBookButton";
+import SelfCourierPartnerCard from "@/components/SelfCourierPartnerCard";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
 import ShiprocketOrderPanel from "./ShiprocketOrderPanel";
 import PorterDispatchCountdown from "./PorterDispatchCountdown";
 import { cancelDeliveryPoolDispatch } from "@/app/actions/deliveryPoolDispatch";
@@ -276,8 +278,11 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
     /** Porter/Rapido logins this partner had and has since lost. Only asked for
      *  on a live bridge delivery — a finished order can't be dispatched again,
      *  and a partner without the bridge has no login to lose. */
-    const bridgeEnabled = getFeatures((userData as Partner)?.feature_flags || null)
-        .porter_bridge.enabled;
+    const bridgeEnabled =
+        getFeatures((userData as Partner)?.feature_flags || null).porter_bridge.enabled &&
+        // Self-courier switches the bridge off for the whole store, so a lapsed
+        // Porter login is no longer anything this partner needs to fix.
+        !selfCourierReplacesDelivery(userData as Partner);
     const providerOutages = useProviderOutages(
         (userData as Partner)?.id,
         !!order &&
@@ -295,6 +300,7 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
     const isDeliveryOrder =
         order?.type === "delivery" ||
         (typeof order?.deliveryAddress === "string" && order.deliveryAddress.trim().length > 0);
+
     const [passwordModalOpen, setPasswordModalOpen] = React.useState(false);
     const [pendingAction, setPendingAction] = React.useState<(() => void) | null>(null);
     const [cancelOpen, setCancelOpen] = React.useState(false);
@@ -431,7 +437,15 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
         // rider collects at the door, or it was paid online. Blocking the print
         // on a question staff cannot answer just trains them to pick a wrong
         // value. It is recorded afterwards from the Payment Details card below.
-        if (!order.payment_method && !isDeliveryOrder) {
+        // isDeliveryOrder is TRUE for takeaway — takeaway is stored as type
+        // "delivery" with no address — so it silently skipped the chooser and a
+        // takeaway bill printed with no payment method. The exemption is about
+        // who collects: a rider at the door or an online payment nobody at the
+        // counter can speak for, versus a takeaway handed over by the person
+        // printing the bill. isRealDeliveryOrder is the codebase's existing name
+        // for that distinction. isDeliveryOrder stays as-is below, where it keeps
+        // the Payment Details card visible so a method can still be recorded.
+        if (!order.payment_method && !isRealDeliveryOrder(order)) {
             setPendingPrintDocs(docs);
             setPaymentModalOpen(true);
             return;
@@ -738,6 +752,15 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                         <PorterDispatchCountdown dueAt={order.porter_dispatch_due_at} />
                     )}
 
+                {/* Customer-booked courier. Above the booking buttons for the
+                    same reason as the outage banner: when a courier is already
+                    coming, pressing them is the wrong move. Self-gating — it
+                    renders nothing unless the partner enabled the feature. */}
+                <SelfCourierPartnerCard
+                    order={order as never}
+                    partner={(userData as Partner) as never}
+                />
+
                 {/* A dead Porter/Rapido login is invisible outside the settings
                     screen, so the first sign of it used to be orders quietly
                     failing to find a rider. Sits above the booking button
@@ -767,6 +790,9 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                     carries the state instead. */}
                 {isRealDeliveryOrder(order) &&
                     getFeatures((userData as Partner)?.feature_flags || null).porter_bridge.enabled &&
+                    /* Customers book their own courier here — the bridge would
+                       refuse this, so don't offer the button. */
+                    !selfCourierReplacesDelivery(userData as Partner) &&
                     !!(order as any).delivery_location?.coordinates && (
                         <ManualPorterBookButton
                             orderId={order.id}
@@ -785,6 +811,9 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                     stays and only its label changes. */}
                 {isRealDeliveryOrder(order) &&
                     getFeatures((userData as Partner)?.feature_flags || null).delivery_pool.enabled &&
+                    /* Customers book their own courier here — the bridge would
+                       refuse this, so don't offer the button. */
+                    !selfCourierReplacesDelivery(userData as Partner) &&
                     !!(order as any).delivery_location?.coordinates && (
                         <ManualPoolBookButton
                             orderId={order.id}

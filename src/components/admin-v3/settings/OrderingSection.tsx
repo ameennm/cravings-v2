@@ -490,103 +490,6 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
         <div className="text-[12px] leading-[1.5] text-zinc-400 dark:text-zinc-500">
           Applies to delivery orders only.
         </div>
-        <FieldRow>
-          <NumberField
-            label="Radius"
-            hint="km from your address"
-            value={draft.delivery_radius}
-            onChange={(v) => patch({ delivery_radius: v })}
-          />
-          <NumberField
-            label="Minimum order"
-            hint={currency}
-            value={draft.minimum_order_amount}
-            onChange={(v) => patch({ minimum_order_amount: v })}
-          />
-        </FieldRow>
-        <FieldRow>
-          <NumberField
-            label="Base charge"
-            hint={currency}
-            value={draft.first_km_rate}
-            onChange={(v) => patch({ first_km_rate: v })}
-            basis="150px"
-          />
-          <NumberField
-            label="Covers the first"
-            hint="km"
-            value={draft.first_km}
-            onChange={(v) => patch({ first_km: v })}
-            basis="150px"
-          />
-          <NumberField
-            label="Per km after that"
-            hint={currency}
-            value={draft.delivery_rate}
-            onChange={(v) => patch({ delivery_rate: v })}
-            basis="150px"
-          />
-        </FieldRow>
-        <ToggleRow
-          title="Charge for the return trip"
-          desc={
-            draft.two_way_charge
-              ? "On. The delivery charge is doubled — the rider is paid for riding out and back."
-              : "Doubles the delivery charge, so a rider who has to ride back is paid for both legs."
-          }
-          checked={draft.two_way_charge}
-          onChange={(v) => patch({ two_way_charge: v })}
-          divider
-        />
-        {draft.two_way_charge ? (
-          <Note>
-            Doubles the charge, not the distance — a {currency}
-            {draft.first_km_rate || draft.delivery_rate} fee is billed as {currency}
-            {(draft.first_km_rate || draft.delivery_rate) * 2}. Porter and Rapido
-            quotes are their real fare for the real trip, so they are never doubled.
-          </Note>
-        ) : null}
-        <ToggleRow
-          title="Free delivery over a value"
-          desc={
-            draft.free_delivery_enabled
-              ? `Orders of ${currency}${draft.free_delivery_min_order} or more are delivered free.`
-              : "Deliver free once the basket passes an amount you set."
-          }
-          checked={draft.free_delivery_enabled}
-          onChange={(v) => patch({ free_delivery_enabled: v })}
-          divider
-        />
-        {draft.free_delivery_enabled ? (
-          <FieldRow>
-            <NumberField
-              label="Free above"
-              hint={currency}
-              value={draft.free_delivery_min_order}
-              onChange={(v) => patch({ free_delivery_min_order: v })}
-            />
-          </FieldRow>
-        ) : null}
-        <ToggleRow
-          title="Hide the delivery charge"
-          desc={'Shows an "extra delivery charges apply" note instead of a line on the bill.'}
-          checked={draft.hide_delivery_charge}
-          onChange={(v) => patch({ hide_delivery_charge: v })}
-          divider
-        />
-        <ToggleRow
-          title="Ask the rider for a pickup code"
-          desc="The rider enters a code from your order screen to confirm pickup."
-          checked={draft.pool_pickup_otp}
-          onChange={(v) => patch({ pool_pickup_otp: v })}
-          divider
-        />
-        <ToggleRow
-          title="Ask the customer for a delivery code"
-          desc="The customer gets a code on WhatsApp; the rider enters it on delivery."
-          checked={draft.pool_drop_otp}
-          onChange={(v) => patch({ pool_drop_otp: v })}
-        />
 
         {/* Customer-booked couriers. The same card as admin-v2's Delivery
             settings — 1,086 partners are on v2 and every new one lands on v3,
@@ -661,16 +564,144 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
             </div>
           </>
         )}
-        <Note>
-          Distance bands, per-area pricing and rider contact numbers are still set
-          in the classic dashboard.
-        </Note>
+
+        {/* Everything below is how WE deliver: the radius we serve, what we
+            charge for it, and the codes our riders quote. Switching couriers
+            over to the customer makes every one of them moot — self-courier
+            bills no delivery and books no rider — so the screen collapses to
+            the one decision that still applies. */}
+        {!draft.self_courier.enabled && (
+          <>
+          <FieldRow>
+            <NumberField
+              label="Radius"
+              hint="km from your address"
+              value={draft.delivery_radius}
+              onChange={(v) => patch({ delivery_radius: v })}
+            />
+            <NumberField
+              label="Minimum order"
+              hint={currency}
+              value={draft.minimum_order_amount}
+              onChange={(v) => patch({ minimum_order_amount: v })}
+            />
+          </FieldRow>
+          <FieldRow>
+            <NumberField
+              label="Base charge"
+              hint={currency}
+              value={draft.first_km_rate}
+              onChange={(v) => patch({ first_km_rate: v })}
+              basis="150px"
+            />
+            <NumberField
+              label="Covers the first"
+              hint="km"
+              value={draft.first_km}
+              onChange={(v) => patch({ first_km: v })}
+              basis="150px"
+            />
+            <NumberField
+              label="Per km after that"
+              hint={currency}
+              value={draft.delivery_rate}
+              onChange={(v) => patch({ delivery_rate: v })}
+              basis="150px"
+            />
+          </FieldRow>
+          <ToggleRow
+            title="Charge for the return trip"
+            desc={
+              draft.two_way_charge
+                ? "On. The delivery charge is doubled — the rider is paid for riding out and back."
+                : "Doubles the delivery charge, so a rider who has to ride back is paid for both legs."
+            }
+            checked={draft.two_way_charge}
+            onChange={(v) => patch({ two_way_charge: v })}
+            divider
+          />
+          {draft.two_way_charge ? (
+            <Note>
+              Doubles the charge, not the distance — a {currency}
+              {draft.first_km_rate || draft.delivery_rate} fee is billed as {currency}
+              {(draft.first_km_rate || draft.delivery_rate) * 2}. Porter and Rapido
+              quotes are their real fare for the real trip, so they are never doubled.
+            </Note>
+          ) : null}
+          <ToggleRow
+            title="Free delivery over a value"
+            desc={
+              draft.free_delivery_enabled
+                ? `Orders of ${currency}${draft.free_delivery_min_order} or more are delivered free.`
+                : "Deliver free once the basket passes an amount you set."
+            }
+            checked={draft.free_delivery_enabled}
+            onChange={(v) => patch({ free_delivery_enabled: v })}
+            divider
+          />
+          {draft.free_delivery_enabled ? (
+            <FieldRow>
+              <NumberField
+                label="Free above"
+                hint={currency}
+                value={draft.free_delivery_min_order}
+                onChange={(v) => patch({ free_delivery_min_order: v })}
+              />
+            </FieldRow>
+          ) : null}
+          <ToggleRow
+            title="Hide the delivery charge"
+            desc={'Shows an "extra delivery charges apply" note instead of a line on the bill.'}
+            checked={draft.hide_delivery_charge}
+            onChange={(v) => patch({ hide_delivery_charge: v })}
+            divider
+          />
+          <ToggleRow
+            title="Ask the rider for a pickup code"
+            desc="The rider enters a code from your order screen to confirm pickup."
+            checked={draft.pool_pickup_otp}
+            onChange={(v) => patch({ pool_pickup_otp: v })}
+            divider
+          />
+          <ToggleRow
+            title="Ask the customer for a delivery code"
+            desc="The customer gets a code on WhatsApp; the rider enters it on delivery."
+            checked={draft.pool_drop_otp}
+            onChange={(v) => patch({ pool_drop_otp: v })}
+          />
+          <Note>
+            Distance bands, per-area pricing and rider contact numbers are still set
+            in the classic dashboard.
+          </Note>
+          </>
+        )}
       </SettingsCard>
     );
   }
 
 
   /* ------------------------------------------------------------- the bridge */
+
+  /**
+   * Porter/Rapido is inert while customers book their own couriers —
+   * loadPartnerDispatchCfg refuses every quote and every dispatch for such a
+   * store. Say so rather than presenting account settings that cannot take
+   * effect. The tab itself stays in the nav: its visibility is decided by a
+   * framework callback that only receives feature flags, and threading partner
+   * data through it would touch every settings section for a cosmetic win.
+   */
+  if (tab === "bridge" && draft.self_courier.enabled) {
+    return (
+      <SettingsCard>
+        <Note>
+          Customers book their own couriers at this store, so Porter and Rapido are
+          not used — no rider is booked and no delivery is charged. Turn off
+          &ldquo;{SELF_COURIER_SETTING.title}&rdquo; in the Delivery tab to use them
+          again.
+        </Note>
+      </SettingsCard>
+    );
+  }
 
   if (tab === "bridge" && accountsOpen) {
     return (

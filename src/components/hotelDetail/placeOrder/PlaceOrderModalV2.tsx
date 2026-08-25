@@ -2,6 +2,10 @@
 
 import { MarketingOptIn } from "@/components/hotelDetail/placeOrder/MarketingOptIn";
 import { offerMaxPerOrder, isTwinLine } from "@/lib/offerLimit";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
+import SelfCourierSteps from "@/components/SelfCourierSteps";
+import { selfCourierStepsVisible } from "@/lib/selfCourier";
+import { readableTextColor } from "@/lib/brandColor";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -325,6 +329,10 @@ const PlaceOrderModalV2 = ({
   }, [user, needUserName, customerNameSaved]);
 
   const accent = themeStyles?.accent || "#16A34A";
+  /** Text/icon colour that stays legible on the partner's own accent — 369
+   *  storefronts use this checkout and not all of their brand colours are dark. */
+  const onAccent = readableTextColor(accent);
+
   const currency = hotelData?.currency || "₹";
 
   // Some partners (Flamin Hot Chicken, Regu Sweets, …) collect "online" payments
@@ -555,6 +563,12 @@ const PlaceOrderModalV2 = ({
   }, [findSavedAddress, address, userCoordinates]);
 
   const isQrScan = qrId !== null && tableNumber !== 0;
+  /** Chooses the whole confirmation layout — see selfCourierStepsVisible. */
+  const showCourierOnSuccess = selfCourierStepsVisible({
+    partner: hotelData as never,
+    orderType,
+    isQrScan,
+  });
   // What the customer is sitting at. Prefer the partner's own label for the QR
   // ("T3", "Balcony 2") and fall back to the raw number. One partner uses rooms
   // rather than tables — same id check V1's TableNumberCard makes.
@@ -1161,7 +1175,16 @@ const PlaceOrderModalV2 = ({
 
   // Default-on: when delivery_agent is enabled and the partner has NOT
   // explicitly set `use_delivery_agent_charge = false`, treat as on.
+  /**
+   * Self-courier makes the CUSTOMER the carrier: no delivery is quoted, priced
+   * or billed at this store. Gated on the FLAGS for the same reason the porter
+   * comment below gives — leaving a *ForCharge flag true while suppressing its
+   * quote spins the bill row on "Calculating…" forever.
+   */
+  const selfCourierNoDelivery = selfCourierReplacesDelivery(hotelData);
+
   const useAgentForCharge =
+    !selfCourierNoDelivery &&
     partnerFeatures.delivery_agent.access &&
     partnerFeatures.delivery_agent.enabled &&
     hotelData?.delivery_rules?.use_delivery_agent_charge !== false &&
@@ -1263,6 +1286,7 @@ const PlaceOrderModalV2 = ({
   // row's first branch renders "Calculating…" on `!porterQuote`, so suppressing
   // the fetch while leaving this true would spin forever.
   const usePorterForCharge =
+    !selfCourierNoDelivery &&
     partnerFeatures.porter_bridge.access &&
     partnerFeatures.porter_bridge.enabled &&
     (hotelData?.delivery_rules as any)?.porter_pricing_mode !== "custom" &&
@@ -1284,6 +1308,7 @@ const PlaceOrderModalV2 = ({
   // courier rate for a trip a bike rider makes, and the dispatcher would still
   // send the bike.
   const useShiprocketForCharge =
+    !selfCourierNoDelivery &&
     partnerFeatures.shiprocket.access &&
     partnerFeatures.shiprocket.enabled &&
     !usePorterForCharge &&
@@ -1404,14 +1429,19 @@ const PlaceOrderModalV2 = ({
   // `hide_delivery_charge` is a stale "Extra delivery charges apply" toggle.
   // When the partner has auto-3PL on (Adloggs OR Porter), the live quote IS
   // the price, so ignore the old hide flag entirely.
+  // NOT folded in with selfCourierNoDelivery on purpose: this flag means "hide
+  // the amount, the customer is told at delivery" and drives two MESSAGES —
+  // "Extra delivery charges apply" and "Informed at delivery". A self-courier
+  // store charges nothing at all, so both of those would be lies. The bill rows
+  // are suppressed directly instead, below.
   const effectiveHideDeliveryCharge =
-    !!hotelData?.delivery_rules?.hide_delivery_charge &&
+    (!!hotelData?.delivery_rules?.hide_delivery_charge &&
     !useAgentForCharge &&
     !usePorterForCharge &&
     // Same reasoning as the two above: when a live quote IS the price, "informed
     // at delivery" is a lie — the amount is already in the total the customer is
     // about to pay, and hiding the line makes it an unexplained difference.
-    !useShiprocketForCharge;
+    !useShiprocketForCharge);
 
   // Base delivery fare from whichever source applies (Porter → agent → own),
   // then the free/reduced-delivery perk is layered on top via computeDeliveryBenefit
@@ -1421,8 +1451,13 @@ const PlaceOrderModalV2 = ({
   const deliveryBenefit = useMemo(() => {
     if (isQrScan || orderType !== "delivery") return computeDeliveryBenefit(null, 0, null, 0);
     let baseFare = 0;
+    // The customer is booking their own courier — there is no delivery of ours
+    // to price. First branch on purpose: it must beat every fallback below,
+    // including the ones that reach for the store's own rate card.
+    if (selfCourierNoDelivery) {
+      baseFare = 0;
     // Porter takes precedence over delivery_agent when both are enabled.
-    if (usePorterForCharge) {
+    } else if (usePorterForCharge) {
       if (porterQuote?.available && typeof porterQuote.fare === "number") {
         baseFare = porterQuote.fare;
       } else if (deliveryInfo?.cost && !deliveryInfo?.isOutOfRange) {
@@ -1464,6 +1499,7 @@ const PlaceOrderModalV2 = ({
     orderType,
     deliveryInfo,
     hotelData?.delivery_rules,
+    selfCourierNoDelivery,
     useAgentForCharge,
     agentQuote,
     usePorterForCharge,
@@ -3562,9 +3598,24 @@ const PlaceOrderModalV2 = ({
     orderStatus === "processing"
   ) {
     return (
+      /**
+       * Scrolls. This used to be a bare `flex items-center justify-center`,
+       * which centres fine until the content is taller than the viewport and
+       * then overflows in BOTH directions at once — clipping the tick off the
+       * top and pushing the buttons off the bottom with no way to reach either.
+       * `min-h-full` on the inner flex keeps short states centred exactly as
+       * before while letting tall ones scroll.
+       */
       <div
-        className="fixed inset-0 z-[500] flex items-center justify-center bg-white transition-opacity duration-300"
-        style={{ opacity: successClosing ? 0 : 1 }}
+        className="fixed inset-0 z-[500] overflow-y-auto overscroll-contain transition-opacity duration-300"
+        style={{
+          opacity: successClosing ? 0 : 1,
+          // The confirmation screen is full-bleed and paints its own ground —
+          // green when there is nothing to hand over, paper when a receipt card
+          // sits on it. Every other status screen keeps the plain white shell.
+          background:
+            orderStatus !== "success" ? "#ffffff" : showCourierOnSuccess ? "#f6f5f1" : accent,
+        }}
       >
         <style>{`
           @keyframes v3PlacingFadeIn {
@@ -3595,6 +3646,20 @@ const PlaceOrderModalV2 = ({
             60% { transform: scale(1.15); }
             100% { transform: scale(1); opacity: 1; }
           }
+          @keyframes scPop {
+            0% { transform: scale(.6); opacity: 0 }
+            60% { transform: scale(1.06) }
+            100% { transform: scale(1); opacity: 1 }
+          }
+          @keyframes scDraw { to { stroke-dashoffset: 0 } }
+          @keyframes scRing {
+            from { transform: scale(.9); opacity: .55 }
+            to { transform: scale(1.5); opacity: 0 }
+          }
+          @keyframes scRise {
+            from { transform: translateY(14px); opacity: 0 }
+            to { transform: none; opacity: 1 }
+          }
           @keyframes v3SuccessCheck {
             0% { stroke-dashoffset: 24; opacity: 0; }
             50% { opacity: 1; }
@@ -3602,6 +3667,13 @@ const PlaceOrderModalV2 = ({
           }
         `}</style>
 
+        <div
+          className={
+            orderStatus === "success"
+              ? "flex min-h-full justify-center"
+              : "flex min-h-full items-center justify-center px-4 py-8"
+          }
+        >
         {(orderStatus === "placing" || orderStatus === "loading") && (
           <PlacingScreen accent={accent} label="Placing your order" />
         )}
@@ -3696,46 +3768,168 @@ const PlaceOrderModalV2 = ({
           </div>
         )}
 
-        {orderStatus === "success" && (
+        {orderStatus === "success" && !showCourierOnSuccess && (
+          /* Nothing to hand over: the confirmation IS the screen. Full-bleed
+             brand colour, one big tick, actions pinned to the bottom. */
           <div
-            className="flex flex-col items-center gap-6 px-8 text-center"
-            style={{ animation: successClosing ? "none" : "v3SuccessFadeIn 500ms ease-out forwards" }}
+            className="flex min-h-full w-full max-w-[430px] flex-col items-center px-7 pb-[34px]"
+            style={{ color: onAccent }}
           >
+            <div className="flex flex-1 flex-col items-center justify-center gap-[30px] py-16 text-center">
+              <div className="relative flex h-28 w-28 items-center justify-center">
+                <div
+                  className="absolute inset-0 rounded-full"
+                  style={{
+                    border: `1px solid ${onAccent}80`,
+                    animation: successClosing ? "none" : "scRing 2.6s .6s ease-out infinite",
+                  }}
+                />
+                <div
+                  className="flex h-28 w-28 items-center justify-center rounded-full"
+                  style={{
+                    background: `${onAccent}24`,
+                    animation: successClosing ? "none" : "scPop .5s cubic-bezier(.2,.9,.3,1.2) both",
+                  }}
+                >
+                  <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke={onAccent}
+                  strokeWidth={2.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ width: "41%", height: "41%" }}
+                >
+                  <path
+                    d="M4 12.5 L9.5 18 L20 6.5"
+                    strokeDasharray={30}
+                    strokeDashoffset={30}
+                    style={{ animation: successClosing ? "none" : "scDraw .5s .25s ease-out forwards" }}
+                  />
+                </svg>
+                </div>
+              </div>
+
+              <div
+                className="flex flex-col items-center gap-4"
+                style={{ animation: successClosing ? "none" : "scRise .5s .35s ease-out both" }}
+              >
+                <h1 className="m-0 text-[40px] font-extrabold leading-none tracking-[-1.6px]">
+                  Order Placed!
+                </h1>
+                <p className="m-0 max-w-[290px] text-[16.5px] leading-[1.55]" style={{ color: `${onAccent}CC` }}>
+                  Your order of{" "}
+                  <MenuPrice currency={currency} amount={(savedOrderTotal ?? 0).toFixed(0)} /> has
+                  been placed. You will be notified when it&apos;s ready.
+                </p>
+              </div>
+            </div>
+
             <div
-              className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-100"
-              style={{ animation: successClosing ? "none" : "v3SuccessRing 600ms ease-out forwards" }}
+              className="flex w-full flex-col gap-[11px]"
+              style={{ animation: successClosing ? "none" : "scRise .5s .5s ease-out both" }}
             >
-              <svg
-                className="h-12 w-12 text-emerald-600"
-                fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}
-                style={{ strokeDasharray: 24, animation: successClosing ? "none" : "v3SuccessCheck 500ms ease-out 300ms both" }}
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-              </svg>
-            </div>
-            <div>
-              <h2 className="text-xl font-extrabold text-gray-900 tracking-tight">Order Placed!</h2>
-              <p className="mt-2 text-sm text-gray-400">Your order of <MenuPrice currency={currency} amount={(savedOrderTotal ?? 0).toFixed(0)} /> has been placed.</p>
-              <p className="mt-1 text-xs text-gray-400">You will be notified when it&apos;s ready.</p>
-            </div>
-            <div className="mt-4 flex w-full max-w-xs flex-col gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={handleSuccessClose}
-                className="flex-1 rounded-xl border border-gray-300 bg-white px-6 py-3 text-sm font-bold text-gray-900 shadow-sm transition active:scale-[0.98]"
-              >
-                Back to Menu
-              </button>
               <button
                 type="button"
                 onClick={handleSuccessOpenOrder}
-                className="flex-1 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white shadow-lg transition active:scale-[0.98]"
+                className="flex h-[58px] items-center justify-center rounded-2xl text-[16.5px] font-bold transition-opacity active:opacity-90"
+                style={{ background: onAccent, color: accent }}
               >
                 Order Details
+              </button>
+              <button
+                type="button"
+                onClick={handleSuccessClose}
+                className="flex h-[54px] items-center justify-center rounded-2xl bg-transparent text-[15.5px] font-semibold transition-colors"
+                style={{ border: `1px solid ${onAccent}52`, color: onAccent }}
+              >
+                Back to Menu
               </button>
             </div>
           </div>
         )}
+
+        {orderStatus === "success" && showCourierOnSuccess && (
+          /* Something to hand over: the tick shrinks into a header and the
+             receipt card becomes the subject, overlapping it. */
+          <div className="flex min-h-full w-full max-w-[430px] flex-col">
+            <div
+              className="px-7 pb-[76px] pt-14"
+              style={{ background: accent, color: onAccent }}
+            >
+              <div
+                className="flex h-[76px] w-[76px] items-center justify-center rounded-full"
+                style={{
+                  background: `${onAccent}29`,
+                  animation: successClosing ? "none" : "scPop .5s cubic-bezier(.2,.9,.3,1.2) both",
+                }}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke={onAccent}
+                  strokeWidth={2.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ width: "41%", height: "41%" }}
+                >
+                  <path
+                    d="M4 12.5 L9.5 18 L20 6.5"
+                    strokeDasharray={30}
+                    strokeDashoffset={30}
+                    style={{ animation: successClosing ? "none" : "scDraw .5s .25s ease-out forwards" }}
+                  />
+                </svg>
+              </div>
+              <h1 className="mt-[26px] text-[38px] font-extrabold leading-[1.02] tracking-[-1.4px]">
+                Order Placed!
+              </h1>
+              <p className="mt-3.5 max-w-[300px] text-[16px] leading-[1.5]" style={{ color: `${onAccent}C7` }}>
+                Your order of{" "}
+                <MenuPrice currency={currency} amount={(savedOrderTotal ?? 0).toFixed(0)} /> has been
+                placed. You will be notified when it&apos;s ready.
+              </p>
+            </div>
+
+            <div className="relative z-[1] -mt-11 flex flex-1 flex-col gap-5 px-5 pb-7">
+              <SelfCourierSteps
+                partner={hotelData as never}
+                orderType={orderType}
+                orderRef={placedOrderId ? { id: placedOrderId } : null}
+                dropAddress={orderType === "delivery" ? address : null}
+                dropCoords={orderType === "delivery" ? userCoordinates : null}
+                accent={accent}
+                variant="receipt"
+                withLinks
+              />
+
+              <div className="flex-1" />
+
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleSuccessClose}
+                  className="flex h-14 flex-1 items-center justify-center rounded-2xl border border-[#dfe2df] bg-white text-[15.5px] font-semibold text-[#3d4642] transition-colors hover:bg-[#ecebe6]"
+                >
+                  Back to Menu
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSuccessOpenOrder}
+                  className="flex h-14 flex-1 items-center justify-center rounded-2xl text-[16px] font-bold transition-opacity active:opacity-90"
+                  style={{
+                    background: accent,
+                    color: onAccent,
+                    boxShadow: `0 12px 24px -14px ${accent}CC`,
+                  }}
+                >
+                  Order Details
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        </div>
       </div>
     );
   }
@@ -4532,6 +4726,21 @@ const PlaceOrderModalV2 = ({
               />
             )}
 
+            {/* How this order actually reaches the customer, sat immediately
+                above the bill: it is the thing they most need to understand
+                before paying, and the bill is where they stop and read.
+                Self-gating — renders nothing unless the store enabled it and
+                this order type can be offered a courier. */}
+            {!isQrScan && (
+              <SelfCourierSteps
+                partner={hotelData as never}
+                orderType={orderType}
+                dropAddress={orderType === "delivery" ? address : null}
+                dropCoords={orderType === "delivery" ? userCoordinates : null}
+                accent={accent}
+              />
+            )}
+
             {/* To Pay Breakdown */}
             <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
               <button
@@ -4581,6 +4790,7 @@ const PlaceOrderModalV2 = ({
                   )}
                   {orderType === "delivery" &&
                     !effectiveHideDeliveryCharge &&
+                    !selfCourierNoDelivery &&
                     useAgentForCharge &&
                     agentQuote?.available && (
                       <div>
@@ -4603,6 +4813,9 @@ const PlaceOrderModalV2 = ({
                     )}
                   {orderType === "delivery" &&
                     !effectiveHideDeliveryCharge &&
+                    // The customer books their own courier here — there is no
+                    // delivery of ours to put a line on the bill for.
+                    !selfCourierNoDelivery &&
                     !useAgentForCharge &&
                     !usePorterForCharge &&
                     // Shiprocket has its own row below. Without this the bill listed

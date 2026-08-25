@@ -46,6 +46,16 @@ const PoolRiderPanel = dynamic(
   { ssr: false },
 );
 
+const SelfCourierPanel = dynamic(
+  () => import("@/components/SelfCourierPanel"),
+  { ssr: false },
+);
+
+const SelfCourierSteps = dynamic(
+  () => import("@/components/SelfCourierSteps"),
+  { ssr: false },
+);
+
 const GET_ORDER_QUERY = `
   subscription GetOrder($id: uuid!) {
     orders_by_pk(id: $id) {
@@ -99,6 +109,12 @@ const GET_ORDER_QUERY = `
         own_razorpay_enabled
         petpooja_restaurant_id
         geo_location
+        location
+        location_details
+        district
+        place_id
+        phone
+        country_code
       }
       gst_included
       extra_charges
@@ -955,6 +971,38 @@ ${itemsText}
                                         {order.partner.store_name}
                                     </p>
                                 </div>
+                            </div>
+                        )}
+
+                        {/* Customer-booked courier. Self-gating: the panel
+                            renders nothing unless the partner enabled it and
+                            this order is eligible (src/lib/selfCourier.ts). */}
+                        {order?.id && order?.partner && (
+                            <div className="px-4 sm:px-0 space-y-3">
+                                {/* How to get a courier — shown for the whole
+                                    life of the order, not just once it is
+                                    collectable, so the customer can arrange one
+                                    ahead. Withdrawn once the order is finished:
+                                    there is nothing left to collect. */}
+                                {order.status !== "completed" &&
+                                    order.status !== "cancelled" && (
+                                        <SelfCourierSteps
+                                            partner={order.partner as never}
+                                            orderType={
+                                                order.type === "delivery" &&
+                                                !order.deliveryAddress?.trim()
+                                                    ? "takeaway"
+                                                    : order.type
+                                            }
+                                            orderRef={{ id: order.id }}
+                                            dropAddress={order.deliveryAddress ?? null}
+                                            deliveryLocation={order.delivery_location}
+                                        />
+                                    )}
+                                <SelfCourierPanel
+                                    order={order as never}
+                                    partner={order.partner as never}
+                                />
                             </div>
                         )}
 

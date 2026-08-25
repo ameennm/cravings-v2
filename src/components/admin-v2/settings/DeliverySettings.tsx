@@ -945,37 +945,6 @@ export function DeliverySettings() {
                 saving={isSaving}
                 onSave={(whatsapp) => commitDeliverySave({ phone: whatsapp, whatsapp })}
             />
-            {features?.delivery_pool?.enabled && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Delivery Pool</CardTitle>
-                        <CardDescription>Menuthere rider network — orders auto-dispatch to nearby riders when you accept them.</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-6">
-                        <div className="flex items-center justify-between">
-                            <div className="space-y-0.5">
-                                <Label className="text-base">Require pickup OTP</Label>
-                                <p className="text-sm text-muted-foreground">Rider enters a code shown on your order screen to confirm pickup.</p>
-                            </div>
-                            <Switch
-                                checked={!!deliveryRules.pool_pickup_otp}
-                                onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, pool_pickup_otp: checked }))}
-                            />
-                        </div>
-                        <div className="flex items-center justify-between">
-                            <div className="space-y-0.5">
-                                <Label className="text-base">Require delivery OTP</Label>
-                                <p className="text-sm text-muted-foreground">Customer receives a code (WhatsApp / tracking page); the rider enters it to confirm delivery.</p>
-                            </div>
-                            <Switch
-                                checked={!!deliveryRules.pool_drop_otp}
-                                onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, pool_drop_otp: checked }))}
-                            />
-                        </div>
-                    </CardContent>
-                </Card>
-            )}
-
             {/* Customer-booked couriers. Deliberately NOT gated on a feature flag:
                 it needs no account, no integration and no cost to us — the only
                 gate that matters is the restaurant deciding they want it. The
@@ -1081,1094 +1050,1135 @@ export function DeliverySettings() {
                 </CardContent>
             </Card>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle>Delivery Configuration</CardTitle>
-                    <CardDescription>Configure how you handle deliveries.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                    <div className="flex items-center justify-between">
-                        <div className="space-y-0.5">
-                            <Label className="text-base">Enable Delivery</Label>
-                            <p className="text-sm text-muted-foreground">Turn delivery on or off.</p>
-                        </div>
-                        <Switch
-                            checked={deliveryRules.isDeliveryActive}
-                            onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, isDeliveryActive: checked }))}
-                        />
-                    </div>
-
-                    {features?.delivery_agent?.access && features?.delivery_agent?.enabled && (
-                        <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/40 p-3">
-                            <div className="space-y-0.5">
-                                <Label className="text-base">Auto calculate delivery charge</Label>
-                                <p className="text-sm text-muted-foreground">
-                                    Fetches a live price and serviceability check from your 3PL provider (Adloggs) at checkout. When on, all other delivery-charge settings below are hidden and ignored. Recommended for 3PL-enabled stores.
-                                </p>
-                            </div>
-                            <Switch
-                                checked={deliveryRules.use_delivery_agent_charge !== false}
-                                onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, use_delivery_agent_charge: checked }))}
-                            />
-                        </div>
-                    )}
-
-                    {porterChargeEnabled && (
-                        <div className="rounded-lg border border-orange-200 bg-white p-4 space-y-3">
-                            <div className="flex items-center gap-2">
-                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-orange-50 text-orange-600">
-                                    {/* small inline svg keeps the bundle light vs another lucide import */}
-                                    <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>
-                                </span>
-                                <Label className="text-base">Delivery Bridge Settings</Label>
-                            </div>
-                            <p className="text-xs text-muted-foreground">
-                                Dispatch routes through your provider accounts on the bridge. Connect each
-                                account below with a one-time OTP login, then set its dispatch{" "}
-                                <strong>group</strong> number. Accounts sharing the same group form a pool,
-                                so you can run several (e.g. multiple Rapido accounts, one live order each)
-                                by giving them the same group. The group is applied to the account when you
-                                press <strong>Save</strong>.
-                            </p>
-
-                            <div className="space-y-2">
-                                {([
-                                    { label: "Porter", key: "porter" as const },
-                                    { label: "Rapido", key: "rapido" as const },
-                                ]).map(({ label, key }) => {
-                                    const conn = connections?.[key];
-                                    const expired = conn?.status === "token_expired";
-                                    return (
-                                        <div key={key} className="rounded-md border bg-white p-3 space-y-2">
-                                            <div className="flex items-center justify-between gap-3">
-                                                <div className="flex items-center gap-2 min-w-0">
-                                                    <span className="text-sm font-medium">{label}</span>
-                                                    {conn?.connected ? (
-                                                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">
-                                                            <CheckCircle2 className="h-3 w-3" /> Connected
-                                                        </span>
-                                                    ) : expired ? (
-                                                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">
-                                                            <XCircle className="h-3 w-3" /> Session expired
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-[11px] text-muted-foreground">
-                                                            {connLoading && !connections ? "Checking…" : "Not connected"}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <div className="flex items-center gap-1.5 shrink-0">
-                                                    <Button type="button" size="sm" onClick={() => setConnectDialog(key)}>
-                                                        <Link2 className="h-4 w-4 mr-1" />
-                                                        {(conn?.accounts?.length ?? 0) > 0 ? "Add account" : "Connect"}
-                                                    </Button>
-                                                </div>
-                                            </div>
-
-                                            {/* Every connected login, each with its own logout. A partner
-                                                pooling several Rapido accounts (one live order apiece) needs
-                                                to see and drop a specific one; the old row showed only the
-                                                newest number and a bare count, and nothing else was
-                                                reachable. */}
-                                            {(conn?.accounts?.length ?? 0) > 0 && (
-                                                <div className="divide-y rounded-md border bg-muted/30">
-                                                    {conn!.accounts.map((acct) => {
-                                                        const busy = loggingOut === `${key}:${acct.mobile}`;
-                                                        // Tagged into a different group than the one configured
-                                                        // = this account is NOT in the pool dispatch books from.
-                                                        const drifted =
-                                                            !!conn!.group &&
-                                                            acct.groupNumber !== null &&
-                                                            acct.groupNumber !== conn!.group;
-                                                        return (
-                                                            <div
-                                                                key={acct.mobile}
-                                                                className="flex items-center justify-between gap-2 px-2.5 py-1.5"
-                                                            >
-                                                                <div className="min-w-0 flex items-center gap-2 flex-wrap">
-                                                                    <span className="text-xs font-medium tabular-nums">
-                                                                        ••{acct.mobile.slice(-4)}
-                                                                    </span>
-                                                                    <span
-                                                                        className={`text-[10px] rounded px-1.5 py-0.5 ${
-                                                                            acct.status === "active"
-                                                                                ? "bg-emerald-50 text-emerald-700"
-                                                                                : acct.status === "unknown"
-                                                                                  ? "bg-gray-100 text-gray-600"
-                                                                                  : "bg-amber-50 text-amber-700"
-                                                                        }`}
-                                                                    >
-                                                                        {acct.status === "none" ? "not on bridge" : acct.status}
-                                                                    </span>
-                                                                    {drifted && (
-                                                                        <span className="text-[10px] rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">
-                                                                            in group {acct.groupNumber} — Save to move
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                                <Button
-                                                                    type="button"
-                                                                    variant="ghost"
-                                                                    size="sm"
-                                                                    className="px-2 text-muted-foreground shrink-0"
-                                                                    onClick={() => handleLogout(key, acct.mobile)}
-                                                                    disabled={busy}
-                                                                    title={`Log out ••${acct.mobile.slice(-4)}`}
-                                                                >
-                                                                    {busy ? (
-                                                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                                                    ) : (
-                                                                        <LogOut className="h-4 w-4" />
-                                                                    )}
-                                                                </Button>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            )}
-                                            {(conn?.groupAccounts ?? 0) > 0 && (
-                                                <div className="text-xs text-muted-foreground">
-                                                    {conn!.groupAccounts} account{conn!.groupAccounts === 1 ? "" : "s"} live in
-                                                    group {conn!.group} — dispatch books on whichever is free.
-                                                </div>
-                                            )}
-                                            <div>
-                                                <Label className="text-xs text-muted-foreground">Group number</Label>
-                                                <Input
-                                                    value={deliveryRules.delivery_provider_groups?.[key] ?? ""}
-                                                    placeholder="e.g. 98765"
-                                                    inputMode="numeric"
-                                                    onChange={(e) =>
-                                                        setDeliveryRules((prev) => ({
-                                                            ...prev,
-                                                            delivery_provider_groups: {
-                                                                ...(prev.delivery_provider_groups || {}),
-                                                                [key]: e.target.value.replace(/\D/g, "").slice(0, 20),
-                                                            },
-                                                        }))
-                                                    }
-                                                />
-                                            </div>
-                                            <select
-                                                value={deliveryRules.delivery_payment_modes?.[key] || "cash"}
-                                                onChange={(e) =>
-                                                    setDeliveryRules((prev) => ({
-                                                        ...prev,
-                                                        delivery_payment_modes: {
-                                                            ...(prev.delivery_payment_modes || {}),
-                                                            [key]: e.target.value as "cash" | "wallet",
-                                                        },
-                                                    }))
-                                                }
-                                                className="w-full rounded-md border bg-white px-2 py-1.5 text-sm"
-                                            >
-                                                <option value="cash">Cash payment</option>
-                                                <option value="wallet">Wallet payment</option>
-                                            </select>
-                                        </div>
-                                    );
-                                })}
-
-                            </div>
-
-                            {connectDialog && (
-                                <DeliveryConnectDialog
-                                    open={!!connectDialog}
-                                    onOpenChange={(v) => {
-                                        if (!v) setConnectDialog(null);
-                                    }}
-                                    provider={connectDialog}
-                                    partnerId={userData?.id ?? ""}
-                                    storeName={(userData as Partner)?.store_name}
-                                    city={(userData as Partner)?.district}
-                                    coords={pickupCoords}
-                                    // Blank once anything is connected: this button is
-                                    // "Add account" then, and pre-filling the number
-                                    // already on file meant the partner re-OTP'd the
-                                    // SAME account instead of adding a second one —
-                                    // which is exactly why pooling never worked.
-                                    initialMobile={
-                                        (connections?.[connectDialog]?.accounts?.length ?? 0) > 0
-                                            ? ""
-                                            : connectDialog === "porter"
-                                              ? porterMobile
-                                              : rapidoMobile
-                                    }
-                                    initialGroup={deliveryRules.delivery_provider_groups?.[connectDialog] ?? ""}
-                                    onConnected={handleConnected}
-                                />
-                            )}
-                            <p className="text-xs text-muted-foreground">
-                                <strong>Payment</strong>: how each provider collects the fare. <strong>Wallet</strong> draws
-                                from that provider&apos;s prepaid balance (Porter credits / Rapido wallet) so the rider
-                                collects less (or no) cash.
-                            </p>
-
-                            <div className="border-t border-orange-100 pt-3">
-                                <Label className="text-base">Booking method</Label>
-                                <p className="text-xs text-muted-foreground mb-2">
-                                    Book a normal <strong>bike</strong> (2-wheeler ride — usually cheaper &amp; faster for food) or a <strong>parcel</strong> (courier class). Applies to every provider. <strong>Scooty</strong> books Porter&apos;s Scooty (a 2-wheeler variant); Rapido has no scooty, so it falls back to a normal bike.
-                                </p>
-                                <div className="inline-flex rounded-md border bg-white p-0.5">
-                                    {(["bike", "parcel", "scooty"] as const).map((mode) => (
-                                        <button
-                                            key={mode}
-                                            type="button"
-                                            onClick={() => setDeliveryRules(prev => ({ ...prev, delivery_vehicle_mode: mode }))}
-                                            className={`rounded px-4 py-1.5 text-sm capitalize transition ${
-                                                (deliveryRules.delivery_vehicle_mode || "bike") === mode
-                                                    ? "bg-orange-500 text-white"
-                                                    : "text-muted-foreground hover:bg-muted"
-                                            }`}
-                                        >
-                                            {mode}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div className="border-t border-orange-100 pt-3">
-                                <Label className="text-base">Search wait limit</Label>
-                                <p className="text-xs text-muted-foreground mb-2">
-                                    How long to keep searching on each provider for a rider before escalating to the next one in the priority list. Default 10 minutes (600 seconds).
-                                </p>
-                                <div className="flex items-center gap-2">
-                                    <Input
-                                        type="number"
-                                        min={30}
-                                        max={600}
-                                        step={5}
-                                        value={deliveryRules.delivery_wait_seconds ?? 600}
-                                        onChange={(e) =>
-                                            setDeliveryRules((prev) => ({
-                                                ...prev,
-                                                delivery_wait_seconds: Math.max(30, Math.min(600, Number(e.target.value) || 600)),
-                                            }))
-                                        }
-                                        className="w-28"
-                                    />
-                                    <span className="text-sm text-muted-foreground">seconds per provider</span>
-                                </div>
-                            </div>
-
-                            {/* Auto booking: enable/disable + trigger + delay */}
-                            <div className="border-t border-orange-100 pt-3 space-y-3">
-                                <div className="flex items-center justify-between gap-3">
-                                    <div>
-                                        <Label className="text-base">Auto-book a rider</Label>
-                                        <p className="text-xs text-muted-foreground mt-0.5">
-                                            Automatically dispatch through the bridge. Turn off to book each order manually with the &quot;Book rider now&quot; button on the order.
-                                        </p>
-                                    </div>
-                                    <Switch
-                                        checked={deliveryRules.porter_auto_dispatch !== false}
-                                        onCheckedChange={(v) => setDeliveryRules((prev) => ({ ...prev, porter_auto_dispatch: v }))}
-                                    />
-                                </div>
-
-                                {deliveryRules.porter_auto_dispatch !== false && (
-                                    <div className="space-y-3 pl-0.5">
-                                        <div>
-                                            <Label className="text-sm">Book when the order is</Label>
-                                            <div className="mt-1 inline-flex rounded-md border bg-white p-0.5">
-                                                {([
-                                                    { v: "accepted", label: "Accepted" },
-                                                    { v: "food_ready", label: "Food ready" },
-                                                ] as const).map(({ v, label }) => (
-                                                    <button
-                                                        key={v}
-                                                        type="button"
-                                                        onClick={() => setDeliveryRules((prev) => ({ ...prev, porter_dispatch_trigger: v }))}
-                                                        className={`rounded px-4 py-1.5 text-sm transition ${
-                                                            (deliveryRules.porter_dispatch_trigger || "accepted") === v
-                                                                ? "bg-orange-500 text-white"
-                                                                : "text-muted-foreground hover:bg-muted"
-                                                        }`}
-                                                    >
-                                                        {label}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                            {deliveryRules.porter_dispatch_trigger === "food_ready" && (
-                                                <p className="text-xs text-amber-600 mt-1">
-                                                    Fires when the order is marked ready. For Petpooja outlets this only works if your POS sends a &quot;food ready&quot; status — otherwise keep &quot;Accepted&quot;.
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div>
-                                            <Label className="text-sm">Delay before booking</Label>
-                                            <div className="mt-1 flex items-center gap-2">
-                                                <Input
-                                                    type="number"
-                                                    min={0}
-                                                    max={120}
-                                                    step={1}
-                                                    value={deliveryRules.porter_dispatch_delay_min ?? 0}
-                                                    onChange={(e) =>
-                                                        setDeliveryRules((prev) => ({
-                                                            ...prev,
-                                                            porter_dispatch_delay_min: Math.max(0, Math.min(120, Number(e.target.value) || 0)),
-                                                        }))
-                                                    }
-                                                    className="w-24"
-                                                />
-                                                <span className="text-sm text-muted-foreground">minutes after the trigger (0 = immediate)</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Delivery fee charged to the customer: custom vs live Porter quote */}
-                            <div className="border-t border-orange-100 pt-3">
-                                <Label className="text-base">Delivery fee charged to customer</Label>
-                                <p className="text-xs text-muted-foreground mb-2">
-                                    <strong>Custom</strong> uses your own delivery pricing (the distance / fixed rate below). <strong>Third-party price</strong> charges the customer the live bridge quote (Porter / Rapido) for the trip.
-                                </p>
-                                <div className="inline-flex rounded-md border bg-white p-0.5">
-                                    {([
-                                        { v: "custom", label: "Custom (your pricing)" },
-                                        { v: "porter", label: "Third-party price" },
-                                    ] as const).map(({ v, label }) => (
-                                        <button
-                                            key={v}
-                                            type="button"
-                                            onClick={() => setDeliveryRules((prev) => ({ ...prev, porter_pricing_mode: v }))}
-                                            className={`rounded px-4 py-1.5 text-sm transition ${
-                                                (deliveryRules.porter_pricing_mode || "custom") === v
-                                                    ? "bg-orange-500 text-white"
-                                                    : "text-muted-foreground hover:bg-muted"
-                                            }`}
-                                        >
-                                            {label}
-                                        </button>
-                                    ))}
-                                </div>
-                                <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-                                    If no third-party rider is available when a customer orders, the order is <strong>still placed</strong> using your Custom delivery pricing (the distance / fixed rate below), and you&apos;ll be asked to deliver it yourself. Keep that pricing set so the fallback charge is correct.
-                                </p>
-
-                                {/* Free near-zone for third-party pricing: within N km the store
-                                    absorbs the courier fare (any order value); beyond it the
-                                    customer pays the live quote. NOT the own-rider hybrid split. */}
-                                {(deliveryRules.porter_pricing_mode || "custom") === "porter" && (
-                                    <div className="mt-3 border-t border-orange-100 pt-3 space-y-2">
-                                        <Label className="text-sm">Free delivery within (km)</Label>
-                                        <Input
-                                            type="number"
-                                            min={0}
-                                            step="0.5"
-                                            className="max-w-[160px]"
-                                            placeholder="e.g. 5"
-                                            value={deliveryRules.porter_free_km ?? ""}
-                                            onChange={(e) =>
-                                                setDeliveryRules((prev) => ({
-                                                    ...prev,
-                                                    porter_free_km: e.target.value === "" ? undefined : Math.max(0, Number(e.target.value)),
-                                                }))
-                                            }
-                                        />
-                                        {Number(deliveryRules.porter_free_km ?? 0) > 0 ? (
-                                            <p className="text-xs text-muted-foreground">
-                                                Nearby customers get <strong>free delivery</strong> up to {Number(deliveryRules.porter_free_km)} km — you cover the courier fare. Beyond {Number(deliveryRules.porter_free_km)} km they pay the third-party price. Order value doesn&apos;t matter.
-                                            </p>
-                                        ) : (
-                                            <p className="text-xs text-muted-foreground">
-                                                0 or blank = customers pay the third-party price at every distance.
-                                            </p>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Hybrid booking — the distance ladder. Lives with the
-                                bridge settings because an instant third-party rider is
-                                one of the carriers it routes to. */}
-                            <div className="border-t border-orange-100 pt-3">
-                                <HybridBookingBands
-                                    rules={deliveryRules}
-                                    setRules={setDeliveryRules}
-                                    shiprocketAvailable={shiprocketAvailable}
-                                />
-                            </div>
-
-                            <div className="border-t border-orange-100 pt-3">
-                                <Label className="text-base">Provider priority</Label>
-                                <p className="text-xs text-muted-foreground mb-2">
-                                    Dispatch tries these in order, one at a time, escalating if no rider is found in time. The customer is charged the highest of the available quotes. Use ✕ to remove a provider from the queue; add it back below.
-                                </p>
-                                <div className="space-y-1.5">
-                                    {(deliveryRules.delivery_provider_priority || ["porter", "rapido"]).map((prov, i, arr) => (
-                                        <div key={prov} className="flex items-center gap-2 rounded-md border bg-white px-3 py-2 text-sm">
-                                            <span className="w-5 text-center font-semibold text-muted-foreground tabular-nums">{i + 1}</span>
-                                            <span className="flex-1 capitalize">{prov}</span>
-                                            <button
-                                                type="button"
-                                                disabled={i === 0}
-                                                aria-label={`Move ${prov} up`}
-                                                onClick={() => setDeliveryRules(prev => {
-                                                    const a = [...(prev.delivery_provider_priority || ["porter", "rapido"])];
-                                                    [a[i - 1], a[i]] = [a[i], a[i - 1]];
-                                                    return { ...prev, delivery_provider_priority: a };
-                                                })}
-                                                className="rounded px-2 py-0.5 hover:bg-muted disabled:opacity-30"
-                                            >↑</button>
-                                            <button
-                                                type="button"
-                                                disabled={i === arr.length - 1}
-                                                aria-label={`Move ${prov} down`}
-                                                onClick={() => setDeliveryRules(prev => {
-                                                    const a = [...(prev.delivery_provider_priority || ["porter", "rapido"])];
-                                                    [a[i + 1], a[i]] = [a[i], a[i + 1]];
-                                                    return { ...prev, delivery_provider_priority: a };
-                                                })}
-                                                className="rounded px-2 py-0.5 hover:bg-muted disabled:opacity-30"
-                                            >↓</button>
-                                            <button
-                                                type="button"
-                                                disabled={arr.length <= 1}
-                                                aria-label={`Remove ${prov} from queue`}
-                                                title={arr.length <= 1 ? "Keep at least one provider" : `Remove ${prov}`}
-                                                onClick={() => setDeliveryRules(prev => {
-                                                    const a = (prev.delivery_provider_priority || ["porter", "rapido"]).filter(x => x !== prov);
-                                                    return { ...prev, delivery_provider_priority: a };
-                                                })}
-                                                className="rounded px-2 py-0.5 text-red-500 hover:bg-red-50 disabled:opacity-30"
-                                            >✕</button>
-                                        </div>
-                                    ))}
-                                </div>
-                                {(() => {
-                                    const active = deliveryRules.delivery_provider_priority || ["porter", "rapido"];
-                                    const removed = (["porter", "rapido"] as const).filter(p => !active.includes(p));
-                                    if (removed.length === 0) return null;
-                                    return (
-                                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                                            <span className="text-xs text-muted-foreground">Add back:</span>
-                                            {removed.map(prov => (
-                                                <button
-                                                    key={prov}
-                                                    type="button"
-                                                    onClick={() => setDeliveryRules(prev => {
-                                                        const a = [...(prev.delivery_provider_priority || ["porter", "rapido"]), prov];
-                                                        return { ...prev, delivery_provider_priority: a };
-                                                    })}
-                                                    className="rounded-full border border-orange-300 bg-orange-50 px-3 py-1 text-xs capitalize text-orange-700 hover:bg-orange-100"
-                                                >+ {prov}</button>
-                                            ))}
-                                        </div>
-                                    );
-                                })()}
-                            </div>
-                        </div>
-                    )}
-
-                    {features?.delivery_agent?.access && features?.delivery_agent?.enabled && (
-                        <div className="rounded-lg border border-blue-200 bg-white p-4 space-y-4">
+            {/* How WE deliver: the rider network, the radius we serve and what
+                we charge for it. Handing couriers to the customer makes all of
+                it moot — self-courier bills no delivery and books no rider — so
+                these collapse away rather than sitting there inert. The cards
+                below (address details, contact numbers, price adjustments) stay:
+                a customer-couriered order still needs a drop address. */}
+            {!readSelfCourierRules({ delivery_rules: deliveryRules }).enabled && (
+                <>
+                {features?.delivery_pool?.enabled && (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Delivery Pool</CardTitle>
+                            <CardDescription>Menuthere rider network — orders auto-dispatch to nearby riders when you accept them.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="space-y-6">
                             <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                    <Wallet className="h-4 w-4 text-blue-600" />
-                                    <Label className="text-base">Adloggs wallet</Label>
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={loadWallet}
-                                    disabled={walletLoading}
-                                    title="Refresh balance"
-                                >
-                                    {walletLoading ? (
-                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                    ) : (
-                                        <RefreshCw className="h-4 w-4" />
-                                    )}
-                                </Button>
-                            </div>
-
-                            <div className="rounded-md bg-muted/40 p-3">
-                                {walletLoading ? (
-                                    <div className="text-sm text-muted-foreground flex items-center gap-2">
-                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                        Checking balance…
-                                    </div>
-                                ) : walletError ? (
-                                    <div className="text-sm text-red-700 flex items-center gap-2">
-                                        <AlertCircle className="h-4 w-4" /> {walletError}
-                                    </div>
-                                ) : walletEnabled === false ? (
-                                    <div className="text-sm text-amber-700">
-                                        Wallet not enabled on Adloggs for this merchant.
-                                        Contact Adloggs support to enable it.
-                                    </div>
-                                ) : walletBalance != null ? (
-                                    <div>
-                                        <div className="text-2xl font-semibold">
-                                            {currencySymbol}{walletBalance.toFixed(2)}
-                                        </div>
-                                        <div className="text-xs text-muted-foreground mt-0.5">
-                                            {(userData as Partner)?.adloggs_merchant_id
-                                                ? `For merchant ${(userData as Partner)?.adloggs_merchant_id}`
-                                                : "Default partner-account wallet (set a merchant id below for per-restaurant balance)"}
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div className="text-sm text-muted-foreground">No balance returned.</div>
-                                )}
-                            </div>
-
-                            {/* Adloggs merchant id is intentionally one-time editable.
-                                Once set, the input disappears so partners can't change
-                                it mid-flight — any reassignment must go through us
-                                (history of orders is tied to the merchant ledger). */}
-                            {!((userData as Partner)?.adloggs_merchant_id) ? (
-                                <div className="space-y-2">
-                                    <Label className="text-sm">Adloggs merchant id</Label>
-                                    <div className="flex gap-2">
-                                        <Input
-                                            value={adloggsMerchantId}
-                                            onChange={(e) => setAdloggsMerchantId(e.target.value)}
-                                            placeholder="e.g. 236859"
-                                            inputMode="numeric"
-                                            className="font-mono"
-                                        />
-                                        <Button
-                                            type="button"
-                                            onClick={handleSaveMerchantId}
-                                            disabled={savingMerchantId || !adloggsMerchantId.trim()}
-                                        >
-                                            {savingMerchantId ? (
-                                                <Loader2 className="h-4 w-4 animate-spin" />
-                                            ) : (
-                                                <Save className="h-4 w-4" />
-                                            )}
-                                        </Button>
-                                    </div>
-                                    <p className="text-xs text-muted-foreground">
-                                        Issued by Adloggs when your restaurant was onboarded as a separate
-                                        merchant. This can only be set once — contact support to change it
-                                        later.
-                                    </p>
-                                </div>
-                            ) : null}
-                        </div>
-                    )}
-
-                    {!liveQuoteCharge && (
-                        <div className="flex items-center justify-between">
-                            <div className="space-y-0.5">
-                                <Label className="text-base">Charge for the return trip</Label>
-                                <p className="text-sm text-muted-foreground">
-                                    Doubles the delivery charge so a rider who has to ride back is paid
-                                    for both legs — a {currencySymbol}13 fee is billed as {currencySymbol}26.
-                                    Doubles the CHARGE, not the distance. Porter and Rapido quotes are
-                                    their real fare for the real trip, so they are never doubled.
-                                </p>
-                            </div>
-                            <Switch
-                                checked={deliveryRules.two_way_charge ?? false}
-                                onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, two_way_charge: checked }))}
-                            />
-                        </div>
-                    )}
-
-                    {!liveQuoteCharge && (
-                        <div className="flex items-center justify-between">
-                            <div className="space-y-0.5">
-                                <Label className="text-base">Don&apos;t show delivery charge</Label>
-                                <p className="text-sm text-muted-foreground">Show &quot;Extra delivery charges apply&quot; note instead of adding delivery charge to bill.</p>
-                            </div>
-                            <Switch
-                                checked={deliveryRules.hide_delivery_charge ?? false}
-                                onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, hide_delivery_charge: checked }))}
-                            />
-                        </div>
-                    )}
-
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <div className="space-y-2">
-                            <Label>Need Delivery Location?</Label>
-                            <Select
-                                value={deliveryRules.needDeliveryLocation ? "yes" : "no"}
-                                onValueChange={(val) => setDeliveryRules(prev => ({
-                                    ...prev,
-                                    needDeliveryLocation: val === "yes",
-                                    is_fixed_rate: val === "yes" ? prev.is_fixed_rate : true
-                                }))}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="yes">Yes</SelectItem>
-                                    <SelectItem value="no">No</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label>Delivery Minimum Order Amount ({currencySymbol})</Label>
-                            <Input
-                                type="number"
-                                min="0"
-                                value={deliveryRules.minimum_order_amount}
-                                onChange={(e) => setDeliveryRules(prev => ({ ...prev, minimum_order_amount: Number(e.target.value) }))}
-                            />
-                            <p className="text-sm text-muted-foreground">
-                                Applies to delivery orders only — dine-in and takeaway have no minimum.
-                            </p>
-                        </div>
-                    </div>
-
-                    {deliveryRules.needDeliveryLocation && (
-                        <div className="space-y-2">
-                            <Label>Delivery Radius (km)</Label>
-                            <Input
-                                type="number"
-                                min="1"
-                                value={deliveryRules.delivery_radius}
-                                onChange={(e) => setDeliveryRules(prev => ({ ...prev, delivery_radius: Number(e.target.value) }))}
-                            />
-                        </div>
-                    )}
-
-                    {/* FREE / REDUCED DELIVERY — reward bigger orders. Applies to every
-                        delivery pricing source (own riders + Porter/Rapido live quote). */}
-                    {deliveryRules.needDeliveryLocation && (
-                        <div className="rounded-xl border p-4 space-y-4">
-                            <div className="flex items-start justify-between gap-3">
                                 <div className="space-y-0.5">
-                                    <Label className="text-base">Free / Reduced Delivery</Label>
+                                    <Label className="text-base">Require pickup OTP</Label>
+                                    <p className="text-sm text-muted-foreground">Rider enters a code shown on your order screen to confirm pickup.</p>
+                                </div>
+                                <Switch
+                                    checked={!!deliveryRules.pool_pickup_otp}
+                                    onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, pool_pickup_otp: checked }))}
+                                />
+                            </div>
+                            <div className="flex items-center justify-between">
+                                <div className="space-y-0.5">
+                                    <Label className="text-base">Require delivery OTP</Label>
+                                    <p className="text-sm text-muted-foreground">Customer receives a code (WhatsApp / tracking page); the rider enters it to confirm delivery.</p>
+                                </div>
+                                <Switch
+                                    checked={!!deliveryRules.pool_drop_otp}
+                                    onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, pool_drop_otp: checked }))}
+                                />
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Delivery Configuration</CardTitle>
+                        <CardDescription>Configure how you handle deliveries.</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-6">
+                        <div className="flex items-center justify-between">
+                            <div className="space-y-0.5">
+                                <Label className="text-base">Enable Delivery</Label>
+                                <p className="text-sm text-muted-foreground">Turn delivery on or off.</p>
+                            </div>
+                            <Switch
+                                checked={deliveryRules.isDeliveryActive}
+                                onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, isDeliveryActive: checked }))}
+                            />
+                        </div>
+
+                        {features?.delivery_agent?.access && features?.delivery_agent?.enabled && (
+                            <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+                                <div className="space-y-0.5">
+                                    <Label className="text-base">Auto calculate delivery charge</Label>
                                     <p className="text-sm text-muted-foreground">
-                                        Reward bigger orders. When the cart reaches your target and the customer is within range, waive or reduce their delivery fee. Works with your own riders and Porter/Rapido.
+                                        Fetches a live price and serviceability check from your 3PL provider (Adloggs) at checkout. When on, all other delivery-charge settings below are hidden and ignored. Recommended for 3PL-enabled stores.
                                     </p>
                                 </div>
                                 <Switch
-                                    checked={!!deliveryRules.free_delivery_enabled}
-                                    onCheckedChange={(val) =>
-                                        setDeliveryRules((prev) => ({
-                                            ...prev,
-                                            free_delivery_enabled: val,
-                                            // Seed a sensible first distance so turning it on is never a
-                                            // no-op (0/blank = feature off).
-                                            free_delivery_max_km:
-                                                val && !prev.free_delivery_max_km
-                                                    ? Math.max(1, Math.floor(prev.delivery_radius ?? 5))
-                                                    : prev.free_delivery_max_km,
-                                            free_delivery_mode: prev.free_delivery_mode ?? "free",
-                                        }))
-                                    }
+                                    checked={deliveryRules.use_delivery_agent_charge !== false}
+                                    onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, use_delivery_agent_charge: checked }))}
                                 />
                             </div>
+                        )}
 
-                            {deliveryRules.free_delivery_enabled && (() => {
-                                const mode = deliveryRules.free_delivery_mode === "reduced" ? "reduced" : "free";
-                                const anyDistance = !!deliveryRules.free_delivery_any_distance;
-                                const maxKm = Number(deliveryRules.free_delivery_max_km ?? 0);
-                                const minOrder = Number(deliveryRules.free_delivery_min_order ?? 0);
-                                const discount = Number(deliveryRules.free_delivery_discount ?? 0);
-                                const radius = Number(deliveryRules.delivery_radius ?? 0);
-                                const segBtn = (active: boolean) =>
-                                    `rounded-lg border px-3 py-2 text-sm font-medium transition ${active ? "border-orange-500 bg-orange-50 text-orange-700" : "border-input bg-white text-muted-foreground hover:bg-muted"}`;
-                                return (
-                                    <div className="space-y-4 border-t pt-4">
-                                        <div className="space-y-2 max-w-[360px]">
-                                            <Label>Order value to unlock ({currencySymbol})</Label>
-                                            <Input
-                                                type="number"
-                                                min="0"
-                                                placeholder="e.g. 500"
-                                                value={deliveryRules.free_delivery_min_order ?? ""}
-                                                onChange={(e) =>
-                                                    setDeliveryRules((prev) => ({
-                                                        ...prev,
-                                                        free_delivery_min_order: e.target.value === "" ? undefined : Number(e.target.value),
-                                                    }))
-                                                }
-                                            />
-                                            <p className="text-xs text-muted-foreground">Item total at or above this unlocks the perk. Leave 0 for &ldquo;any order&rdquo;.</p>
-                                        </div>
+                        {porterChargeEnabled && (
+                            <div className="rounded-lg border border-orange-200 bg-white p-4 space-y-3">
+                                <div className="flex items-center gap-2">
+                                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-orange-50 text-orange-600">
+                                        {/* small inline svg keeps the bundle light vs another lucide import */}
+                                        <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>
+                                    </span>
+                                    <Label className="text-base">Delivery Bridge Settings</Label>
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                    Dispatch routes through your provider accounts on the bridge. Connect each
+                                    account below with a one-time OTP login, then set its dispatch{" "}
+                                    <strong>group</strong> number. Accounts sharing the same group form a pool,
+                                    so you can run several (e.g. multiple Rapido accounts, one live order each)
+                                    by giving them the same group. The group is applied to the account when you
+                                    press <strong>Save</strong>.
+                                </p>
 
-                                        <div className="space-y-2">
-                                            <Label>Distance</Label>
-                                            <div className="grid grid-cols-2 gap-2 max-w-[360px]">
-                                                <button
-                                                    type="button"
-                                                    className={segBtn(!anyDistance)}
-                                                    onClick={() => setDeliveryRules((prev) => ({ ...prev, free_delivery_any_distance: false }))}
-                                                >
-                                                    Within a distance
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className={segBtn(anyDistance)}
-                                                    onClick={() => setDeliveryRules((prev) => ({ ...prev, free_delivery_any_distance: true }))}
-                                                >
-                                                    Any distance
-                                                </button>
-                                            </div>
-                                            {anyDistance ? (
-                                                <p className="text-xs text-muted-foreground">Applies at any distance within your delivery radius — best for rewarding big orders.</p>
-                                            ) : (
-                                                <div className="space-y-1 pt-1">
+                                <div className="space-y-2">
+                                    {([
+                                        { label: "Porter", key: "porter" as const },
+                                        { label: "Rapido", key: "rapido" as const },
+                                    ]).map(({ label, key }) => {
+                                        const conn = connections?.[key];
+                                        const expired = conn?.status === "token_expired";
+                                        return (
+                                            <div key={key} className="rounded-md border bg-white p-3 space-y-2">
+                                                <div className="flex items-center justify-between gap-3">
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <span className="text-sm font-medium">{label}</span>
+                                                        {conn?.connected ? (
+                                                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">
+                                                                <CheckCircle2 className="h-3 w-3" /> Connected
+                                                            </span>
+                                                        ) : expired ? (
+                                                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">
+                                                                <XCircle className="h-3 w-3" /> Session expired
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-[11px] text-muted-foreground">
+                                                                {connLoading && !connections ? "Checking…" : "Not connected"}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        <Button type="button" size="sm" onClick={() => setConnectDialog(key)}>
+                                                            <Link2 className="h-4 w-4 mr-1" />
+                                                            {(conn?.accounts?.length ?? 0) > 0 ? "Add account" : "Connect"}
+                                                        </Button>
+                                                    </div>
+                                                </div>
+
+                                                {/* Every connected login, each with its own logout. A partner
+                                                    pooling several Rapido accounts (one live order apiece) needs
+                                                    to see and drop a specific one; the old row showed only the
+                                                    newest number and a bare count, and nothing else was
+                                                    reachable. */}
+                                                {(conn?.accounts?.length ?? 0) > 0 && (
+                                                    <div className="divide-y rounded-md border bg-muted/30">
+                                                        {conn!.accounts.map((acct) => {
+                                                            const busy = loggingOut === `${key}:${acct.mobile}`;
+                                                            // Tagged into a different group than the one configured
+                                                            // = this account is NOT in the pool dispatch books from.
+                                                            const drifted =
+                                                                !!conn!.group &&
+                                                                acct.groupNumber !== null &&
+                                                                acct.groupNumber !== conn!.group;
+                                                            return (
+                                                                <div
+                                                                    key={acct.mobile}
+                                                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                                                                >
+                                                                    <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                                                                        <span className="text-xs font-medium tabular-nums">
+                                                                            ••{acct.mobile.slice(-4)}
+                                                                        </span>
+                                                                        <span
+                                                                            className={`text-[10px] rounded px-1.5 py-0.5 ${
+                                                                                acct.status === "active"
+                                                                                    ? "bg-emerald-50 text-emerald-700"
+                                                                                    : acct.status === "unknown"
+                                                                                      ? "bg-gray-100 text-gray-600"
+                                                                                      : "bg-amber-50 text-amber-700"
+                                                                            }`}
+                                                                        >
+                                                                            {acct.status === "none" ? "not on bridge" : acct.status}
+                                                                        </span>
+                                                                        {drifted && (
+                                                                            <span className="text-[10px] rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">
+                                                                                in group {acct.groupNumber} — Save to move
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        className="px-2 text-muted-foreground shrink-0"
+                                                                        onClick={() => handleLogout(key, acct.mobile)}
+                                                                        disabled={busy}
+                                                                        title={`Log out ••${acct.mobile.slice(-4)}`}
+                                                                    >
+                                                                        {busy ? (
+                                                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                                                        ) : (
+                                                                            <LogOut className="h-4 w-4" />
+                                                                        )}
+                                                                    </Button>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                                {(conn?.groupAccounts ?? 0) > 0 && (
+                                                    <div className="text-xs text-muted-foreground">
+                                                        {conn!.groupAccounts} account{conn!.groupAccounts === 1 ? "" : "s"} live in
+                                                        group {conn!.group} — dispatch books on whichever is free.
+                                                    </div>
+                                                )}
+                                                <div>
+                                                    <Label className="text-xs text-muted-foreground">Group number</Label>
                                                     <Input
-                                                        type="number"
-                                                        min="0"
-                                                        step="0.5"
-                                                        className="max-w-[160px]"
-                                                        placeholder="e.g. 5"
-                                                        value={deliveryRules.free_delivery_max_km ?? ""}
+                                                        value={deliveryRules.delivery_provider_groups?.[key] ?? ""}
+                                                        placeholder="e.g. 98765"
+                                                        inputMode="numeric"
                                                         onChange={(e) =>
                                                             setDeliveryRules((prev) => ({
                                                                 ...prev,
-                                                                free_delivery_max_km: e.target.value === "" ? undefined : Number(e.target.value),
+                                                                delivery_provider_groups: {
+                                                                    ...(prev.delivery_provider_groups || {}),
+                                                                    [key]: e.target.value.replace(/\D/g, "").slice(0, 20),
+                                                                },
                                                             }))
                                                         }
                                                     />
-                                                    <p className="text-xs text-muted-foreground">Only for deliveries up to this many km.</p>
                                                 </div>
-                                            )}
-                                        </div>
-
-                                        <div className="space-y-2">
-                                            <Label>Benefit</Label>
-                                            <div className="grid grid-cols-2 gap-2 max-w-[360px]">
-                                                <button
-                                                    type="button"
-                                                    className={segBtn(mode === "free")}
-                                                    onClick={() => setDeliveryRules((prev) => ({ ...prev, free_delivery_mode: "free" }))}
-                                                >
-                                                    Make it FREE
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className={segBtn(mode === "reduced")}
-                                                    onClick={() =>
-                                                        setDeliveryRules((prev) => ({
-                                                            ...prev,
-                                                            free_delivery_mode: "reduced",
-                                                            free_delivery_discount:
-                                                                prev.free_delivery_discount && prev.free_delivery_discount > 0
-                                                                    ? prev.free_delivery_discount
-                                                                    : 20,
-                                                        }))
-                                                    }
-                                                >
-                                                    Reduce by amount
-                                                </button>
-                                            </div>
-                                        </div>
-
-                                        {mode === "reduced" && (
-                                            <div className="space-y-2">
-                                                <Label>Reduce delivery fee by ({currencySymbol})</Label>
-                                                <Input
-                                                    type="number"
-                                                    min="0"
-                                                    className="max-w-[160px]"
-                                                    placeholder="e.g. 20"
-                                                    value={deliveryRules.free_delivery_discount ?? ""}
+                                                <select
+                                                    value={deliveryRules.delivery_payment_modes?.[key] || "cash"}
                                                     onChange={(e) =>
                                                         setDeliveryRules((prev) => ({
                                                             ...prev,
-                                                            free_delivery_discount: e.target.value === "" ? undefined : Number(e.target.value),
+                                                            delivery_payment_modes: {
+                                                                ...(prev.delivery_payment_modes || {}),
+                                                                [key]: e.target.value as "cash" | "wallet",
+                                                            },
                                                         }))
                                                     }
-                                                />
+                                                    className="w-full rounded-md border bg-white px-2 py-1.5 text-sm"
+                                                >
+                                                    <option value="cash">Cash payment</option>
+                                                    <option value="wallet">Wallet payment</option>
+                                                </select>
                                             </div>
-                                        )}
+                                        );
+                                    })}
 
-                                        {!anyDistance && maxKm <= 0 ? (
-                                            <p className="text-xs text-amber-700">Set a distance, or choose &ldquo;Any distance&rdquo;.</p>
-                                        ) : mode === "reduced" && discount <= 0 ? (
-                                            <p className="text-xs text-amber-700">Enter an amount to reduce the delivery fee by.</p>
-                                        ) : (() => {
-                                            const where = anyDistance ? "at any distance" : `within ${maxKm} km`;
-                                            const perk = mode === "free" ? "free delivery" : `${currencySymbol}${discount} off delivery`;
-                                            return (
+                                </div>
+
+                                {connectDialog && (
+                                    <DeliveryConnectDialog
+                                        open={!!connectDialog}
+                                        onOpenChange={(v) => {
+                                            if (!v) setConnectDialog(null);
+                                        }}
+                                        provider={connectDialog}
+                                        partnerId={userData?.id ?? ""}
+                                        storeName={(userData as Partner)?.store_name}
+                                        city={(userData as Partner)?.district}
+                                        coords={pickupCoords}
+                                        // Blank once anything is connected: this button is
+                                        // "Add account" then, and pre-filling the number
+                                        // already on file meant the partner re-OTP'd the
+                                        // SAME account instead of adding a second one —
+                                        // which is exactly why pooling never worked.
+                                        initialMobile={
+                                            (connections?.[connectDialog]?.accounts?.length ?? 0) > 0
+                                                ? ""
+                                                : connectDialog === "porter"
+                                                  ? porterMobile
+                                                  : rapidoMobile
+                                        }
+                                        initialGroup={deliveryRules.delivery_provider_groups?.[connectDialog] ?? ""}
+                                        onConnected={handleConnected}
+                                    />
+                                )}
+                                <p className="text-xs text-muted-foreground">
+                                    <strong>Payment</strong>: how each provider collects the fare. <strong>Wallet</strong> draws
+                                    from that provider&apos;s prepaid balance (Porter credits / Rapido wallet) so the rider
+                                    collects less (or no) cash.
+                                </p>
+
+                                <div className="border-t border-orange-100 pt-3">
+                                    <Label className="text-base">Booking method</Label>
+                                    <p className="text-xs text-muted-foreground mb-2">
+                                        Book a normal <strong>bike</strong> (2-wheeler ride — usually cheaper &amp; faster for food) or a <strong>parcel</strong> (courier class). Applies to every provider. <strong>Scooty</strong> books Porter&apos;s Scooty (a 2-wheeler variant); Rapido has no scooty, so it falls back to a normal bike.
+                                    </p>
+                                    <div className="inline-flex rounded-md border bg-white p-0.5">
+                                        {(["bike", "parcel", "scooty"] as const).map((mode) => (
+                                            <button
+                                                key={mode}
+                                                type="button"
+                                                onClick={() => setDeliveryRules(prev => ({ ...prev, delivery_vehicle_mode: mode }))}
+                                                className={`rounded px-4 py-1.5 text-sm capitalize transition ${
+                                                    (deliveryRules.delivery_vehicle_mode || "bike") === mode
+                                                        ? "bg-orange-500 text-white"
+                                                        : "text-muted-foreground hover:bg-muted"
+                                                }`}
+                                            >
+                                                {mode}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="border-t border-orange-100 pt-3">
+                                    <Label className="text-base">Search wait limit</Label>
+                                    <p className="text-xs text-muted-foreground mb-2">
+                                        How long to keep searching on each provider for a rider before escalating to the next one in the priority list. Default 10 minutes (600 seconds).
+                                    </p>
+                                    <div className="flex items-center gap-2">
+                                        <Input
+                                            type="number"
+                                            min={30}
+                                            max={600}
+                                            step={5}
+                                            value={deliveryRules.delivery_wait_seconds ?? 600}
+                                            onChange={(e) =>
+                                                setDeliveryRules((prev) => ({
+                                                    ...prev,
+                                                    delivery_wait_seconds: Math.max(30, Math.min(600, Number(e.target.value) || 600)),
+                                                }))
+                                            }
+                                            className="w-28"
+                                        />
+                                        <span className="text-sm text-muted-foreground">seconds per provider</span>
+                                    </div>
+                                </div>
+
+                                {/* Auto booking: enable/disable + trigger + delay */}
+                                <div className="border-t border-orange-100 pt-3 space-y-3">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div>
+                                            <Label className="text-base">Auto-book a rider</Label>
+                                            <p className="text-xs text-muted-foreground mt-0.5">
+                                                Automatically dispatch through the bridge. Turn off to book each order manually with the &quot;Book rider now&quot; button on the order.
+                                            </p>
+                                        </div>
+                                        <Switch
+                                            checked={deliveryRules.porter_auto_dispatch !== false}
+                                            onCheckedChange={(v) => setDeliveryRules((prev) => ({ ...prev, porter_auto_dispatch: v }))}
+                                        />
+                                    </div>
+
+                                    {deliveryRules.porter_auto_dispatch !== false && (
+                                        <div className="space-y-3 pl-0.5">
+                                            <div>
+                                                <Label className="text-sm">Book when the order is</Label>
+                                                <div className="mt-1 inline-flex rounded-md border bg-white p-0.5">
+                                                    {([
+                                                        { v: "accepted", label: "Accepted" },
+                                                        { v: "food_ready", label: "Food ready" },
+                                                    ] as const).map(({ v, label }) => (
+                                                        <button
+                                                            key={v}
+                                                            type="button"
+                                                            onClick={() => setDeliveryRules((prev) => ({ ...prev, porter_dispatch_trigger: v }))}
+                                                            className={`rounded px-4 py-1.5 text-sm transition ${
+                                                                (deliveryRules.porter_dispatch_trigger || "accepted") === v
+                                                                    ? "bg-orange-500 text-white"
+                                                                    : "text-muted-foreground hover:bg-muted"
+                                                            }`}
+                                                        >
+                                                            {label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                                {deliveryRules.porter_dispatch_trigger === "food_ready" && (
+                                                    <p className="text-xs text-amber-600 mt-1">
+                                                        Fires when the order is marked ready. For Petpooja outlets this only works if your POS sends a &quot;food ready&quot; status — otherwise keep &quot;Accepted&quot;.
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <div>
+                                                <Label className="text-sm">Delay before booking</Label>
+                                                <div className="mt-1 flex items-center gap-2">
+                                                    <Input
+                                                        type="number"
+                                                        min={0}
+                                                        max={120}
+                                                        step={1}
+                                                        value={deliveryRules.porter_dispatch_delay_min ?? 0}
+                                                        onChange={(e) =>
+                                                            setDeliveryRules((prev) => ({
+                                                                ...prev,
+                                                                porter_dispatch_delay_min: Math.max(0, Math.min(120, Number(e.target.value) || 0)),
+                                                            }))
+                                                        }
+                                                        className="w-24"
+                                                    />
+                                                    <span className="text-sm text-muted-foreground">minutes after the trigger (0 = immediate)</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Delivery fee charged to the customer: custom vs live Porter quote */}
+                                <div className="border-t border-orange-100 pt-3">
+                                    <Label className="text-base">Delivery fee charged to customer</Label>
+                                    <p className="text-xs text-muted-foreground mb-2">
+                                        <strong>Custom</strong> uses your own delivery pricing (the distance / fixed rate below). <strong>Third-party price</strong> charges the customer the live bridge quote (Porter / Rapido) for the trip.
+                                    </p>
+                                    <div className="inline-flex rounded-md border bg-white p-0.5">
+                                        {([
+                                            { v: "custom", label: "Custom (your pricing)" },
+                                            { v: "porter", label: "Third-party price" },
+                                        ] as const).map(({ v, label }) => (
+                                            <button
+                                                key={v}
+                                                type="button"
+                                                onClick={() => setDeliveryRules((prev) => ({ ...prev, porter_pricing_mode: v }))}
+                                                className={`rounded px-4 py-1.5 text-sm transition ${
+                                                    (deliveryRules.porter_pricing_mode || "custom") === v
+                                                        ? "bg-orange-500 text-white"
+                                                        : "text-muted-foreground hover:bg-muted"
+                                                }`}
+                                            >
+                                                {label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                                        If no third-party rider is available when a customer orders, the order is <strong>still placed</strong> using your Custom delivery pricing (the distance / fixed rate below), and you&apos;ll be asked to deliver it yourself. Keep that pricing set so the fallback charge is correct.
+                                    </p>
+
+                                    {/* Free near-zone for third-party pricing: within N km the store
+                                        absorbs the courier fare (any order value); beyond it the
+                                        customer pays the live quote. NOT the own-rider hybrid split. */}
+                                    {(deliveryRules.porter_pricing_mode || "custom") === "porter" && (
+                                        <div className="mt-3 border-t border-orange-100 pt-3 space-y-2">
+                                            <Label className="text-sm">Free delivery within (km)</Label>
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                step="0.5"
+                                                className="max-w-[160px]"
+                                                placeholder="e.g. 5"
+                                                value={deliveryRules.porter_free_km ?? ""}
+                                                onChange={(e) =>
+                                                    setDeliveryRules((prev) => ({
+                                                        ...prev,
+                                                        porter_free_km: e.target.value === "" ? undefined : Math.max(0, Number(e.target.value)),
+                                                    }))
+                                                }
+                                            />
+                                            {Number(deliveryRules.porter_free_km ?? 0) > 0 ? (
                                                 <p className="text-xs text-muted-foreground">
-                                                    {minOrder > 0
-                                                        ? `Orders of ${currencySymbol}${minOrder}+ get ${perk} ${where}.`
-                                                        : `All orders get ${perk} ${where}.`}
+                                                    Nearby customers get <strong>free delivery</strong> up to {Number(deliveryRules.porter_free_km)} km — you cover the courier fare. Beyond {Number(deliveryRules.porter_free_km)} km they pay the third-party price. Order value doesn&apos;t matter.
                                                 </p>
-                                            );
-                                        })()}
-                                        {!anyDistance && radius > 0 && maxKm >= radius && (
-                                            <p className="text-xs text-amber-700">This covers your whole delivery area ({radius} km).</p>
+                                            ) : (
+                                                <p className="text-xs text-muted-foreground">
+                                                    0 or blank = customers pay the third-party price at every distance.
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Hybrid booking — the distance ladder. Lives with the
+                                    bridge settings because an instant third-party rider is
+                                    one of the carriers it routes to. */}
+                                <div className="border-t border-orange-100 pt-3">
+                                    <HybridBookingBands
+                                        rules={deliveryRules}
+                                        setRules={setDeliveryRules}
+                                        shiprocketAvailable={shiprocketAvailable}
+                                    />
+                                </div>
+
+                                <div className="border-t border-orange-100 pt-3">
+                                    <Label className="text-base">Provider priority</Label>
+                                    <p className="text-xs text-muted-foreground mb-2">
+                                        Dispatch tries these in order, one at a time, escalating if no rider is found in time. The customer is charged the highest of the available quotes. Use ✕ to remove a provider from the queue; add it back below.
+                                    </p>
+                                    <div className="space-y-1.5">
+                                        {(deliveryRules.delivery_provider_priority || ["porter", "rapido"]).map((prov, i, arr) => (
+                                            <div key={prov} className="flex items-center gap-2 rounded-md border bg-white px-3 py-2 text-sm">
+                                                <span className="w-5 text-center font-semibold text-muted-foreground tabular-nums">{i + 1}</span>
+                                                <span className="flex-1 capitalize">{prov}</span>
+                                                <button
+                                                    type="button"
+                                                    disabled={i === 0}
+                                                    aria-label={`Move ${prov} up`}
+                                                    onClick={() => setDeliveryRules(prev => {
+                                                        const a = [...(prev.delivery_provider_priority || ["porter", "rapido"])];
+                                                        [a[i - 1], a[i]] = [a[i], a[i - 1]];
+                                                        return { ...prev, delivery_provider_priority: a };
+                                                    })}
+                                                    className="rounded px-2 py-0.5 hover:bg-muted disabled:opacity-30"
+                                                >↑</button>
+                                                <button
+                                                    type="button"
+                                                    disabled={i === arr.length - 1}
+                                                    aria-label={`Move ${prov} down`}
+                                                    onClick={() => setDeliveryRules(prev => {
+                                                        const a = [...(prev.delivery_provider_priority || ["porter", "rapido"])];
+                                                        [a[i + 1], a[i]] = [a[i], a[i + 1]];
+                                                        return { ...prev, delivery_provider_priority: a };
+                                                    })}
+                                                    className="rounded px-2 py-0.5 hover:bg-muted disabled:opacity-30"
+                                                >↓</button>
+                                                <button
+                                                    type="button"
+                                                    disabled={arr.length <= 1}
+                                                    aria-label={`Remove ${prov} from queue`}
+                                                    title={arr.length <= 1 ? "Keep at least one provider" : `Remove ${prov}`}
+                                                    onClick={() => setDeliveryRules(prev => {
+                                                        const a = (prev.delivery_provider_priority || ["porter", "rapido"]).filter(x => x !== prov);
+                                                        return { ...prev, delivery_provider_priority: a };
+                                                    })}
+                                                    className="rounded px-2 py-0.5 text-red-500 hover:bg-red-50 disabled:opacity-30"
+                                                >✕</button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    {(() => {
+                                        const active = deliveryRules.delivery_provider_priority || ["porter", "rapido"];
+                                        const removed = (["porter", "rapido"] as const).filter(p => !active.includes(p));
+                                        if (removed.length === 0) return null;
+                                        return (
+                                            <div className="mt-2 flex flex-wrap items-center gap-2">
+                                                <span className="text-xs text-muted-foreground">Add back:</span>
+                                                {removed.map(prov => (
+                                                    <button
+                                                        key={prov}
+                                                        type="button"
+                                                        onClick={() => setDeliveryRules(prev => {
+                                                            const a = [...(prev.delivery_provider_priority || ["porter", "rapido"]), prov];
+                                                            return { ...prev, delivery_provider_priority: a };
+                                                        })}
+                                                        className="rounded-full border border-orange-300 bg-orange-50 px-3 py-1 text-xs capitalize text-orange-700 hover:bg-orange-100"
+                                                    >+ {prov}</button>
+                                                ))}
+                                            </div>
+                                        );
+                                    })()}
+                                </div>
+                            </div>
+                        )}
+
+                        {features?.delivery_agent?.access && features?.delivery_agent?.enabled && (
+                            <div className="rounded-lg border border-blue-200 bg-white p-4 space-y-4">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                        <Wallet className="h-4 w-4 text-blue-600" />
+                                        <Label className="text-base">Adloggs wallet</Label>
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={loadWallet}
+                                        disabled={walletLoading}
+                                        title="Refresh balance"
+                                    >
+                                        {walletLoading ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : (
+                                            <RefreshCw className="h-4 w-4" />
                                         )}
+                                    </Button>
+                                </div>
+
+                                <div className="rounded-md bg-muted/40 p-3">
+                                    {walletLoading ? (
+                                        <div className="text-sm text-muted-foreground flex items-center gap-2">
+                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                            Checking balance…
+                                        </div>
+                                    ) : walletError ? (
+                                        <div className="text-sm text-red-700 flex items-center gap-2">
+                                            <AlertCircle className="h-4 w-4" /> {walletError}
+                                        </div>
+                                    ) : walletEnabled === false ? (
+                                        <div className="text-sm text-amber-700">
+                                            Wallet not enabled on Adloggs for this merchant.
+                                            Contact Adloggs support to enable it.
+                                        </div>
+                                    ) : walletBalance != null ? (
+                                        <div>
+                                            <div className="text-2xl font-semibold">
+                                                {currencySymbol}{walletBalance.toFixed(2)}
+                                            </div>
+                                            <div className="text-xs text-muted-foreground mt-0.5">
+                                                {(userData as Partner)?.adloggs_merchant_id
+                                                    ? `For merchant ${(userData as Partner)?.adloggs_merchant_id}`
+                                                    : "Default partner-account wallet (set a merchant id below for per-restaurant balance)"}
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="text-sm text-muted-foreground">No balance returned.</div>
+                                    )}
+                                </div>
+
+                                {/* Adloggs merchant id is intentionally one-time editable.
+                                    Once set, the input disappears so partners can't change
+                                    it mid-flight — any reassignment must go through us
+                                    (history of orders is tied to the merchant ledger). */}
+                                {!((userData as Partner)?.adloggs_merchant_id) ? (
+                                    <div className="space-y-2">
+                                        <Label className="text-sm">Adloggs merchant id</Label>
+                                        <div className="flex gap-2">
+                                            <Input
+                                                value={adloggsMerchantId}
+                                                onChange={(e) => setAdloggsMerchantId(e.target.value)}
+                                                placeholder="e.g. 236859"
+                                                inputMode="numeric"
+                                                className="font-mono"
+                                            />
+                                            <Button
+                                                type="button"
+                                                onClick={handleSaveMerchantId}
+                                                disabled={savingMerchantId || !adloggsMerchantId.trim()}
+                                            >
+                                                {savingMerchantId ? (
+                                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                                ) : (
+                                                    <Save className="h-4 w-4" />
+                                                )}
+                                            </Button>
+                                        </div>
                                         <p className="text-xs text-muted-foreground">
-                                            On live-quote delivery (Porter/Rapido), your store covers the courier fare for free/reduced orders.
+                                            Issued by Adloggs when your restaurant was onboarded as a separate
+                                            merchant. This can only be set once — contact support to change it
+                                            later.
                                         </p>
                                     </div>
-                                );
-                            })()}
-                        </div>
-                    )}
+                                ) : null}
+                            </div>
+                        )}
 
-                    {deliveryRules.needDeliveryLocation && !liveQuoteCharge && (
-                        <>
+                        {!liveQuoteCharge && (
+                            <div className="flex items-center justify-between">
+                                <div className="space-y-0.5">
+                                    <Label className="text-base">Charge for the return trip</Label>
+                                    <p className="text-sm text-muted-foreground">
+                                        Doubles the delivery charge so a rider who has to ride back is paid
+                                        for both legs — a {currencySymbol}13 fee is billed as {currencySymbol}26.
+                                        Doubles the CHARGE, not the distance. Porter and Rapido quotes are
+                                        their real fare for the real trip, so they are never doubled.
+                                    </p>
+                                </div>
+                                <Switch
+                                    checked={deliveryRules.two_way_charge ?? false}
+                                    onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, two_way_charge: checked }))}
+                                />
+                            </div>
+                        )}
+
+                        {!liveQuoteCharge && (
+                            <div className="flex items-center justify-between">
+                                <div className="space-y-0.5">
+                                    <Label className="text-base">Don&apos;t show delivery charge</Label>
+                                    <p className="text-sm text-muted-foreground">Show &quot;Extra delivery charges apply&quot; note instead of adding delivery charge to bill.</p>
+                                </div>
+                                <Switch
+                                    checked={deliveryRules.hide_delivery_charge ?? false}
+                                    onCheckedChange={(checked) => setDeliveryRules(prev => ({ ...prev, hide_delivery_charge: checked }))}
+                                />
+                            </div>
+                        )}
+
+                        <div className="grid gap-4 md:grid-cols-2">
                             <div className="space-y-2">
-                                <Label>Pricing Type</Label>
+                                <Label>Need Delivery Location?</Label>
                                 <Select
-                                    value={deliveryRules.is_fixed_rate ? "fixed" : "variable"}
-                                    onValueChange={(val) => setDeliveryRules(prev => ({ ...prev, is_fixed_rate: val === "fixed" }))}
+                                    value={deliveryRules.needDeliveryLocation ? "yes" : "no"}
+                                    onValueChange={(val) => setDeliveryRules(prev => ({
+                                        ...prev,
+                                        needDeliveryLocation: val === "yes",
+                                        is_fixed_rate: val === "yes" ? prev.is_fixed_rate : true
+                                    }))}
                                 >
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="fixed">Fixed Rate</SelectItem>
-                                        <SelectItem value="variable">Variable (Distance Based)</SelectItem>
+                                        <SelectItem value="yes">Yes</SelectItem>
+                                        <SelectItem value="no">No</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
 
-                            {deliveryRules.is_fixed_rate ? (
-                                <div className="space-y-2">
-                                    <Label>Fixed Delivery Charge ({currencySymbol})</Label>
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        value={deliveryRate}
-                                        onChange={(e) => setDeliveryRate(Number(e.target.value))}
-                                    />
-                                </div>
-                            ) : (
-                                <div className="space-y-4 border rounded-lg p-4 bg-muted/20">
-                                    <div className="flex items-center justify-between">
-                                        <Label className="text-base font-semibold">Variable Pricing</Label>
-                                        <Select
-                                            value={deliveryRules.delivery_mode || "basic"}
-                                            onValueChange={(val: "basic" | "advanced") => setDeliveryRules(prev => ({
-                                                ...prev,
-                                                delivery_mode: val,
-                                                delivery_ranges: val === "advanced" ? (prev.delivery_ranges?.length ? prev.delivery_ranges : []) : undefined,
-                                                first_km_range: val === "basic" ? (prev.first_km_range || { km: 1, rate: 0 }) : undefined
-                                            }))}
-                                        >
-                                            <SelectTrigger className="w-[180px]">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="basic">Basic (Base + Per KM)</SelectItem>
-                                                <SelectItem value="advanced">Advanced (Ranges)</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-
-                                    {deliveryRules.delivery_mode === "basic" && (
-                                        <div className="grid gap-4 md:grid-cols-2">
-                                            <div className="space-y-2">
-                                                <Label>Base Distance (First X km)</Label>
-                                                <Input
-                                                    type="number"
-                                                    min="0"
-                                                    value={deliveryRules.first_km_range?.km || 0}
-                                                    onChange={(e) => setDeliveryRules(prev => ({
-                                                        ...prev,
-                                                        first_km_range: { ...prev.first_km_range!, km: Number(e.target.value) }
-                                                    }))}
-                                                />
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label>Base Charge ({currencySymbol})</Label>
-                                                <Input
-                                                    type="number"
-                                                    min="0"
-                                                    value={deliveryRules.first_km_range?.rate || 0}
-                                                    onChange={(e) => setDeliveryRules(prev => ({
-                                                        ...prev,
-                                                        first_km_range: { ...prev.first_km_range!, rate: Number(e.target.value) }
-                                                    }))}
-                                                />
-                                            </div>
-                                            <div className="space-y-2 md:col-span-2">
-                                                <Label>Charge Per Additional KM ({currencySymbol})</Label>
-                                                <Input
-                                                    type="number"
-                                                    min="0"
-                                                    value={deliveryRate}
-                                                    onChange={(e) => setDeliveryRate(Number(e.target.value))}
-                                                />
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {deliveryRules.delivery_mode === "advanced" && (
-                                        <div className="space-y-4">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <p className="text-xs text-muted-foreground">
-                                                    Set a charge for each distance band, or start from a ready-made preset.
-                                                </p>
-                                                <Button type="button" variant="secondary" size="sm" onClick={fillDefaultVariablePricing}>
-                                                    Default Variable Pricing
-                                                </Button>
-                                            </div>
-                                            <div className="space-y-2">
-                                                {(deliveryRules.delivery_ranges || []).map((range, idx) => (
-                                                    <div key={idx} className="flex items-end gap-2">
-                                                        <div className="flex-1 space-y-1">
-                                                            <Label className="text-xs">From (km)</Label>
-                                                            <Input type="number" min="0" value={range.from_km} onChange={(e) => updateRange(idx, "from_km", Number(e.target.value))} />
-                                                        </div>
-                                                        <div className="flex-1 space-y-1">
-                                                            <Label className="text-xs">To (km)</Label>
-                                                            <Input type="number" min="0" value={range.to_km} onChange={(e) => updateRange(idx, "to_km", Number(e.target.value))} />
-                                                        </div>
-                                                        <div className="flex-1 space-y-1">
-                                                            <Label className="text-xs">Rate ({currencySymbol})</Label>
-                                                            <Input type="number" min="0" value={range.rate} onChange={(e) => updateRange(idx, "rate", Number(e.target.value))} />
-                                                        </div>
-                                                        <Button variant="ghost" size="icon" className="text-destructive" onClick={() => removeRange(idx)}>
-                                                            <Trash2 className="h-4 w-4" />
-                                                        </Button>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                            <Button type="button" variant="outline" size="sm" onClick={addRange}>
-                                                <Plus className="mr-2 h-4 w-4" /> Add Range
-                                            </Button>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                        </>
-                    )}
-
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-3">
-                            <Label>Delivery Time Window</Label>
-                            <div className="flex items-center gap-2">
-                                <Label htmlFor="delivery-24h" className="text-sm font-normal text-muted-foreground">
-                                    24 hours
-                                </Label>
-                                <Switch
-                                    id="delivery-24h"
-                                    checked={isFullDayWindow(deliveryRules.delivery_time_allowed)}
-                                    onCheckedChange={(on) => setDeliveryRules(prev => ({
-                                        ...prev,
-                                        delivery_time_allowed: on ? { ...FULL_DAY_WINDOW } : { ...DEFAULT_WINDOW }
-                                    }))}
-                                />
-                            </div>
-                        </div>
-                        {isFullDayWindow(deliveryRules.delivery_time_allowed) ? (
-                            <p className="text-sm text-muted-foreground">Delivery orders accepted at any time.</p>
-                        ) : (
-                            <div className="flex items-center gap-3">
-                                <TimePicker
-                                    value={deliveryRules.delivery_time_allowed?.from || "00:00"}
-                                    onChange={(val) => setDeliveryRules(prev => ({
-                                        ...prev,
-                                        delivery_time_allowed: { from: val, to: prev.delivery_time_allowed?.to || "23:59" }
-                                    }))}
-                                />
-                                <span className="text-sm text-muted-foreground">to</span>
-                                <TimePicker
-                                    value={deliveryRules.delivery_time_allowed?.to || "23:59"}
-                                    onChange={(val) => setDeliveryRules(prev => ({
-                                        ...prev,
-                                        delivery_time_allowed: { from: prev.delivery_time_allowed?.from || "00:00", to: val }
-                                    }))}
-                                />
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-3">
-                            <Label>Takeaway Time Window</Label>
-                            <div className="flex items-center gap-2">
-                                <Label htmlFor="takeaway-24h" className="text-sm font-normal text-muted-foreground">
-                                    24 hours
-                                </Label>
-                                <Switch
-                                    id="takeaway-24h"
-                                    checked={isFullDayWindow(deliveryRules.takeaway_time_allowed)}
-                                    onCheckedChange={(on) => setDeliveryRules(prev => ({
-                                        ...prev,
-                                        takeaway_time_allowed: on ? { ...FULL_DAY_WINDOW } : { ...DEFAULT_WINDOW }
-                                    }))}
-                                />
-                            </div>
-                        </div>
-                        {isFullDayWindow(deliveryRules.takeaway_time_allowed) ? (
-                            <p className="text-sm text-muted-foreground">Takeaway orders accepted at any time.</p>
-                        ) : (
-                            <div className="flex items-center gap-3">
-                                <TimePicker
-                                    value={deliveryRules.takeaway_time_allowed?.from || "00:00"}
-                                    onChange={(val) => setDeliveryRules(prev => ({
-                                        ...prev,
-                                        takeaway_time_allowed: { from: val, to: prev.takeaway_time_allowed?.to || "23:59" }
-                                    }))}
-                                />
-                                <span className="text-sm text-muted-foreground">to</span>
-                                <TimePicker
-                                    value={deliveryRules.takeaway_time_allowed?.to || "23:59"}
-                                    onChange={(val) => setDeliveryRules(prev => ({
-                                        ...prev,
-                                        takeaway_time_allowed: { from: prev.takeaway_time_allowed?.from || "00:00", to: val }
-                                    }))}
-                                />
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="space-y-3">
-                        <Label>Packaging Charge</Label>
-                        <div className="flex gap-3 items-start">
-                            <Select
-                                value={deliveryRules.parcel_charge_type || "fixed"}
-                                onValueChange={(val) => setDeliveryRules(prev => ({
-                                    ...prev,
-                                    parcel_charge_type: val as "fixed" | "variable" | "itemwise"
-                                }))}
-                            >
-                                <SelectTrigger className="w-[140px]">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="fixed">Fixed</SelectItem>
-                                    <SelectItem value="variable">Per Item</SelectItem>
-                                    <SelectItem value="itemwise">Item-wise</SelectItem>
-                                </SelectContent>
-                            </Select>
-                            <div className="flex-1">
+                            <div className="space-y-2">
+                                <Label>Delivery Minimum Order Amount ({currencySymbol})</Label>
                                 <Input
                                     type="number"
                                     min="0"
-                                    value={deliveryRules.parcel_charge || 0}
-                                    onChange={(e) => setDeliveryRules(prev => ({
-                                        ...prev,
-                                        parcel_charge: Number(e.target.value)
-                                    }))}
-                                    placeholder="0"
+                                    value={deliveryRules.minimum_order_amount}
+                                    onChange={(e) => setDeliveryRules(prev => ({ ...prev, minimum_order_amount: Number(e.target.value) }))}
                                 />
+                                <p className="text-sm text-muted-foreground">
+                                    Applies to delivery orders only — dine-in and takeaway have no minimum.
+                                </p>
                             </div>
                         </div>
-                        <p className="text-sm text-muted-foreground">
-                            {(deliveryRules.parcel_charge_type || "fixed") === "fixed"
-                                ? `Flat ${currencySymbol}${deliveryRules.parcel_charge || 0} charge added to delivery and takeaway orders.`
-                                : deliveryRules.parcel_charge_type === "itemwise"
-                                    ? `Default ${currencySymbol}${deliveryRules.parcel_charge || 0} per item. Override for specific items below.`
-                                    : `${currencySymbol}${deliveryRules.parcel_charge || 0} per item — total charge = item count × per-item charge.`
-                            }
-                        </p>
-                        {deliveryRules.parcel_charge_type === "itemwise" && (
-                            <ItemwiseParcelCharges
-                                customCharges={deliveryRules.parcel_charge_items || {}}
-                                defaultCharge={deliveryRules.parcel_charge || 0}
-                                currencySymbol={currencySymbol}
-                                onChange={(items) => setDeliveryRules(prev => ({
-                                    ...prev,
-                                    parcel_charge_items: items
-                                }))}
-                            />
+
+                        {deliveryRules.needDeliveryLocation && (
+                            <div className="space-y-2">
+                                <Label>Delivery Radius (km)</Label>
+                                <Input
+                                    type="number"
+                                    min="1"
+                                    value={deliveryRules.delivery_radius}
+                                    onChange={(e) => setDeliveryRules(prev => ({ ...prev, delivery_radius: Number(e.target.value) }))}
+                                />
+                            </div>
                         )}
-                    </div>
-                </CardContent>
-            </Card>
+
+                        {/* FREE / REDUCED DELIVERY — reward bigger orders. Applies to every
+                            delivery pricing source (own riders + Porter/Rapido live quote). */}
+                        {deliveryRules.needDeliveryLocation && (
+                            <div className="rounded-xl border p-4 space-y-4">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div className="space-y-0.5">
+                                        <Label className="text-base">Free / Reduced Delivery</Label>
+                                        <p className="text-sm text-muted-foreground">
+                                            Reward bigger orders. When the cart reaches your target and the customer is within range, waive or reduce their delivery fee. Works with your own riders and Porter/Rapido.
+                                        </p>
+                                    </div>
+                                    <Switch
+                                        checked={!!deliveryRules.free_delivery_enabled}
+                                        onCheckedChange={(val) =>
+                                            setDeliveryRules((prev) => ({
+                                                ...prev,
+                                                free_delivery_enabled: val,
+                                                // Seed a sensible first distance so turning it on is never a
+                                                // no-op (0/blank = feature off).
+                                                free_delivery_max_km:
+                                                    val && !prev.free_delivery_max_km
+                                                        ? Math.max(1, Math.floor(prev.delivery_radius ?? 5))
+                                                        : prev.free_delivery_max_km,
+                                                free_delivery_mode: prev.free_delivery_mode ?? "free",
+                                            }))
+                                        }
+                                    />
+                                </div>
+
+                                {deliveryRules.free_delivery_enabled && (() => {
+                                    const mode = deliveryRules.free_delivery_mode === "reduced" ? "reduced" : "free";
+                                    const anyDistance = !!deliveryRules.free_delivery_any_distance;
+                                    const maxKm = Number(deliveryRules.free_delivery_max_km ?? 0);
+                                    const minOrder = Number(deliveryRules.free_delivery_min_order ?? 0);
+                                    const discount = Number(deliveryRules.free_delivery_discount ?? 0);
+                                    const radius = Number(deliveryRules.delivery_radius ?? 0);
+                                    const segBtn = (active: boolean) =>
+                                        `rounded-lg border px-3 py-2 text-sm font-medium transition ${active ? "border-orange-500 bg-orange-50 text-orange-700" : "border-input bg-white text-muted-foreground hover:bg-muted"}`;
+                                    return (
+                                        <div className="space-y-4 border-t pt-4">
+                                            <div className="space-y-2 max-w-[360px]">
+                                                <Label>Order value to unlock ({currencySymbol})</Label>
+                                                <Input
+                                                    type="number"
+                                                    min="0"
+                                                    placeholder="e.g. 500"
+                                                    value={deliveryRules.free_delivery_min_order ?? ""}
+                                                    onChange={(e) =>
+                                                        setDeliveryRules((prev) => ({
+                                                            ...prev,
+                                                            free_delivery_min_order: e.target.value === "" ? undefined : Number(e.target.value),
+                                                        }))
+                                                    }
+                                                />
+                                                <p className="text-xs text-muted-foreground">Item total at or above this unlocks the perk. Leave 0 for &ldquo;any order&rdquo;.</p>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                <Label>Distance</Label>
+                                                <div className="grid grid-cols-2 gap-2 max-w-[360px]">
+                                                    <button
+                                                        type="button"
+                                                        className={segBtn(!anyDistance)}
+                                                        onClick={() => setDeliveryRules((prev) => ({ ...prev, free_delivery_any_distance: false }))}
+                                                    >
+                                                        Within a distance
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={segBtn(anyDistance)}
+                                                        onClick={() => setDeliveryRules((prev) => ({ ...prev, free_delivery_any_distance: true }))}
+                                                    >
+                                                        Any distance
+                                                    </button>
+                                                </div>
+                                                {anyDistance ? (
+                                                    <p className="text-xs text-muted-foreground">Applies at any distance within your delivery radius — best for rewarding big orders.</p>
+                                                ) : (
+                                                    <div className="space-y-1 pt-1">
+                                                        <Input
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.5"
+                                                            className="max-w-[160px]"
+                                                            placeholder="e.g. 5"
+                                                            value={deliveryRules.free_delivery_max_km ?? ""}
+                                                            onChange={(e) =>
+                                                                setDeliveryRules((prev) => ({
+                                                                    ...prev,
+                                                                    free_delivery_max_km: e.target.value === "" ? undefined : Number(e.target.value),
+                                                                }))
+                                                            }
+                                                        />
+                                                        <p className="text-xs text-muted-foreground">Only for deliveries up to this many km.</p>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                <Label>Benefit</Label>
+                                                <div className="grid grid-cols-2 gap-2 max-w-[360px]">
+                                                    <button
+                                                        type="button"
+                                                        className={segBtn(mode === "free")}
+                                                        onClick={() => setDeliveryRules((prev) => ({ ...prev, free_delivery_mode: "free" }))}
+                                                    >
+                                                        Make it FREE
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={segBtn(mode === "reduced")}
+                                                        onClick={() =>
+                                                            setDeliveryRules((prev) => ({
+                                                                ...prev,
+                                                                free_delivery_mode: "reduced",
+                                                                free_delivery_discount:
+                                                                    prev.free_delivery_discount && prev.free_delivery_discount > 0
+                                                                        ? prev.free_delivery_discount
+                                                                        : 20,
+                                                            }))
+                                                        }
+                                                    >
+                                                        Reduce by amount
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {mode === "reduced" && (
+                                                <div className="space-y-2">
+                                                    <Label>Reduce delivery fee by ({currencySymbol})</Label>
+                                                    <Input
+                                                        type="number"
+                                                        min="0"
+                                                        className="max-w-[160px]"
+                                                        placeholder="e.g. 20"
+                                                        value={deliveryRules.free_delivery_discount ?? ""}
+                                                        onChange={(e) =>
+                                                            setDeliveryRules((prev) => ({
+                                                                ...prev,
+                                                                free_delivery_discount: e.target.value === "" ? undefined : Number(e.target.value),
+                                                            }))
+                                                        }
+                                                    />
+                                                </div>
+                                            )}
+
+                                            {!anyDistance && maxKm <= 0 ? (
+                                                <p className="text-xs text-amber-700">Set a distance, or choose &ldquo;Any distance&rdquo;.</p>
+                                            ) : mode === "reduced" && discount <= 0 ? (
+                                                <p className="text-xs text-amber-700">Enter an amount to reduce the delivery fee by.</p>
+                                            ) : (() => {
+                                                const where = anyDistance ? "at any distance" : `within ${maxKm} km`;
+                                                const perk = mode === "free" ? "free delivery" : `${currencySymbol}${discount} off delivery`;
+                                                return (
+                                                    <p className="text-xs text-muted-foreground">
+                                                        {minOrder > 0
+                                                            ? `Orders of ${currencySymbol}${minOrder}+ get ${perk} ${where}.`
+                                                            : `All orders get ${perk} ${where}.`}
+                                                    </p>
+                                                );
+                                            })()}
+                                            {!anyDistance && radius > 0 && maxKm >= radius && (
+                                                <p className="text-xs text-amber-700">This covers your whole delivery area ({radius} km).</p>
+                                            )}
+                                            <p className="text-xs text-muted-foreground">
+                                                On live-quote delivery (Porter/Rapido), your store covers the courier fare for free/reduced orders.
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
+                            </div>
+                        )}
+
+                        {deliveryRules.needDeliveryLocation && !liveQuoteCharge && (
+                            <>
+                                <div className="space-y-2">
+                                    <Label>Pricing Type</Label>
+                                    <Select
+                                        value={deliveryRules.is_fixed_rate ? "fixed" : "variable"}
+                                        onValueChange={(val) => setDeliveryRules(prev => ({ ...prev, is_fixed_rate: val === "fixed" }))}
+                                    >
+                                        <SelectTrigger>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="fixed">Fixed Rate</SelectItem>
+                                            <SelectItem value="variable">Variable (Distance Based)</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                {deliveryRules.is_fixed_rate ? (
+                                    <div className="space-y-2">
+                                        <Label>Fixed Delivery Charge ({currencySymbol})</Label>
+                                        <Input
+                                            type="number"
+                                            min="0"
+                                            value={deliveryRate}
+                                            onChange={(e) => setDeliveryRate(Number(e.target.value))}
+                                        />
+                                    </div>
+                                ) : (
+                                    <div className="space-y-4 border rounded-lg p-4 bg-muted/20">
+                                        <div className="flex items-center justify-between">
+                                            <Label className="text-base font-semibold">Variable Pricing</Label>
+                                            <Select
+                                                value={deliveryRules.delivery_mode || "basic"}
+                                                onValueChange={(val: "basic" | "advanced") => setDeliveryRules(prev => ({
+                                                    ...prev,
+                                                    delivery_mode: val,
+                                                    delivery_ranges: val === "advanced" ? (prev.delivery_ranges?.length ? prev.delivery_ranges : []) : undefined,
+                                                    first_km_range: val === "basic" ? (prev.first_km_range || { km: 1, rate: 0 }) : undefined
+                                                }))}
+                                            >
+                                                <SelectTrigger className="w-[180px]">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="basic">Basic (Base + Per KM)</SelectItem>
+                                                    <SelectItem value="advanced">Advanced (Ranges)</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+
+                                        {deliveryRules.delivery_mode === "basic" && (
+                                            <div className="grid gap-4 md:grid-cols-2">
+                                                <div className="space-y-2">
+                                                    <Label>Base Distance (First X km)</Label>
+                                                    <Input
+                                                        type="number"
+                                                        min="0"
+                                                        value={deliveryRules.first_km_range?.km || 0}
+                                                        onChange={(e) => setDeliveryRules(prev => ({
+                                                            ...prev,
+                                                            first_km_range: { ...prev.first_km_range!, km: Number(e.target.value) }
+                                                        }))}
+                                                    />
+                                                </div>
+                                                <div className="space-y-2">
+                                                    <Label>Base Charge ({currencySymbol})</Label>
+                                                    <Input
+                                                        type="number"
+                                                        min="0"
+                                                        value={deliveryRules.first_km_range?.rate || 0}
+                                                        onChange={(e) => setDeliveryRules(prev => ({
+                                                            ...prev,
+                                                            first_km_range: { ...prev.first_km_range!, rate: Number(e.target.value) }
+                                                        }))}
+                                                    />
+                                                </div>
+                                                <div className="space-y-2 md:col-span-2">
+                                                    <Label>Charge Per Additional KM ({currencySymbol})</Label>
+                                                    <Input
+                                                        type="number"
+                                                        min="0"
+                                                        value={deliveryRate}
+                                                        onChange={(e) => setDeliveryRate(Number(e.target.value))}
+                                                    />
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {deliveryRules.delivery_mode === "advanced" && (
+                                            <div className="space-y-4">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <p className="text-xs text-muted-foreground">
+                                                        Set a charge for each distance band, or start from a ready-made preset.
+                                                    </p>
+                                                    <Button type="button" variant="secondary" size="sm" onClick={fillDefaultVariablePricing}>
+                                                        Default Variable Pricing
+                                                    </Button>
+                                                </div>
+                                                <div className="space-y-2">
+                                                    {(deliveryRules.delivery_ranges || []).map((range, idx) => (
+                                                        <div key={idx} className="flex items-end gap-2">
+                                                            <div className="flex-1 space-y-1">
+                                                                <Label className="text-xs">From (km)</Label>
+                                                                <Input type="number" min="0" value={range.from_km} onChange={(e) => updateRange(idx, "from_km", Number(e.target.value))} />
+                                                            </div>
+                                                            <div className="flex-1 space-y-1">
+                                                                <Label className="text-xs">To (km)</Label>
+                                                                <Input type="number" min="0" value={range.to_km} onChange={(e) => updateRange(idx, "to_km", Number(e.target.value))} />
+                                                            </div>
+                                                            <div className="flex-1 space-y-1">
+                                                                <Label className="text-xs">Rate ({currencySymbol})</Label>
+                                                                <Input type="number" min="0" value={range.rate} onChange={(e) => updateRange(idx, "rate", Number(e.target.value))} />
+                                                            </div>
+                                                            <Button variant="ghost" size="icon" className="text-destructive" onClick={() => removeRange(idx)}>
+                                                                <Trash2 className="h-4 w-4" />
+                                                            </Button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <Button type="button" variant="outline" size="sm" onClick={addRange}>
+                                                    <Plus className="mr-2 h-4 w-4" /> Add Range
+                                                </Button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </>
+                        )}
+
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                                <Label>Delivery Time Window</Label>
+                                <div className="flex items-center gap-2">
+                                    <Label htmlFor="delivery-24h" className="text-sm font-normal text-muted-foreground">
+                                        24 hours
+                                    </Label>
+                                    <Switch
+                                        id="delivery-24h"
+                                        checked={isFullDayWindow(deliveryRules.delivery_time_allowed)}
+                                        onCheckedChange={(on) => setDeliveryRules(prev => ({
+                                            ...prev,
+                                            delivery_time_allowed: on ? { ...FULL_DAY_WINDOW } : { ...DEFAULT_WINDOW }
+                                        }))}
+                                    />
+                                </div>
+                            </div>
+                            {isFullDayWindow(deliveryRules.delivery_time_allowed) ? (
+                                <p className="text-sm text-muted-foreground">Delivery orders accepted at any time.</p>
+                            ) : (
+                                <div className="flex items-center gap-3">
+                                    <TimePicker
+                                        value={deliveryRules.delivery_time_allowed?.from || "00:00"}
+                                        onChange={(val) => setDeliveryRules(prev => ({
+                                            ...prev,
+                                            delivery_time_allowed: { from: val, to: prev.delivery_time_allowed?.to || "23:59" }
+                                        }))}
+                                    />
+                                    <span className="text-sm text-muted-foreground">to</span>
+                                    <TimePicker
+                                        value={deliveryRules.delivery_time_allowed?.to || "23:59"}
+                                        onChange={(val) => setDeliveryRules(prev => ({
+                                            ...prev,
+                                            delivery_time_allowed: { from: prev.delivery_time_allowed?.from || "00:00", to: val }
+                                        }))}
+                                    />
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                                <Label>Takeaway Time Window</Label>
+                                <div className="flex items-center gap-2">
+                                    <Label htmlFor="takeaway-24h" className="text-sm font-normal text-muted-foreground">
+                                        24 hours
+                                    </Label>
+                                    <Switch
+                                        id="takeaway-24h"
+                                        checked={isFullDayWindow(deliveryRules.takeaway_time_allowed)}
+                                        onCheckedChange={(on) => setDeliveryRules(prev => ({
+                                            ...prev,
+                                            takeaway_time_allowed: on ? { ...FULL_DAY_WINDOW } : { ...DEFAULT_WINDOW }
+                                        }))}
+                                    />
+                                </div>
+                            </div>
+                            {isFullDayWindow(deliveryRules.takeaway_time_allowed) ? (
+                                <p className="text-sm text-muted-foreground">Takeaway orders accepted at any time.</p>
+                            ) : (
+                                <div className="flex items-center gap-3">
+                                    <TimePicker
+                                        value={deliveryRules.takeaway_time_allowed?.from || "00:00"}
+                                        onChange={(val) => setDeliveryRules(prev => ({
+                                            ...prev,
+                                            takeaway_time_allowed: { from: val, to: prev.takeaway_time_allowed?.to || "23:59" }
+                                        }))}
+                                    />
+                                    <span className="text-sm text-muted-foreground">to</span>
+                                    <TimePicker
+                                        value={deliveryRules.takeaway_time_allowed?.to || "23:59"}
+                                        onChange={(val) => setDeliveryRules(prev => ({
+                                            ...prev,
+                                            takeaway_time_allowed: { from: prev.takeaway_time_allowed?.from || "00:00", to: val }
+                                        }))}
+                                    />
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="space-y-3">
+                            <Label>Packaging Charge</Label>
+                            <div className="flex gap-3 items-start">
+                                <Select
+                                    value={deliveryRules.parcel_charge_type || "fixed"}
+                                    onValueChange={(val) => setDeliveryRules(prev => ({
+                                        ...prev,
+                                        parcel_charge_type: val as "fixed" | "variable" | "itemwise"
+                                    }))}
+                                >
+                                    <SelectTrigger className="w-[140px]">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="fixed">Fixed</SelectItem>
+                                        <SelectItem value="variable">Per Item</SelectItem>
+                                        <SelectItem value="itemwise">Item-wise</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <div className="flex-1">
+                                    <Input
+                                        type="number"
+                                        min="0"
+                                        value={deliveryRules.parcel_charge || 0}
+                                        onChange={(e) => setDeliveryRules(prev => ({
+                                            ...prev,
+                                            parcel_charge: Number(e.target.value)
+                                        }))}
+                                        placeholder="0"
+                                    />
+                                </div>
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                                {(deliveryRules.parcel_charge_type || "fixed") === "fixed"
+                                    ? `Flat ${currencySymbol}${deliveryRules.parcel_charge || 0} charge added to delivery and takeaway orders.`
+                                    : deliveryRules.parcel_charge_type === "itemwise"
+                                        ? `Default ${currencySymbol}${deliveryRules.parcel_charge || 0} per item. Override for specific items below.`
+                                        : `${currencySymbol}${deliveryRules.parcel_charge || 0} per item — total charge = item count × per-item charge.`
+                                }
+                            </p>
+                            {deliveryRules.parcel_charge_type === "itemwise" && (
+                                <ItemwiseParcelCharges
+                                    customCharges={deliveryRules.parcel_charge_items || {}}
+                                    defaultCharge={deliveryRules.parcel_charge || 0}
+                                    currencySymbol={currencySymbol}
+                                    onChange={(items) => setDeliveryRules(prev => ({
+                                        ...prev,
+                                        parcel_charge_items: items
+                                    }))}
+                                />
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
+                </>
+            )}
 
             <Card>
                 <CardHeader>

@@ -55,6 +55,7 @@ import { format } from "date-fns";
 import { getDateOnly } from "@/lib/formatDate";
 import { OrderDetails } from "./OrderDetails";
 import { PickupOtpBadge } from "./PickupOtpBadge";
+import { selfCourierPill } from "@/lib/selfCourier";
 import { PaymentMethodChooseV2 } from "./PaymentMethodChooseV2";
 import { PasswordProtectionModal } from "./PasswordProtectionModal";
 import { isCompletedOrderLockEnabled, isCancelledOrderFrozen, isOrderCompleted } from "@/lib/orderStatus";
@@ -504,6 +505,26 @@ export function AdminV2AllOrders() {
                           meta={order.delivery_provider_meta}
                           status={order.status}
                         />
+                        {/* A courier the CUSTOMER booked — the counter needs to
+                            know a stranger is coming without opening the order. */}
+                        {(() => {
+                          const p = selfCourierPill(order as never);
+                          if (!p) return null;
+                          return (
+                            <Badge
+                              variant="outline"
+                              className={
+                                p.tone === "red"
+                                  ? "w-fit border-rose-300 bg-rose-50 text-xs font-semibold text-rose-700"
+                                  : p.tone === "amber"
+                                    ? "w-fit border-orange-300 bg-orange-50 text-xs font-semibold text-orange-800"
+                                    : "w-fit border-gray-300 bg-gray-50 text-xs font-semibold text-gray-600"
+                              }
+                            >
+                              {p.label}
+                            </Badge>
+                          );
+                        })()}
                       </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground font-mono">

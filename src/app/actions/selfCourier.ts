@@ -5,15 +5,13 @@ import { fetchFromHasuraServer } from "@/lib/hasuraServerClient";
 import { sendPartnerPush } from "@/lib/notify/orderPush";
 import {
   MAX_SELF_COURIER_EVENTS,
-  SELF_COURIER_PROVIDER,
   SELF_COURIER_STATE,
   brandLabel,
   brandBySlug,
-  isTakeawayOrder,
   orderHandoverRef,
   parseSelfCourier,
-  readSelfCourierRules,
-  wouldChargeTwiceForDelivery,
+  selfCourierEligibility,
+  type SelfCourierGate,
   type SelfCourierBrandSlug,
   type SelfCourierRecord,
 } from "@/lib/selfCourier";
@@ -109,8 +107,6 @@ function concurrencyWhere(orderId: string, seen: string | null) {
   };
 }
 
-const OFFERABLE_STATUSES = ["food_ready", "ready", "dispatched"];
-
 const clean = (v: unknown, max: number): string | null => {
   const s = String(v ?? "").trim();
   if (!s) return null;
@@ -127,85 +123,16 @@ async function loadOrder(orderId: string) {
   return d?.orders_by_pk ?? null;
 }
 
-/** Feature flags are a CSV string on the partner row; we only need two keys. */
-function dispatchFlagOn(featureFlags: unknown, key: string): boolean {
-  return String(featureFlags ?? "")
-    .split(",")
-    .some((p) => p.trim() === `${key}-true`);
-}
-
 /**
  * Is this order still eligible, judged from a freshly-read row?
  *
- * Mirrors the panel's gate exactly. If the two ever disagree the server wins,
- * and the customer sees a plain message rather than a write that half-succeeds.
+ * The rules themselves live in src/lib/selfCourier.ts so the customer panel
+ * runs the identical gate. This wrapper exists only to unwrap `order.partner`,
+ * which the panel holds separately.
  */
-function eligibility(order: any): { ok: true } | { ok: false; reason: string; message: string } {
+function eligibility(order: any): SelfCourierGate {
   if (!order) return { ok: false, reason: "not_found", message: "We couldn't find that order." };
-
-  const rules = readSelfCourierRules(order.partner ?? {});
-  if (!rules.enabled) {
-    return { ok: false, reason: "disabled", message: "This restaurant hasn't turned this on." };
-  }
-  if (!OFFERABLE_STATUSES.includes(String(order.status))) {
-    return {
-      ok: false,
-      reason: "status",
-      message: "This order isn't ready for collection yet.",
-    };
-  }
-  if (wouldChargeTwiceForDelivery({
-    type: order.type,
-    delivery_address: order.delivery_address,
-    extra_charges: order.extra_charges,
-  })) {
-    return {
-      ok: false,
-      reason: "delivery_fee",
-      message: "You've already paid this restaurant for delivery.",
-    };
-  }
-
-  const existing = parseSelfCourier(order.delivery_provider_meta);
-  const takeaway = isTakeawayOrder({
-    type: order.type,
-    delivery_address: order.delivery_address,
-  });
-  if (!takeaway && !(rules.types === "both" && existing?.stage === "offered")) {
-    return {
-      ok: false,
-      reason: "not_offered",
-      message: "The restaurant hasn't opened this option for this order.",
-    };
-  }
-
-  // One courier story per order. Anything else already arranged wins.
-  if (order.delivery_boy_id || order.delivery_agent) {
-    return { ok: false, reason: "rider_exists", message: "A rider is already assigned to this order." };
-  }
-  const meta = (order.delivery_provider_meta ?? {}) as Record<string, unknown>;
-  if (meta.dispatchId) {
-    return { ok: false, reason: "dispatch_exists", message: "The restaurant is already booking a rider." };
-  }
-  if (order.delivery_provider && order.delivery_provider !== SELF_COURIER_PROVIDER) {
-    return { ok: false, reason: "provider_exists", message: "A courier is already arranged for this order." };
-  }
-  // Writing a non-null delivery_provider_state would permanently block a pending
-  // delayed Porter booking — the dispatch cron claims only null-state rows.
-  if (
-    dispatchFlagOn(order.partner?.feature_flags, "porter_bridge") ||
-    dispatchFlagOn(order.partner?.feature_flags, "delivery_pool")
-  ) {
-    return { ok: false, reason: "auto_dispatch", message: "This restaurant books riders automatically." };
-  }
-  if ((existing?.events?.length ?? 0) >= MAX_SELF_COURIER_EVENTS) {
-    return {
-      ok: false,
-      reason: "too_many",
-      message: "This order has been updated too many times. Please call the restaurant.",
-    };
-  }
-  return { ok: true };
+  return selfCourierEligibility(order, order.partner ?? {});
 }
 
 function nextEvents(
@@ -438,26 +365,11 @@ export async function offerSelfCourier(orderId: string): Promise<Result> {
       (auth.role === "partner" && auth.id === order.partner_id));
   if (!allowed) return fail("forbidden", "Not authorized.");
 
-  const rules = readSelfCourierRules(order.partner ?? {});
-  if (!rules.enabled || rules.types !== "both") {
-    return fail("disabled", "Turn on customer-booked couriers for delivery orders first.");
-  }
-  if (isTakeawayOrder({ type: order.type, delivery_address: order.delivery_address })) {
-    return fail("takeaway", "Pickup orders already offer this automatically.");
-  }
-  if (wouldChargeTwiceForDelivery({
-    type: order.type,
-    delivery_address: order.delivery_address,
-    extra_charges: order.extra_charges,
-  })) {
-    return fail(
-      "delivery_fee",
-      "Refund the delivery charge first — we can't ask the customer to pay twice.",
-    );
-  }
-
-  const existing = parseSelfCourier(order.delivery_provider_meta);
-  if (existing) return fail("already", "This order already offers a courier.");
+  // The identical gate the customer's confirm will run, in offer mode — so the
+  // partner can never open an option that then dead-ends on "the restaurant
+  // books riders automatically" when the customer taps confirm.
+  const elig = selfCourierEligibility(order, order.partner ?? {}, { forOffer: true });
+  if (!elig.ok) return fail(elig.reason, elig.message);
 
   const now = new Date().toISOString();
   const record: SelfCourierRecord = {

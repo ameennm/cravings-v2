@@ -30,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { selfCourierPill } from "@/lib/selfCourier";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { OrderIdShort } from "@/components/ui/OrderIdShort";
 import { CancelOrderDialog } from "@/components/CancelOrderDialog";
@@ -1153,6 +1154,19 @@ export function AdminV3Orders() {
                         ))}
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    {/* A customer-booked courier is not a status the dropdown can
+                        set, so it sits below it rather than inside. The spacing
+                        lives on this wrapper, not the shared cell, so a row with
+                        no courier renders exactly the markup it always did. */}
+                    {(() => {
+                      const p = selfCourierPill(order as never);
+                      if (!p) return null;
+                      return (
+                        <div className="mt-1.5">
+                          <DotPill tone={p.tone}>{p.label}</DotPill>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="px-4 py-3.5 text-right text-[13.5px] font-semibold tracking-[-0.02em] tabular-nums text-zinc-950 dark:text-zinc-50">
@@ -1241,6 +1255,10 @@ export function AdminV3Orders() {
                       : `#${order.id.slice(0, 8)}`}
                   </span>
                   <DotPill tone={meta.tone}>{meta.label}</DotPill>
+                  {(() => {
+                    const p = selfCourierPill(order as never);
+                    return p ? <DotPill tone={p.tone}>{p.label}</DotPill> : null;
+                  })()}
                   <span className="ml-auto text-[11.5px] font-medium text-zinc-400 dark:text-zinc-500">
                     {fmtTz(order.createdAt, tz, "D MMM · hh:mm A")}
                   </span>

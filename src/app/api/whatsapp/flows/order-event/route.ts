@@ -6,6 +6,12 @@ import { runOrderTriggeredFlows } from "@/lib/whatsappFlow/engine";
 import { isWhatsappEnabled } from "@/lib/whatsapp-features";
 import { displayChargeName } from "@/lib/chargeLabel";
 import { customerOrderRef } from "@/lib/customerOrderRef";
+import {
+  buildDropPayload,
+  buildSelfCourierWhatsappBlock,
+  isTakeawayOrder,
+  selfCourierStepsVisible,
+} from "@/lib/selfCourier";
 import { getDispatchTracking } from "@/app/actions/porterBridge";
 
 // Receives the Hasura event trigger on `orders` (INSERT/UPDATE). On a new order
@@ -16,11 +22,15 @@ export const maxDuration = 30;
 const Q_ORDER = `
   query OrderForFlow($id: uuid!) {
     orders_by_pk(id: $id) {
-      id short_id status total_price type table_name phone orderedby partner_id
+      id short_id display_id status total_price type table_name phone orderedby partner_id
       gst_included extra_charges discounts loyalty_redeem_value loyalty_points_redeemed
+      delivery_address delivery_location
       delivery_agent delivery_provider delivery_provider_state delivery_provider_meta
       delivery_boy { name phone }
-      partner { store_name currency country_code }
+      partner {
+        store_name currency country_code
+        location location_details district place_id geo_location phone delivery_rules
+      }
       user { full_name phone }
       order_items { quantity item menu { name price } }
     }
@@ -313,6 +323,41 @@ export async function POST(req: NextRequest) {
       driverDetails += `\n\n🔐 *Delivery OTP:* ${dropOtp}\n_Share this with your rider when they hand over your order._`;
     }
 
+    /**
+     * "This restaurant doesn't deliver — here's how to get a courier."
+     *
+     * Only on `placed`: it is the message the customer keeps, and repeating the
+     * whole thing on every later status would bury the actual status update.
+     * Empty string for every order that is not a customer-courier one, which is
+     * what makes appending it to {{bill}} below safe for every other partner.
+     *
+     * The reference inside is orderHandoverRef — the first 8 chars of the order
+     * UUID — which is the same string customerOrderRef produces for {{order_id}}
+     * and the same one both dashboards show in their "Order ID" column. It has
+     * to match: the customer pastes it into the courier booking and the counter
+     * reads it back off the dashboard.
+     */
+    const selfCourierDetails =
+      fireStatus === "placed" &&
+      // The SAME predicate the card renders on. It used to test only whether the
+      // partner had the feature on, which meant a pickup-only store sent
+      // "this restaurant doesn't deliver — book a courier" on a DELIVERY order
+      // it would never actually offer one for.
+      selfCourierStepsVisible({
+        partner: order.partner,
+        // A takeaway is stored as type "delivery" with no drop address.
+        orderType: isTakeawayOrder(order) ? "takeaway" : order.type,
+      })
+        ? buildSelfCourierWhatsappBlock({
+            partner: order.partner,
+            order: { display_id: order.display_id, id: order.id },
+            drop: buildDropPayload({
+              address: order.delivery_address,
+              deliveryLocation: order.delivery_location,
+            }),
+          })
+        : "";
+
     const variables = {
       store_name: order.partner?.store_name || "",
       // NOT display_id — see customerOrderRef. Every flow message a customer gets
@@ -327,7 +372,12 @@ export async function POST(req: NextRequest) {
       charges: chargeLines.join("\n"),
       discount: discountNum > 0 ? `-${currency}${fmtMoney(discountNum)}` : "",
       total: `${currency}${fmtMoney(totalNum)}`,
-      bill: billLines.join("\n"),
+      // Appended to {{bill}} as well as offered on its own: every order-placed
+      // flow in production renders {{bill}} and none of them know about
+      // {{self_courier_details}} yet, and this is the same trick the drop OTP
+      // uses to ride {{driver_details}} without a per-partner template change.
+      bill: billLines.join("\n") + selfCourierDetails,
+      self_courier_details: selfCourierDetails,
       order_url: orderUrl,
       review_url: reviewUrl,
       driver_name: driverName,

@@ -20,6 +20,7 @@
  */
 
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
 import { carrierLabel, describeBand, hybridBandForDistance } from "@/lib/hybridDelivery";
 import { sendDeliveryStatusWebhook } from "@/app/actions/sendPartnerWebhook";
 import { roadDistanceKm, haversineKm } from "@/lib/roadDistance";
@@ -823,6 +824,21 @@ async function loadPartnerDispatchCfg(
     return { ok: false, message: `hasura: ${(err as Error).message}` };
   }
   if (!p) return { ok: false, message: "partner not found" };
+  /**
+   * Self-courier replaces delivery entirely: the customer books and pays their
+   * own courier, so we neither quote a fare nor spend the partner's money on a
+   * rider. Reported as "not enabled" because that is exactly what it means here,
+   * and every caller already handles that path.
+   *
+   * Placed in the shared config loader so it covers BOTH callers — the checkout
+   * quote and the dispatcher — which in turn covers auto-accept, the delayed
+   * dispatch cron, the order store and the manual book buttons. cancelDispatch
+   * deliberately does NOT come through here, so a dispatch booked before the
+   * partner switched self-courier on can still be called off.
+   */
+  if (selfCourierReplacesDelivery(p)) {
+    return { ok: false, status: 404, message: "customers book their own courier at this store" };
+  }
   const enabled = Boolean(p.feature_flags?.includes("porter_bridge-true"));
   const pickup = extractLatLng(p.geo_location);
   // Base mobile = porter_mobile ?? phone. Each provider may override with its
@@ -1066,6 +1082,24 @@ export async function scheduleDelayedDispatch(
   if (!orderId) return { ok: false, message: "orderId required" };
   const mins = Math.max(0, Math.min(120, Math.round(Number(delayMinutes) || 0)));
   if (mins <= 0) return dispatchViaDeliveryBridge(orderId);
+  // Don't stamp a due-time for a store whose customers book their own courier.
+  // The cron would refuse the booking anyway (loadPartnerDispatchCfg), but the
+  // stamp is also what draws the "booking a rider in N min" countdown in both
+  // dashboards — leaving it promises the partner a rider that is never coming.
+  try {
+    const pr = await fetchFromHasura(
+      `query PartnerRulesForDelay($id: uuid!) {
+         orders_by_pk(id: $id) { partner { delivery_rules } }
+       }`,
+      { id: orderId },
+    );
+    if (selfCourierReplacesDelivery(pr?.orders_by_pk?.partner)) {
+      return { ok: false, status: 404, message: "customers book their own courier at this store" };
+    }
+  } catch {
+    // A read failure here must not block a legitimate delayed dispatch; the
+    // cron re-checks before it books.
+  }
   const due = new Date(Date.now() + mins * 60_000).toISOString();
   try {
     await fetchFromHasura(SET_DISPATCH_DUE_MUTATION, { id: orderId, due });

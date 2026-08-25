@@ -41,6 +41,8 @@ import {
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { OrderIdShort } from "@/components/ui/OrderIdShort";
 import { dispatchDeliveryPool } from "@/app/actions/deliveryPoolDispatch";
+import SelfCourierPartnerCard from "@/components/SelfCourierPartnerCard";
+import { selfCourierReplacesDelivery } from "@/lib/selfCourier";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { displayChargeName } from "@/lib/chargeLabel";
 import { getDiscountAmount } from "@/lib/discountUtils";
@@ -488,6 +490,9 @@ export function OrderDetailView({
   const canBookRider =
     isDelivery &&
     (features.porter_bridge.enabled || features.delivery_pool.enabled) &&
+    // Customers book their own courier at this store — both dispatchers refuse
+    // it, so the button would only ever return an error.
+    !selfCourierReplacesDelivery(partner) &&
     !!order.delivery_location?.coordinates;
 
   /**
@@ -501,6 +506,7 @@ export function OrderDetailView({
     partner?.id,
     isDelivery &&
       features.porter_bridge.enabled &&
+      !selfCourierReplacesDelivery(partner) &&
       order.status !== "completed" &&
       order.status !== "cancelled",
   );
@@ -1251,6 +1257,16 @@ export function OrderDetailView({
                       );
                     })()}
                 </div>
+
+                {/* Customer-booked courier. Above the rider block for the same
+                    reason as the outage banner: when a courier is already coming
+                    there is no rider to look for. Self-gating — renders nothing
+                    unless the partner enabled the feature. */}
+                <SelfCourierPartnerCard
+                  order={order as never}
+                  partner={partner as never}
+                  skin="v3"
+                />
 
                 {/* A dead Porter/Rapido login is invisible everywhere except the
                     settings screen, so the first sign of it used to be orders
