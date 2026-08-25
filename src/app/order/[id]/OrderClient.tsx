@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { formatDate, getDateOnly, formatOrderShortId } from "@/lib/formatDate";
+import { customerOrderRef } from "@/lib/customerOrderRef";
 import { ExtraCharge } from "@/store/posStore";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { displayChargeName } from "@/lib/chargeLabel";
@@ -431,10 +431,10 @@ const OrderClient = () => {
     const discountInfo = (order as any)?.discounts?.[0];
     const discountSavings = discountInfo?.savings || 0;
 
-    const formattedOrderId = order
-        ? formatOrderShortId(order.display_id, order.id, order.createdAt)
-        : "";
-    const idTail = order?.id ? order.id.slice(0, 8) : "";
+    // The customer-facing reference — NEVER the sequential display_id, which
+    // leaks the store's order count ("#14" = the 14th order ever). customerOrderRef
+    // uses short_id, falling back to the first 8 chars of the uuid.
+    const orderRef = order ? customerOrderRef(order as any) : "";
 
     const statusDisplay = getStatusDisplay(order as Order);
     const isCompleted = order?.status === "completed" || order?.status === "cancelled";
@@ -567,7 +567,7 @@ const OrderClient = () => {
             : "";
         const msg = `*🍽️ Order Details 🍽️*
 
-*Order ID:* ${formattedOrderId}
+*Order ID:* ${orderRef}
 ${orderTypeStr}${deliveryLine}${phoneLine}
 *Time:* ${nowTime}
 
@@ -778,10 +778,10 @@ ${itemsText}
                 </button>
                 <div className="min-w-0">
                     <h1 className="font-semibold text-base leading-tight truncate">
-                        {order ? `#${formattedOrderId}` : "Order details"}
+                        Order details
                     </h1>
-                    {idTail && (
-                        <p className="text-[11px] text-gray-500 leading-tight">{idTail}</p>
+                    {orderRef && (
+                        <p className="text-[11px] text-gray-500 font-mono leading-tight">{orderRef}</p>
                     )}
                 </div>
             </div>
@@ -901,35 +901,33 @@ ${itemsText}
                             </div>
                         )}
 
-                        {/* Card: Order header */}
-                        <div className="bg-white rounded-2xl shadow-sm p-4 sm:p-5">
-                            <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0 flex-1">
-                                    <h1 className="text-xl sm:text-2xl font-bold truncate">
-                                        Order #{formattedOrderId}
-                                    </h1>
-                                    {idTail && (
-                                        <p className="text-[11px] text-gray-400 font-mono mt-0.5 truncate">
-                                            {idTail}
+                        {/* Card: Order header — status first, then a big order ID.
+                            No sequential number or date: "#14 · 14 Aug" tells the
+                            customer this is the store's 14th order and dents trust. */}
+                        <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+                            {/* Status banner: the first thing the customer reads,
+                                carried in the status colour. */}
+                            <div className={`px-4 py-3.5 text-center ${statusDisplay.className}`}>
+                                <span className="text-lg sm:text-xl font-extrabold tracking-tight">
+                                    {statusDisplay.text}
+                                </span>
+                            </div>
+                            <div className="p-4 sm:p-5">
+                                <div className="flex items-end justify-between gap-3">
+                                    <div className="min-w-0">
+                                        <p className="text-[11px] uppercase tracking-wide text-gray-500 font-semibold">
+                                            Order ID
                                         </p>
-                                    )}
-                                    <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-                                        {order?.createdAt && formatDate(order?.createdAt)}
-                                    </p>
-                                </div>
-                                <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
-                                    <span
-                                        className={`px-3 py-1 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap ${statusDisplay.className}`}
-                                    >
-                                        {statusDisplay.text}
-                                    </span>
+                                        <p className="mt-0.5 text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-gray-900 truncate">
+                                            {orderRef}
+                                        </p>
+                                    </div>
                                     {isPaid && (
-                                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-green-100 text-green-700 whitespace-nowrap">
+                                        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-green-100 text-green-700 whitespace-nowrap flex-shrink-0">
                                             Paid
                                         </span>
                                     )}
                                 </div>
-                            </div>
                             {order?.status === "pending" && order?.userId && userData?.id === order.userId && (
                                 <button
                                     type="button"
@@ -955,6 +953,7 @@ ${itemsText}
                                     You rated this order {order.review.rating}/5
                                 </div>
                             )}
+                            </div>
                         </div>
 
                         {/* Card: Restaurant */}
@@ -1540,7 +1539,7 @@ ${itemsText}
                     open={cancelOpen}
                     onOpenChange={setCancelOpen}
                     orderId={order.id}
-                    orderShortId={idTail}
+                    orderShortId={orderRef}
                     isPetpooja={!!order.partner?.petpooja_restaurant_id}
                 />
             )}

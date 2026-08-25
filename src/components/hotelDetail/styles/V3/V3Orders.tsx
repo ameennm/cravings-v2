@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { Loader2, ShoppingBag, ChevronLeft, ExternalLink, MessageCircle, CreditCard } from "lucide-react";
 import { useAuthStore, Partner } from "@/store/authStore";
 import { getStatusDisplay } from "@/lib/getStatusDisplay";
+import { customerOrderRef } from "@/lib/customerOrderRef";
 import { getExtraCharge } from "@/lib/getExtraCharge";
 import { getGstAmount } from "@/components/hotelDetail/OrderDrawer";
 import Link from "next/link";
@@ -229,9 +230,11 @@ export default function V3Orders({ hotelId, onClose }: V3OrdersProps) {
                 const hasUpiQr = partnerPaymentInfo?.show_payment_qr && !!partnerPaymentInfo?.upi_id;
                 const whatsappPhone = getWhatsAppNumber();
                 const currency = order.partner?.currency || "₹";
-                const shortId = (order as any).display_id || order.id.slice(0, 4).toUpperCase();
+                // Customer-facing ref, never display_id — that leaks the store's
+                // order count. First 8 chars of the uuid (= short_id).
+                const shortId = customerOrderRef(order as any);
 
-                const whatsappMsg = `*Order #${shortId}*\n${(order.items || []).map((i: any) => `${i.quantity}× ${i.name}`).join("\n")}\n\n*Total: ${currency}${grandTotal.toFixed(0)}*`;
+                const whatsappMsg = `*Order ${shortId}*\n${(order.items || []).map((i: any) => `${i.quantity}× ${i.name}`).join("\n")}\n\n*Total: ${currency}${grandTotal.toFixed(0)}*`;
                 const whatsappLink = whatsappPhone ? `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(whatsappMsg)}` : null;
 
                 return (
@@ -240,7 +243,7 @@ export default function V3Orders({ hotelId, onClose }: V3OrdersProps) {
                     <Link href={`/order/${order.id}`} className="block px-4 pt-4 pb-3">
                       <div className="flex items-center justify-between mb-2.5">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-gray-900">#{shortId}</span>
+                          <span className="text-xs font-bold text-gray-900 font-mono">{shortId}</span>
                           <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${statusDisplay.className}`}>
                             {statusDisplay.text}
                           </span>

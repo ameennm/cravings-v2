@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
-import { formatOrderShortId } from "@/lib/formatDate";
+import { customerOrderRef } from "@/lib/customerOrderRef";
 import {
   Loader2,
   ShoppingBag,
@@ -454,8 +454,8 @@ const CompactOrders = ({ hotelId }: CompactOrdersProps) => {
                 <div className="flex justify-between items-start mb-4">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <h3 className="font-semibold text-lg text-gray-900">
-                        #{formatOrderShortId((order as any).display_id, order.id, order.createdAt)}
+                      <h3 className="font-semibold text-lg text-gray-900 font-mono">
+                        {customerOrderRef(order as any)}
                       </h3>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${statusDisplay.className}`}
