@@ -121,17 +121,29 @@ export async function replySelfCourierAddress(input: {
   // The tap must be for an order at the store whose number received it.
   if (!order?.id || (order.partner_id && order.partner_id !== partnerId)) return false;
 
+  // The reply is the ADDRESS AND NOTHING ELSE — no store name, phone,
+  // coordinates, map link, order ref or header. The customer copies the whole
+  // message and pastes it straight into a courier app's address field, so any
+  // extra line is just something they have to delete first.
   let text = "";
   if (kind === "pickup") {
     const pickup = buildPickupPayload({ partner: order.partner, order: { id: order.id }, includeRef: false });
     if (!pickup.usableAddress) return false;
-    text = `📍 *Pickup address*\n\n${pickup.copyText}`;
-    if (pickup.mapsUrl) text += `\n\n🗺️ ${pickup.mapsUrl}`;
+    text = pickup.lines
+      .filter((l) => l.label === "Address" || l.label === "Landmark")
+      .map((l) => l.value)
+      .join(", ");
+    // A store with only coordinates (no street line) has nothing else routable,
+    // so the coordinates stand in rather than sending an empty message.
+    if (!text) text = pickup.lines.find((l) => l.label === "Coordinates")?.value ?? "";
   } else {
     const drop = buildDropPayload({ address: order.delivery_address, deliveryLocation: order.delivery_location });
     if (!drop) return false;
-    text = `📍 *Drop address*\n\n${drop.copyText}`;
+    // buildDropPayload.text is the street alone (coords only as a last resort) —
+    // exactly the single address line we want, no coordinates appended.
+    text = drop.text;
   }
+  if (!text.trim()) return false;
 
   await dispatch(partnerId, phoneNumberId, to, [{ kind: "text", text }], sendToken);
   return true;
