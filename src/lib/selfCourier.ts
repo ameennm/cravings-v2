@@ -656,8 +656,8 @@ export const SELF_COURIER_SETTING = {
     "Shows pickup customers a panel with your address and links to Uber Parcel, Porter and Rapido. They book and pay the courier themselves. You'll get a push when they do, and the order will show a courier is coming — you still hand the bag over. Menuthere doesn't book or track it.",
   typesLabel: "Offer it on",
   typeOptions: [
-    { value: "takeaway" as const, label: "Pickup orders only" },
-    { value: "both" as const, label: "Pickup, and delivery when you can't deliver" },
+    { value: "takeaway" as const, label: "Takeaway orders" },
+    { value: "both" as const, label: "Takeaway and delivery orders" },
   ],
   providersLabel: "Courier apps to show",
   /** Porter publishes 22 Indian cities; Uber publishes none and Rapido Parcel
