@@ -9,12 +9,19 @@ import { deriveWaHealth, type WaHealth } from "@/lib/whatsapp/health";
 /**
  * Dashboard WhatsApp surface:
  * - Never connected  → prominent "Connect your WhatsApp Business" card.
- * - Connected but token revoked / Meta rejects it (deriveWaHealth "error") or
- *   messaging blocked → RED "reconnect / fix" banner. This case used to fall
- *   through to the amber "verification pending" copy, which told partners to
- *   finish verifying a number that was actually disconnected.
+ * - Connected but token revoked / Meta rejects it (deriveWaHealth "error")
+ *   → RED "reconnect" banner. This case used to fall through to the amber
+ *   "verification pending" copy, which told partners to finish verifying a
+ *   number that was actually disconnected.
  * - Connected but Meta business verification incomplete → amber "verify now" banner.
  * - Connected + healthy → renders nothing (don't clutter the dashboard).
+ *
+ * "blocked" is deliberately NOT surfaced here. Meta reports it for things the
+ * partner cannot fix from this dashboard — a billing/payment-method problem on
+ * the Meta account being the common one — so the banner sat on the dashboard
+ * permanently with a "Fix now" link that led somewhere it could not be fixed.
+ * The level still exists and still drives admin-v3 and the Integrations screen;
+ * this surface just stops nagging about it.
  *
  * `onOpen` deep-links to Settings → Integrations.
  */
@@ -52,12 +59,13 @@ export default function WhatsAppDashboardCard({
     };
   }, [partnerId]);
 
-  // Nothing to nag about: still loading, or connected & healthy.
-  if (!health || health.level === "ok") return null;
+  // Nothing to nag about: still loading, connected & healthy, or blocked (see
+  // the note above — not actionable from this screen).
+  if (!health || health.level === "ok" || health.level === "blocked") return null;
 
-  // Token revoked / messaging blocked — a real problem, shown in RED and clearly
-  // separated from the amber "just needs verification" state.
-  if (health.level === "error" || health.level === "blocked") {
+  // Token revoked — a real problem the partner CAN fix by reconnecting, shown in
+  // RED and clearly separated from the amber "just needs verification" state.
+  if (health.level === "error") {
     return (
       <button
         onClick={onOpen}
