@@ -21,6 +21,33 @@ export const partnerQuery = `
   }
 }`;
 
+/**
+ * Does this owner already have THIS restaurant?
+ *
+ * Keyed on email + store name, not email alone. One owner legitimately runs
+ * several restaurants from one login — martrixstore@gmail.com has Burger Factory
+ * and Biryani Zone, weeks apart, both real and both taking orders — so refusing
+ * a second account per email would break them. What is never legitimate is the
+ * SAME restaurant created twice, which is what a retry produces: identical store
+ * name, seconds apart.
+ *
+ * Case- and whitespace-insensitive on both sides: the same owner retrying may
+ * arrive as "Foo@x.com" one time and "foo@x.com" the next, and store names come
+ * from a Google listing that can differ only in casing.
+ */
+export const partnerByEmailAndStoreQuery = `
+  query GetPartnerByEmailAndStore($email: String!, $store_name: String!) {
+    partners(
+      where: { email: { _ilike: $email }, store_name: { _ilike: $store_name } }
+      limit: 1
+    ) {
+      id
+      username
+      store_name
+      created_at
+    }
+  }`;
+
 export const partnerIdQuery = `
   query GetPartnerById($id: uuid!) {
     partners_by_pk(id: $id) {

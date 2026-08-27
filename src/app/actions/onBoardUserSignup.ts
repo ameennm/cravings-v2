@@ -1,7 +1,7 @@
 "use server";
 
 import { fetchFromHasura } from "@/lib/hasuraClient";
-import { partnerMutation } from "@/api/auth";
+import { partnerMutation, partnerByEmailAndStoreQuery } from "@/api/auth";
 import { addCategory } from "@/api/category";
 import { insertMenuInChunks } from "@/lib/insertMenuInChunks";
 import { setAuthCookie } from "@/app/auth/actions";
@@ -27,6 +27,52 @@ export const onBoardUserSignup = async (
 ) => {
     try {
         const { partner, categories, menu } = data;
+
+        // ── Already signed up? ────────────────────────────────────────────
+        //
+        // This action is the single insert point for both self-serve paths, and
+        // neither of them checked. quickSignupFromGoogle spends 10-30s fetching
+        // the Google listing, downloading photos, uploading to S3 and extracting
+        // the menu BEFORE anything is created, so a person who thinks it has
+        // hung — or refreshes, or opens a second tab — runs the whole thing
+        // again. generateUniqueUsername then quietly suffixes the username, so
+        // the one constraint that could have blocked the retry sidestepped
+        // itself and a second live restaurant appeared. Ten owners hit this;
+        // one produced three copies 11 seconds apart.
+        //
+        // Keyed on email + STORE NAME rather than email alone, because one owner
+        // running several restaurants from one login is legitimate and does
+        // happen. Only the same restaurant twice is the bug.
+        //
+        // Throws rather than returning the existing partner: this is a
+        // "use server" action, i.e. a public RPC, and it sets an auth cookie.
+        // Handing back an account because the caller named its email would be
+        // account takeover.
+        const email = String(partner?.email ?? "").trim();
+        const storeName = String(partner?.store_name ?? "").trim();
+        // _ilike gives case-insensitivity but also treats % and _ as wildcards,
+        // and underscores are ordinary in an email address — unescaped,
+        // "a_b@x.com" would match "axb@x.com" and refuse a signup that has
+        // nothing to do with it. Escape them so the match is exact-but-case-blind.
+        const escLike = (v: string) => v.replace(/([\\%_])/g, "\\$1");
+        if (email && storeName) {
+            try {
+                const existing: any = await fetchFromHasura(partnerByEmailAndStoreQuery, {
+                    email: escLike(email),
+                    store_name: escLike(storeName),
+                });
+                if (existing?.partners?.length) {
+                    throw new Error(
+                        `An account for "${storeName}" already exists with this email. Sign in instead.`,
+                    );
+                }
+            } catch (e) {
+                // Only swallow LOOKUP failures — never the duplicate error above,
+                // or the guard would be defeated by its own error handling.
+                if (e instanceof Error && e.message.includes("already exists")) throw e;
+                console.warn("[onboard] duplicate check failed, continuing:", e);
+            }
+        }
 
         // 1. Create Partner
         // We assume the partner object structure matches what Hasura expects for partners_insert_input
