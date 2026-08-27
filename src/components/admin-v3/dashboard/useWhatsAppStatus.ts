@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuthStore } from "@/store/authStore";
+import { deriveWaHealth, type WaHealthResponse } from "@/lib/whatsapp/health";
 import type { WhatsAppStatus } from "./RightRail";
 
 /**
@@ -37,15 +38,31 @@ export function useWhatsAppStatus() {
 
       let flowsActive = 0;
       let flowsTotal = 0;
+      // A DB row means a number was linked, NOT that it still works. Ask Meta
+      // (via /meta/health) whether the token is still valid and messaging is
+      // allowed, so a revoked/expired number surfaces as "disconnected" instead
+      // of a green "Live" pill. Health is best-effort: if the probe fails we
+      // pass null and deriveWaHealth leaves the channel as connected-unknown
+      // rather than crying wolf.
+      let health: WaHealthResponse | null = null;
       if (connected) {
-        try {
-          const flowsRes = await fetch(`/api/whatsapp/flows?partnerId=${partnerId}`);
-          const flowsJson = flowsRes.ok ? await flowsRes.json() : null;
-          const flows: any[] = Array.isArray(flowsJson?.flows) ? flowsJson.flows : [];
+        const [flowsResult, healthResult] = await Promise.allSettled([
+          fetch(`/api/whatsapp/flows?partnerId=${partnerId}`).then((r) =>
+            r.ok ? r.json() : null,
+          ),
+          fetch(`/api/whatsapp/meta/health?partnerId=${partnerId}`).then((r) =>
+            r.ok ? r.json() : null,
+          ),
+        ]);
+        if (flowsResult.status === "fulfilled") {
+          const flows: any[] = Array.isArray(flowsResult.value?.flows)
+            ? flowsResult.value.flows
+            : [];
           flowsTotal = flows.length;
           flowsActive = flows.filter((f) => !!f?.enabled).length;
-        } catch {
-          // Flow counts are decoration; a connected channel is still connected.
+        }
+        if (healthResult.status === "fulfilled") {
+          health = healthResult.value ?? null;
         }
       }
 
@@ -54,10 +71,11 @@ export function useWhatsAppStatus() {
         displayPhone: statusJson?.display_phone ?? null,
         flowsActive,
         flowsTotal,
+        health: deriveWaHealth(connected, health),
       });
     } catch (e) {
       console.error("useWhatsAppStatus failed:", e);
-      setStatus({ connected: false });
+      setStatus({ connected: false, health: deriveWaHealth(false, null) });
     } finally {
       setLoading(false);
     }

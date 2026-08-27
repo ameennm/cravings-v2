@@ -4,13 +4,17 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight, ExternalLink } from "lucide-react";
 import { FaWhatsapp } from "react-icons/fa";
 
-type WaState = "loading" | "disconnected" | "unverified" | "verified";
+import { deriveWaHealth, type WaHealth } from "@/lib/whatsapp/health";
 
 /**
  * Dashboard WhatsApp surface:
- * - Not connected  → prominent "Connect your WhatsApp Business" card.
+ * - Never connected  → prominent "Connect your WhatsApp Business" card.
+ * - Connected but token revoked / Meta rejects it (deriveWaHealth "error") or
+ *   messaging blocked → RED "reconnect / fix" banner. This case used to fall
+ *   through to the amber "verification pending" copy, which told partners to
+ *   finish verifying a number that was actually disconnected.
  * - Connected but Meta business verification incomplete → amber "verify now" banner.
- * - Connected + verified → renders nothing (don't clutter the dashboard).
+ * - Connected + healthy → renders nothing (don't clutter the dashboard).
  *
  * `onOpen` deep-links to Settings → Integrations.
  */
@@ -21,7 +25,7 @@ export default function WhatsAppDashboardCard({
   partnerId?: string;
   onOpen: () => void;
 }) {
-  const [state, setState] = useState<WaState>("loading");
+  const [health, setHealth] = useState<WaHealth | null>(null);
 
   useEffect(() => {
     if (!partnerId) return;
@@ -30,16 +34,17 @@ export default function WhatsAppDashboardCard({
       try {
         const sRes = await fetch(`/api/whatsapp/meta/status?partnerId=${partnerId}`);
         const s = await sRes.json();
-        if (!s?.connected) {
-          if (!cancelled) setState("disconnected");
-          return;
+        const connected = !!s?.connected;
+        // Only ask Meta for health once a number is actually linked — there is
+        // nothing to be healthy or unhealthy about otherwise.
+        let h = null;
+        if (connected) {
+          const hRes = await fetch(`/api/whatsapp/meta/health?partnerId=${partnerId}`);
+          h = hRes.ok ? await hRes.json() : null;
         }
-        const hRes = await fetch(`/api/whatsapp/meta/health?partnerId=${partnerId}`);
-        const h = await hRes.json();
-        if (cancelled) return;
-        setState(h?.businessVerified && !h?.verificationIssue ? "verified" : "unverified");
+        if (!cancelled) setHealth(deriveWaHealth(connected, h));
       } catch {
-        if (!cancelled) setState("disconnected");
+        if (!cancelled) setHealth(deriveWaHealth(false, null));
       }
     })();
     return () => {
@@ -47,9 +52,37 @@ export default function WhatsAppDashboardCard({
     };
   }, [partnerId]);
 
-  if (state === "loading" || state === "verified") return null;
+  // Nothing to nag about: still loading, or connected & healthy.
+  if (!health || health.level === "ok") return null;
 
-  if (state === "unverified") {
+  // Token revoked / messaging blocked — a real problem, shown in RED and clearly
+  // separated from the amber "just needs verification" state.
+  if (health.level === "error" || health.level === "blocked") {
+    return (
+      <button
+        onClick={onOpen}
+        className="flex w-full items-start gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 text-left transition hover:shadow-md dark:border-red-900/40 dark:bg-red-950/40"
+      >
+        <div className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-200 text-red-900 dark:bg-red-900 dark:text-red-200">
+          <AlertTriangle className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-sm font-bold text-red-900 dark:text-red-100">
+            <FaWhatsapp className="h-4 w-4 text-emerald-600" />
+            {health.title}
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-red-900/80 dark:text-red-200/80">
+            {health.detail}
+          </p>
+          <span className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-red-900 underline underline-offset-2 dark:text-red-100">
+            {health.cta} now <ExternalLink className="h-3 w-3" />
+          </span>
+        </div>
+      </button>
+    );
+  }
+
+  if (health.level === "unverified") {
     return (
       <button
         onClick={onOpen}

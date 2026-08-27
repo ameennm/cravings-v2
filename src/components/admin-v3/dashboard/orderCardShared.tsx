@@ -259,12 +259,16 @@ export function OrderCard({
   }
 
   return (
-    /* shrink-0 is load-bearing, not cosmetic. These cards are flex items in a
-       height-constrained column, and `overflow-hidden` waives the automatic
-       minimum size that would normally stop a flex item shrinking below its
-       content. Without shrink-0 the whole queue squeezes to fit, every card
-       clips to its header, and the items and action buttons silently vanish. */
-    <div className="flex h-full shrink-0 flex-col overflow-hidden rounded-[10px] border border-zinc-200 dark:border-zinc-800">
+    /* No h-full / shrink-0 here. These cards are GRID cells now (the panel's
+       container is `grid`, not a flex column), so `shrink-0` — a flex-only
+       property — did nothing, while `h-full` forced a percentage height that,
+       together with `overflow-hidden` waiving the card's automatic min-size, let
+       the card render SHORTER than its content and clip the action buttons off
+       the bottom. Sizing to content instead lets the grid's default
+       `align-items: stretch` equalise a row by GROWING shorter cards up to the
+       tallest card's full height — never shrinking one below its own content —
+       so every card shows its buttons in full and the panel scrolls as a whole. */
+    <div className="flex flex-col overflow-hidden rounded-[10px] border border-zinc-200 dark:border-zinc-800">
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-zinc-100 bg-zinc-50 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-800/50">
         <span className="text-[13px] font-semibold leading-none text-zinc-950 dark:text-zinc-50">
           {orderNumber(order)}

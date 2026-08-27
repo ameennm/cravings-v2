@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { Partner, useAuthStore } from "@/store/authStore";
+import type { WaHealth, WaHealthLevel } from "@/lib/whatsapp/health";
 import { useV3Navigate } from "../useV3Navigate";
 import { useSubscriptionGate } from "@/hooks/useSubscriptionGate";
 import { AdminV3Button, MiniProgress, V3Card } from "../ui/primitives";
@@ -166,50 +167,94 @@ export type WhatsAppStatus = {
   displayPhone?: string | null;
   flowsActive?: number;
   flowsTotal?: number;
+  /** Meta-verified health (see deriveWaHealth). Absent on older/partial fetches. */
+  health?: WaHealth;
+};
+
+/** Palette per attention level — the pill, the icon and the dot all read from it. */
+const LEVEL_STYLES: Record<
+  WaHealthLevel,
+  { pill: string; dot: string; icon: string; label: string }
+> = {
+  ok: {
+    pill: "border-green-200 dark:border-green-900 bg-green-50 dark:bg-green-950 text-green-700 dark:text-green-400",
+    dot: "bg-green-600",
+    icon: "text-green-600 dark:text-green-400",
+    label: "Live",
+  },
+  unverified: {
+    pill: "border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-400",
+    dot: "bg-amber-500",
+    icon: "text-amber-600 dark:text-amber-400",
+    label: "Verify",
+  },
+  blocked: {
+    pill: "border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-400",
+    dot: "bg-red-600",
+    icon: "text-red-600 dark:text-red-400",
+    label: "Blocked",
+  },
+  error: {
+    pill: "border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-400",
+    dot: "bg-red-600",
+    icon: "text-red-600 dark:text-red-400",
+    label: "Disconnected",
+  },
+  disconnected: {
+    pill: "border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400",
+    dot: "bg-zinc-400 dark:bg-zinc-500",
+    icon: "text-zinc-400 dark:text-zinc-500",
+    label: "Not connected",
+  },
 };
 
 export function WhatsAppChannelCard({ status }: { status: WhatsAppStatus | null }) {
   const connected = !!status?.connected;
   const navigate = useV3Navigate();
 
+  // Fall back to the old connected/disconnected split when health hasn't loaded
+  // yet, so the card never renders blank on first paint.
+  const health: WaHealth =
+    status?.health ??
+    ({
+      level: connected ? "ok" : "disconnected",
+      needsAttention: !connected,
+      title: connected ? "WhatsApp connected" : "WhatsApp not connected",
+      detail: "",
+      cta: connected ? "Manage" : "Connect",
+    } as WaHealth);
+  const style = LEVEL_STYLES[health.level];
+  const healthy = health.level === "ok";
+
   return (
     <V3Card className="p-[18px]">
       {/* nowrap on the title, wrap on the row: the rail is 260px, and without
-          this the title split to "WhatsApp / channel". With the pill now only
-          rendered when connected, the row normally holds one line. */}
+          this the title split to "WhatsApp / channel". */}
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
-        <MessageSquare
-          size={17}
-          strokeWidth={1.8}
-          className={connected ? "shrink-0 text-green-600 dark:text-green-400" : "shrink-0 text-zinc-400 dark:text-zinc-500"}
-        />
+        <MessageSquare size={17} strokeWidth={1.8} className={`shrink-0 ${style.icon}`} />
         <span className="whitespace-nowrap text-[13.5px] font-bold leading-none text-zinc-950 dark:text-zinc-50">
           WhatsApp channel
         </span>
-        {/* Only for the CONNECTED state. "Not connected" repeated what the
-            body copy and the "Connect WhatsApp" action already say, and in the
-            260px rail it wrapped onto its own line. */}
-        {connected && (
+        {/* A status pill for every state EXCEPT the never-connected one, where
+            "Not connected" only repeats the body copy and the Connect action.
+            The old card showed a green "Live" pill off nothing but a DB row —
+            now the pill (Live / Verify / Blocked / Disconnected) reflects what
+            Meta actually reports, so a dead number can't read as live. */}
+        {health.level !== "disconnected" && (
           <span
             className={[
               "ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-[9px] py-[3px] text-[11px] font-semibold leading-none",
-                "border-green-200 dark:border-green-900 bg-green-50 dark:bg-green-950 text-green-700 dark:text-green-400",
+              style.pill,
             ].join(" ")}
           >
-            <span
-              className={[
-                "h-1.5 w-1.5 rounded-full",
-                "shrink-0",
-                connected ? "bg-green-600" : "bg-zinc-400 dark:bg-zinc-500",
-              ].join(" ")}
-            />
-            {"Live"}
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${style.dot}`} />
+            {style.label}
           </span>
         )}
       </div>
 
       <div className="mt-2.5 text-xs font-normal leading-normal text-zinc-500 dark:text-zinc-400">
-        {connected
+        {healthy
           ? [
               status?.displayPhone ? `Connected to ${status.displayPhone}.` : "Connected.",
               status?.flowsTotal
@@ -218,7 +263,7 @@ export function WhatsAppChannelCard({ status }: { status: WhatsAppStatus | null 
             ]
               .filter(Boolean)
               .join(" ")
-          : "Link your WhatsApp Business number to take orders and send live updates on chat."}
+          : health.detail}
       </div>
 
       <button
@@ -226,7 +271,9 @@ export function WhatsAppChannelCard({ status }: { status: WhatsAppStatus | null 
         onClick={() => navigate("WhatsApp")}
         className="mt-3 flex items-center gap-1.5 text-[12.5px] font-bold leading-none text-zinc-900 dark:text-zinc-100 hover:text-zinc-600 dark:hover:text-zinc-300"
       >
-        {connected ? "Manage flows" : "Connect WhatsApp"}
+        {/* Healthy → the everyday "Manage flows". Anything else → the fix verb
+            (Reconnect / Fix / Verify / Connect) so the action matches the problem. */}
+        {healthy ? "Manage flows" : health.level === "disconnected" ? "Connect WhatsApp" : `${health.cta} WhatsApp`}
         <ChevronRight size={13} strokeWidth={2.2} />
       </button>
     </V3Card>

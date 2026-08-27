@@ -751,7 +751,18 @@ function executeForward(
       }
       case "condition": {
         const handle = evaluateCondition(node, state.variables, lastReply);
-        nodeId = firstEdgeTarget(graph, node.id, handle);
+        // A condition's resolved handle (a matched rule's handle, or the node's
+        // defaultHandle) MUST name an outgoing edge. The flow builder can leave
+        // these out of sync — e.g. defaultHandle "h_open" while the actual
+        // default edge is labelled "else" — and when that happens the exact
+        // lookup returns null, the walk stops, and the customer gets no reply at
+        // all (the run just completes at step 1). Fall back to an "else" edge,
+        // then to ANY outgoing edge, so a builder naming mismatch degrades to
+        // "take the default path" instead of silently swallowing the message.
+        nodeId =
+          firstEdgeTarget(graph, node.id, handle) ??
+          firstEdgeTarget(graph, node.id, "else") ??
+          firstEdgeTarget(graph, node.id);
         break;
       }
       case "jump":
