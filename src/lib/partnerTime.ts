@@ -113,3 +113,26 @@ export function localDateInTz(iso: string, tz?: string | null): string | null {
   if (!d.isValid()) return null;
   return d.tz(safeTz(tz)).format("YYYY-MM-DD");
 }
+
+/**
+ * Format an instant for DISPLAY in the partner's timezone.
+ *
+ * The counterpart to the range helpers above: those bucket queries by the
+ * partner's clock, this renders a single timestamp by it. Use it instead of
+ * date-fns `format(new Date(iso), ...)`, which silently renders in whatever
+ * timezone the BROWSER happens to be in — so an owner opening the dashboard
+ * from Dubai saw their Kerala kitchen's orders stamped 1.5 hours early.
+ *
+ * `pattern` is a dayjs format string: "D MMM", "hh:mm A", "D MMM · hh:mm A".
+ * Note dayjs "A" is AM/PM where date-fns spells the same thing "a".
+ */
+export function fmtTz(
+  iso: string | null | undefined,
+  tz: string | null | undefined,
+  pattern: string,
+): string {
+  if (!iso) return "";
+  const d = dayjs(iso);
+  if (!d.isValid()) return "";
+  return d.tz(safeTz(tz)).format(pattern);
+}

@@ -57,6 +57,7 @@ import { OrderStatusDisplay, toStatusDisplayFormat } from "@/lib/statusHistory";
 import { OrderDetails } from "./OrderDetails";
 import { PickupOtpBadge } from "./PickupOtpBadge";
 import { getDateOnly } from "@/lib/formatDate";
+import { fmtTz } from "@/lib/partnerTime";
 import { useAdminStore } from "@/store/adminStore";
 import { AdminV2AllOrders } from "./AdminV2AllOrders";
 import { PaymentMethodChooseV2 } from "./PaymentMethodChooseV2";
@@ -279,6 +280,9 @@ export function AdminV2Orders() {
 
   // Partner's configured slot ranges, used to show a booked slot as "from – to".
   const prebookCfg = parsePrebookingSettings((userData as any)?.prebooking_settings);
+  // Order times render in the RESTAURANT's timezone, matching admin-v3.
+  // `partners.timezone` is a real column the Partner interface does not declare.
+  const tz = (userData as any)?.timezone as string | undefined;
 
   // Actionable prebookings for today → +30 days, straight from the dedicated
   // subscription. The query already drops terminal statuses; the extra guard
@@ -1096,11 +1100,20 @@ export function AdminV2Orders() {
                       >
                     <TableCell className="font-medium">
                       <div className="flex flex-col gap-1">
-                        {hasInvoiceNo(order.display_id) ? (
-                          <div className="flex w-fit flex-col items-start gap-0.5">
-                            {/* Drafts carry their own "D3" number, not an
-                                invoice number — tinted so the two sequences are
-                                never read as the same run. */}
+                        {/* Number beside the timestamp, the way admin-v3 lays
+                            it out: date on top in foreground weight, time under
+                            it in muted — one glance gives you both.
+
+                            The timestamp sits OUTSIDE the invoice-number check
+                            now. It used to live inside it, so an order with no
+                            invoice number showed its id and no date or time at
+                            all, while v3 showed the clock for every order and
+                            only fell back to a dash for the number. */}
+                        <div className="flex w-fit items-center gap-2">
+                          {hasInvoiceNo(order.display_id) ? (
+                            /* Drafts carry their own "D3" number, not an
+                               invoice number — tinted so the two sequences are
+                               never read as the same run. */
                             <Badge
                               className={
                                 isDraftInvoiceNo(order.display_id)
@@ -1110,16 +1123,18 @@ export function AdminV2Orders() {
                             >
                               {order.display_id}
                             </Badge>
-                            <span className="whitespace-nowrap text-xs text-muted-foreground">
-                              {format(new Date(order.createdAt), "d MMM")}
-                            </span>
-                            <span className="whitespace-nowrap text-xs text-muted-foreground">
-                              {format(new Date(order.createdAt), "hh:mm a")}
-                            </span>
+                          ) : (
+                            <OrderIdShort id={order.id} />
+                          )}
+                          <div className="min-w-0 leading-[1.3]">
+                            <div className="whitespace-nowrap text-[12.5px] font-medium text-foreground">
+                              {fmtTz(order.createdAt, tz, "D MMM")}
+                            </div>
+                            <div className="whitespace-nowrap text-[11.5px] font-medium text-muted-foreground">
+                              {fmtTz(order.createdAt, tz, "hh:mm A")}
+                            </div>
                           </div>
-                        ) : (
-                          <OrderIdShort id={order.id} />
-                        )}
+                        </div>
                         <PickupOtpBadge
                           meta={order.delivery_provider_meta}
                           status={order.status}
@@ -1397,7 +1412,7 @@ export function AdminV2Orders() {
                     <div className="flex justify-between items-center">
                       <div className="flex items-center gap-2">
                         <Clock className="h-4 w-4 text-muted-foreground" />
-                        <span>{format(new Date(order.createdAt), "hh:mm a")}</span>
+                        <span>{fmtTz(order.createdAt, tz, "hh:mm A")}</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <CreditCard className="h-4 w-4 text-muted-foreground" />

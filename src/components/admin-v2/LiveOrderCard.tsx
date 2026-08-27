@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
-import { format } from "date-fns";
 import type { Order } from "@/store/orderStore";
+import { useAuthStore } from "@/store/authStore";
+import { fmtTz } from "@/lib/partnerTime";
 
 /**
  * Petpooja-style live order card shown on the dashboard. The dark header carries
@@ -61,6 +62,11 @@ export function LiveOrderCard({
   onCancel: () => void;
   onAdvance: (nextStatus: string) => void;
 }) {
+  // Restaurant clock, not the viewer's browser — matches admin-v3 and the
+  // orders list, so one order never shows two different times.
+  const tz = (useAuthStore((st) => st.userData) as any)?.timezone as
+    | string
+    | undefined;
   const next = nextStep(order);
   const badge = STATUS_BADGE[order.status];
   const orderNo =
@@ -93,7 +99,7 @@ export function LiveOrderCard({
           {location}
         </span>
         <span className="rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
-          {format(new Date(order.createdAt), "hh:mm a")}
+          {fmtTz(order.createdAt, tz, "hh:mm A")}
         </span>
         <span className="text-[15px] font-bold tabular-nums">
           {currency}

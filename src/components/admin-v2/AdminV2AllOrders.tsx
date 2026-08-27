@@ -53,6 +53,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { format } from "date-fns";
 import { getDateOnly } from "@/lib/formatDate";
+import { fmtTz } from "@/lib/partnerTime";
 import { OrderDetails } from "./OrderDetails";
 import { PickupOtpBadge } from "./PickupOtpBadge";
 import { selfCourierPill } from "@/lib/selfCourier";
@@ -77,6 +78,8 @@ export function AdminV2AllOrders() {
   const { setEditOrderModalOpen, setOrder } = usePOSStore();
   const { userData } = useAuthStore();
   const prebookCfg = parsePrebookingSettings((userData as any)?.prebooking_settings);
+  // Order times render in the RESTAURANT's timezone, matching admin-v3.
+  const tz = (userData as any)?.timezone as string | undefined;
   const [loading, setLoading] = useState(true);
   const [orderType, setOrderType] = useState<string>("all");
   const [orders, setOrders] = useState<Order[]>([]);
@@ -486,21 +489,28 @@ export function AdminV2AllOrders() {
                   >
                     <TableCell className="font-medium">
                       <div className="flex flex-col gap-1">
-                        {hasInvoiceNo(order.display_id) ? (
-                          <div className="flex w-fit flex-col items-start gap-0.5">
+                        {/* Number beside the timestamp, matching admin-v3 and
+                            the live Orders screen. The timestamp sits OUTSIDE
+                            the invoice-number check: it used to be inside it,
+                            so an order without an invoice number showed no date
+                            or time at all. */}
+                        <div className="flex w-fit items-center gap-2">
+                          {hasInvoiceNo(order.display_id) ? (
                             <Badge className="bg-orange-100 px-2 py-0.5 text-sm font-bold text-orange-800 hover:bg-orange-100">
                               {order.display_id}
                             </Badge>
-                            <span className="whitespace-nowrap text-xs text-muted-foreground">
-                              {format(new Date(order.createdAt), "d MMM")}
-                            </span>
-                            <span className="whitespace-nowrap text-xs text-muted-foreground">
-                              {format(new Date(order.createdAt), "hh:mm a")}
-                            </span>
+                          ) : (
+                            <OrderIdShort id={order.id} />
+                          )}
+                          <div className="min-w-0 leading-[1.3]">
+                            <div className="whitespace-nowrap text-[12.5px] font-medium text-foreground">
+                              {fmtTz(order.createdAt, tz, "D MMM")}
+                            </div>
+                            <div className="whitespace-nowrap text-[11.5px] font-medium text-muted-foreground">
+                              {fmtTz(order.createdAt, tz, "hh:mm A")}
+                            </div>
                           </div>
-                        ) : (
-                          <OrderIdShort id={order.id} />
-                        )}
+                        </div>
                         <PickupOtpBadge
                           meta={order.delivery_provider_meta}
                           status={order.status}
@@ -754,7 +764,7 @@ export function AdminV2AllOrders() {
                     <div className="flex items-center gap-2">
                       <Clock className="h-4 w-4 text-muted-foreground" />
                       <span>
-                        {format(new Date(order.createdAt), "hh:mm a")}
+                        {fmtTz(order.createdAt, tz, "hh:mm A")}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-1">

@@ -21,6 +21,7 @@ import {
     TableRow,
 } from "@/components/ui/table";
 import { format } from "date-fns";
+import { fmtTz } from "@/lib/partnerTime";
 import { Order } from "@/store/orderStore";
 import { Partner, useAuthStore } from "@/store/authStore";
 import {
@@ -267,6 +268,8 @@ const getPrebookUrgency = (
 export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChange }: OrderDetailsProps) {
     const { userData } = useAuthStore();
     const prebookCfg = parsePrebookingSettings((userData as any)?.prebooking_settings);
+    // Restaurant clock, not the viewer's browser — matches admin-v3.
+    const tz = (userData as any)?.timezone as string | undefined;
     const { updateOrderStatus, updateOrderPaymentMethod } = useOrderStore();
     const { setOrders: setPagedOrders, orders: pagedOrders } = useOrderSubscriptionStore();
 
@@ -520,7 +523,7 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                             </Badge>
                         </div>
                         <p className="text-muted-foreground">
-                            {format(new Date(order.createdAt), "PPP p")}
+                            {fmtTz(order.createdAt, tz, "D MMM YYYY · hh:mm A")}
                         </p>
                         <p className="text-sm text-muted-foreground font-mono">ID: <OrderIdShort id={order.id} prefix /></p>
                     </div>

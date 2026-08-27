@@ -6,7 +6,6 @@ import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 
 import { cn } from "@/lib/utils";
-import { safeTz } from "@/lib/partnerTime";
 import type { Order } from "@/store/orderStore";
 
 /**
@@ -33,17 +32,12 @@ dayjs.extend(timezone);
 /**
  * Format an instant in the PARTNER's timezone, never the browser's — a partner
  * in Dubai reading a Kerala kitchen's screen must still see the kitchen's clock.
+ *
+ * Re-exported from lib/partnerTime, where admin-v2's order screens now read it
+ * too. One implementation, so the two dashboards cannot disagree about what
+ * time an order was placed.
  */
-export function fmtTz(
-  iso: string | null | undefined,
-  tz: string | null | undefined,
-  pattern: string,
-): string {
-  if (!iso) return "";
-  const d = dayjs(iso);
-  if (!d.isValid()) return "";
-  return d.tz(safeTz(tz)).format(pattern);
-}
+export { fmtTz } from "@/lib/partnerTime";
 
 /** "₹420" / "₹420.00" — the currency symbol is the partner's, not a hard ₹. */
 export const money = (currency: string, amount: number, dp = 0) =>

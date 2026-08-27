@@ -1,6 +1,7 @@
 import React from "react";
 import { Order } from "@/store/orderStore";
 import { format } from "date-fns";
+import { fmtTz } from "@/lib/partnerTime";
 import { Badge } from "@/components/ui/badge";
 import { Partner, useAuthStore } from "@/store/authStore";
 
@@ -12,6 +13,8 @@ interface OrderNotificationCardProps {
 export function OrderNotificationCard({ order, onClick }: OrderNotificationCardProps) {
     const { userData } = useAuthStore();
     const currency = (userData as Partner)?.currency || "₹";
+    // Restaurant clock, not the browser's — same as admin-v3 and the orders list.
+    const tz = (userData as any)?.timezone as string | undefined;
 
     return (
         <div
@@ -22,7 +25,7 @@ export function OrderNotificationCard({ order, onClick }: OrderNotificationCardP
                 <div>
                     <p className="font-bold text-sm">#{order.display_id}</p>
                     <p className="text-xs text-muted-foreground">
-                        {format(new Date(order.createdAt), "hh:mm a")}
+                        {fmtTz(order.createdAt, tz, "hh:mm A")}
                     </p>
                 </div>
                 <Badge variant="outline" className="text-xs">
