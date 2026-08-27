@@ -4,7 +4,7 @@ import { Card, CardContent } from "../ui/card";
 import { usePOSStore } from "@/store/posStore";
 import { Partner, useAuthStore } from "@/store/authStore";
 import { Button } from "../ui/button";
-import { ChevronDown, Minus, Plus } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import {
   Popover,
   PopoverContent,
@@ -109,12 +109,25 @@ const PosItemCard = ({ item }: { item: MenuItem }) => {
       );
     }
 
+    // On the menu card (fullWidthAdd) the in-cart stepper fills the card with
+    // large h-9 controls — minus left, count centred, plus right — matching the
+    // admin-v3 POS. In the compact variant-popover rows it stays small and
+    // right-aligned.
     return (
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div
+        className={
+          fullWidthAdd
+            ? "flex w-full items-center justify-between gap-1.5"
+            : "flex items-center gap-1.5 shrink-0"
+        }
+      >
         <Button
           size="sm"
           variant="outline"
-          className="h-7 w-7 p-0 rounded-md border-input bg-background hover:bg-accent hover:text-accent-foreground"
+          className={
+            (fullWidthAdd ? "h-9 w-9" : "h-7 w-7") +
+            " p-0 rounded-md border-input bg-background hover:bg-accent hover:text-accent-foreground"
+          }
           onClick={(e) => {
             e.stopPropagation();
             if (cartItem.quantity > 1) {
@@ -124,17 +137,26 @@ const PosItemCard = ({ item }: { item: MenuItem }) => {
             }
           }}
         >
-          <Minus className="h-3 w-3" />
+          <Minus className={fullWidthAdd ? "h-4 w-4" : "h-3 w-3"} />
         </Button>
-        <span className="w-4 text-center text-sm font-semibold text-foreground">
+        <span
+          className={
+            fullWidthAdd
+              ? "min-w-[2ch] text-center text-base font-semibold text-foreground tabular-nums"
+              : "w-4 text-center text-sm font-semibold text-foreground"
+          }
+        >
           {cartItem.quantity}
         </span>
         <Button
           size="sm"
-          className="h-7 w-7 p-0 bg-primary text-primary-foreground hover:bg-primary/90 rounded-md"
+          className={
+            (fullWidthAdd ? "h-9 w-9" : "h-7 w-7") +
+            " p-0 bg-primary text-primary-foreground hover:bg-primary/90 rounded-md"
+          }
           onClick={(e) => handleAddToCartClick(e, itemData)}
         >
-          <Plus className="h-3 w-3" />
+          <Plus className={fullWidthAdd ? "h-4 w-4" : "h-3 w-3"} />
         </Button>
       </div >
     );
@@ -259,16 +281,25 @@ const PosItemCard = ({ item }: { item: MenuItem }) => {
             <Card className="h-full hover:shadow-md transition-all cursor-pointer border shadow-sm group active:scale-[0.98] duration-200 bg-card">
               <CardContent className="p-3">
                 {thumb}
-                <div className="flex justify-between items-start gap-2">
-                  <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold text-sm leading-tight line-clamp-2 text-card-foreground mb-1.5 min-h-[2.5em]">
-                      {item.name}
-                    </h3>
-                    <div className="flex items-center gap-1 text-xs text-primary font-medium bg-primary/10 px-2 py-1 rounded-full w-fit">
-                      <span>{(item.variants ?? []).length} options</span>
-                      <ChevronDown className="h-3 w-3" />
-                    </div>
-                  </div>
+                <h3 className="font-semibold text-sm leading-tight line-clamp-2 text-card-foreground mb-1.5">
+                  {item.name}
+                </h3>
+                <p className="text-sm font-bold text-card-foreground mb-2">
+                  <span className="text-xs font-medium text-muted-foreground">From </span>
+                  {(userData as Partner)?.currency}
+                  {[...(item.variants ?? [])].sort((a, b) => a.price - b.price)[0]?.price ?? item.price}
+                </p>
+                {/* Always an "Add" button, never a bare "N options" pill —
+                    the whole card is the popover trigger, so this opens the
+                    variant picker. */}
+                <div className="flex justify-end">
+                  <Button
+                    size="sm"
+                    className="w-full h-9 bg-primary text-primary-foreground hover:bg-primary/90 rounded-md font-medium"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span className="ml-1">{customizeCount > 0 ? `Add (${customizeCount})` : "Add"}</span>
+                  </Button>
                 </div>
               </CardContent>
             </Card>

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronDown, Minus, Plus, Search, UtensilsCrossed, X } from "lucide-react";
+import { Minus, Plus, Search, UtensilsCrossed, X } from "lucide-react";
 
 import ShopClosedModalWarning from "@/components/admin/ShopClosedModalWarning";
 import Img from "@/components/Img";
@@ -505,13 +505,13 @@ function PosTile({
             <div className="flex flex-1 flex-col gap-1.5 p-2.5">
               {title}
               {priceLine}
-              <span
-                className={cn(
-                  "mt-auto inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md border border-zinc-200 bg-white px-3 text-[12.5px] font-medium leading-none text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200",
-                )}
-              >
-                {(item.variants ?? []).length} options
-                <ChevronDown size={14} strokeWidth={2} className="text-zinc-400" />
+              {/* Always an "Add" button, never a bare "N options" pill — tapping
+                  it opens the variant picker (this whole card is the popover
+                  trigger). A span, not a button: the trigger is already a
+                  <button>, and nesting one is invalid. */}
+              <span className={cn(ADD_BTN, "mt-auto")}>
+                <Plus size={15} strokeWidth={2.2} />
+                {lineQty > 0 ? `Add (${lineQty})` : "Add"}
               </span>
             </div>
           </button>
