@@ -236,10 +236,27 @@ export function resolveBillRider(order: any): { name: string; phone: string } | 
     order?.delivery_agent && typeof order.delivery_agent === "object" ? order.delivery_agent : {};
 
   const name = String(
-    order?.delivery_boy?.name || agent.name || meta.driver?.name || meta.riderName || "",
+    order?.delivery_boy?.name ||
+      agent.name ||
+      meta.driver?.name ||
+      meta.riderName ||
+      // getDispatchProgress reports the winning provider's rider under
+      // result.driverName, which reaches meta without a nested driver object.
+      meta.driverName ||
+      "",
   ).trim();
   const phone = String(
-    order?.delivery_boy?.phone || agent.phone || meta.driver?.phone || meta.riderPhone || "",
+    order?.delivery_boy?.phone ||
+      agent.phone ||
+      meta.driver?.phone ||
+      meta.riderPhone ||
+      // Last resort. Written purely as a "already told Petpooja about this
+      // rider" dedup marker, not as rider storage — but it IS the assigned
+      // rider's number, and a bill showing a phone with no name still lets the
+      // counter reach the rider. Bridge orders reached us with this and nothing
+      // else, which is how the empty block was found.
+      meta.ppReportedRiderPhone ||
+      "",
   ).trim();
 
   return name || phone ? { name, phone } : null;

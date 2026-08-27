@@ -49,8 +49,14 @@ function getConfig(): { url: string; key: string } | null {
 
 async function bridgeFetch(
   path: string,
-  init: RequestInit & { json?: unknown } = {},
+  init: RequestInit & { json?: unknown; timeoutMs?: number } = {},
 ): Promise<Result> {
+  // Pulled out of `init` so it is not spread onto fetch(), and so the cap below
+  // can honour it. Callers have been passing timeoutMs since the WhatsApp
+  // dispatched-message path needed a tighter deadline than the 20s default
+  // (that route dies at 30s), but it was spread in as an unknown RequestInit
+  // key and silently dropped — every caller got 20s regardless.
+  const { timeoutMs, ...fetchInit } = init;
   const cfg = getConfig();
   if (!cfg) {
     return {
@@ -66,11 +72,11 @@ async function bridgeFetch(
   let res: Response;
   try {
     res = await fetch(`${cfg.url}${path}`, {
-      ...init,
+      ...fetchInit,
       headers,
       body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
       // Hard cap so a slow porter-bridge response doesn't wedge the UI.
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeoutMs && timeoutMs > 0 ? timeoutMs : 20_000),
     });
   } catch (err) {
     return { ok: false, message: `network: ${(err as Error).message}` };
@@ -1202,6 +1208,8 @@ export async function getDispatchProgress(orderId: string): Promise<Result> {
   // function is polled by the admin rider panel, so without it every poll would
   // re-report the same rider.
   let ppReportedRiderPhone: string | null = null;
+  // The driver already persisted, so the poll loop only writes a NEW one.
+  let storedDriverPhone: string | null = null;
   try {
     const data = await fetchFromHasura(
       `query GetDispatchProg($id: uuid!) { orders_by_pk(id: $id) { delivery_provider_state delivery_provider_meta } }`,
@@ -1216,6 +1224,7 @@ export async function getDispatchProgress(orderId: string): Promise<Result> {
     storedPickupPin = meta?.pickupPin ?? null;
     storedDropPin = meta?.dropPin ?? null;
     ppReportedRiderPhone = meta?.ppReportedRiderPhone ?? null;
+    storedDriverPhone = meta?.driver?.phone ?? null;
   } catch (err) {
     return { ok: false, message: `hasura: ${(err as Error).message}` };
   }
@@ -1386,6 +1395,23 @@ export async function getDispatchProgress(orderId: string): Promise<Result> {
   // actually accepted, so a failure retries on the next poll.
   const bridgeRiderName = d.result?.driverName ?? d.booking?.driver?.name ?? null;
   const bridgeRiderPhone = d.booking?.driver?.phone ?? null;
+
+  // Stash the rider onto the order the first time this poll sees them.
+  //
+  // This function used to return the driver to its caller and persist nothing,
+  // so the rider existed only in the admin panel's React state. A partner could
+  // watch a name appear on screen and then print a bill with an empty Delivery
+  // Boy block, because /bill reads the ORDER ROW and the row had never been
+  // told. getDispatchTracking and getPorterTracking both persist; this one was
+  // the gap, and it is the one the admin UI actually polls.
+  //
+  // Append-only and keyed on the phone, like the Petpooja report below: the
+  // poll that first sees a rider writes, later polls don't, and a re-dispatch
+  // to a different rider overwrites.
+  if (d.booking?.driver && bridgeRiderPhone && bridgeRiderPhone !== storedDriverPhone) {
+    await appendDispatchMeta(orderId, { driver: d.booking.driver });
+  }
+
   if (bridgeRiderName && bridgeRiderPhone && bridgeRiderPhone !== ppReportedRiderPhone) {
     void reportRiderToPetpooja({
       orderId,
@@ -1476,7 +1502,12 @@ export async function cancelDispatch(
  *
  * Lazily updates the order row when the upstream state has moved.
  */
-export async function getPorterTracking(orderId: string): Promise<Result> {
+export async function getPorterTracking(
+  orderId: string,
+  /** Tighter deadline for latency-sensitive callers (the bill print path).
+   *  Defaults to bridgeFetch's 20s. */
+  opts?: { timeoutMs?: number },
+): Promise<Result> {
   if (!orderId) return { ok: false, message: "orderId required" };
 
   let crn: string | null = null;
@@ -1508,6 +1539,7 @@ export async function getPorterTracking(orderId: string): Promise<Result> {
   const qs = porterAccountId ? `?accountId=${porterAccountId}` : "";
   const res = await bridgeFetch(`/api/v1/porter/order/${crn}${qs}`, {
     method: "GET",
+    ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
   });
   if (!res.ok) return res;
 

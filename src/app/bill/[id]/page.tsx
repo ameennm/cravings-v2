@@ -11,6 +11,7 @@ import { isVatEnabled, getTrn } from "@/lib/taxLabel";
 import { getBillLayout, isFullArabic, isBillDetailQrEnabled, isBillLogoEnabled, getBillLogoUrl, isBillDeliveryBoyEnabled, resolveBillRider, formatGeneratedAt } from "@/lib/printLayout";
 import { makeLabeler } from "@/lib/arabicBillLabels";
 import { fetchFromHasura } from "@/lib/hasuraClient";
+import { getDispatchTracking, getPorterTracking } from "@/app/actions/porterBridge";
 import { sanitizePrintText } from "@/lib/sanitizePrintText";
 import { RECEIPT_FONT_FAMILY, RECEIPT_FONT_FAMILY_INVOICE } from "@/lib/receiptFont";
 import { InvoiceLayout, UaeInvoiceLayout, type BillLayoutData } from "./billLayouts";
@@ -58,6 +59,7 @@ query GetOrder($id: uuid!) {
       phone
     }
     delivery_agent
+    delivery_provider
     delivery_provider_meta
     display_id
     status
@@ -301,6 +303,58 @@ const PrintOrderPage = () => {
           }
         }
 
+        // A delivery-bridge order can reach print time with no rider on the
+        // order row. The bridge has no inbound webhook, so the rider only lands
+        // in delivery_provider_meta when something polls for it — the customer
+        // tracking page, the WhatsApp dispatched message, or the admin panel.
+        // Print a bill before any of those happen and the row still says
+        // nothing while the bridge already knows who is carrying the order.
+        //
+        // So ask, once, and only when the answer can change this bill: the
+        // setting is on, nothing resolved from the row, and there is a booking
+        // to ask about. Both actions persist what they fetch, so the next print
+        // of the same order costs nothing.
+        //
+        // Bounded and swallowed on failure — a slow or down bridge must never
+        // hold up a print. Worst case we fall through and print exactly the
+        // bill we would have printed anyway.
+        let riderRow: any = orders_by_pk;
+        if (
+          isBillDeliveryBoyEnabled(formattedOrder.partner?.delivery_rules) &&
+          !resolveBillRider(orders_by_pk)
+        ) {
+          const dispatchId = orders_by_pk.delivery_provider_meta?.dispatchId;
+          const isPorter = orders_by_pk.delivery_provider === "porter";
+          if (dispatchId || isPorter) {
+            try {
+              // Cap the WAIT, not the work: the action keeps running server
+              // side and still persists whatever it finds, so a print that
+              // gave up here makes the next print of this order instant.
+              await Promise.race([
+                dispatchId
+                  ? getDispatchTracking(formattedOrder.id, { timeoutMs: 4000 })
+                  : getPorterTracking(formattedOrder.id, { timeoutMs: 4000 }),
+                new Promise((_, reject) =>
+                  setTimeout(() => reject(new Error("rider lookup timed out")), 4500),
+                ),
+              ]);
+              const fresh = await fetchFromHasura(
+                `query BillRider($id: uuid!) {
+                  orders_by_pk(id: $id) {
+                    delivery_agent
+                    delivery_provider_meta
+                    delivery_boy { name phone }
+                  }
+                }`,
+                { id: formattedOrder.id },
+              );
+              if (fresh?.orders_by_pk) riderRow = { ...orders_by_pk, ...fresh.orders_by_pk };
+            } catch (err) {
+              console.warn("[bill] rider back-fill skipped:", err);
+            }
+          }
+        }
+
         // Log the bill contents in JSON format
         // determine timezone to display for partner-facing documents
         const tz =
@@ -351,7 +405,7 @@ const PrintOrderPage = () => {
                 if (!isBillDeliveryBoyEnabled(formattedOrder.partner?.delivery_rules)) return null;
                 // Porter/Rapido/pool riders never touch orders.delivery_boy —
                 // see resolveBillRider for where each courier writes its rider.
-                const rider = resolveBillRider(orders_by_pk);
+                const rider = resolveBillRider(riderRow);
                 return rider
                   ? { name: sanitizePrintText(rider.name), phone: rider.phone }
                   : null;
