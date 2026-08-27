@@ -36,7 +36,9 @@ import { useOrderSubscriptionStore } from "@/store/orderSubscriptionStore";
 import { outageSentence, useProviderOutages } from "@/lib/deliveryConnection";
 import { getOrderLoyaltyInfo } from "@/app/actions/loyalty";
 import { toast } from "sonner";
-import { Printer, Edit, MapPin, Phone, MessageCircle } from "lucide-react";
+import { Printer, Edit, MapPin, Phone, MessageCircle, Check, ArrowRight } from "lucide-react";
+import { parseStatusTimestamps, stampFor } from "@/lib/orderMetrics";
+import { toStatusDisplayFormat } from "@/lib/statusHistory";
 
 import {
     DropdownMenu,
@@ -264,6 +266,167 @@ const getPrebookUrgency = (
     if (diff <= 0) return { label: "OVERDUE", tone: "overdue" };
     return { label: `DUE IN ${Math.max(1, Math.round(diff / 60000))} MIN`, tone: "soon" };
 };
+
+/**
+ * The single-click "advance" the dashboard cards and admin-v3 use, kept
+ * identical here so the workflow can't diverge: Accept → Mark Ready → Dispatch
+ * (delivery only) → Complete. Returns null once there's nothing left to advance.
+ */
+function nextStep(order: Order): { status: string; label: string } | null {
+    switch (order.status) {
+        case "pending":
+            return { status: "accepted", label: "Accept" };
+        case "accepted":
+            return { status: "food_ready", label: "Mark Ready" };
+        case "food_ready":
+            // Takeaway is typed "delivery" but has no address — it skips dispatch.
+            return order.type === "delivery" && order.deliveryAddress
+                ? { status: "dispatched", label: "Dispatch" }
+                : { status: "completed", label: "Complete" };
+        case "dispatched":
+        case "in_transit":
+            return { status: "completed", label: "Complete" };
+        default:
+            return null;
+    }
+}
+
+// The status a "Mark …" button moves to, in the same words the status dropdown
+// uses — matches admin-v3, where the advance button and the dropdown agree.
+const NEXT_STATUS_LABEL: Record<string, string> = {
+    accepted: "Accepted",
+    food_ready: "Food Ready",
+    dispatched: "Dispatched",
+    completed: "Completed",
+};
+
+// How far along an order is, by status. Mirrors admin-v3's timeline so the two
+// dashboards agree on which steps are "done". Aliases (preparing, in_transit)
+// map to the same point on the track.
+const STEP_INDEX: Record<string, number> = {
+    pending: 0,
+    accepted: 1,
+    preparing: 1,
+    food_ready: 2,
+    dispatched: 3,
+    in_transit: 3,
+    completed: 4,
+};
+
+/**
+ * The order's progress timeline — Placed → Accepted → Ready → [Picked up] →
+ * Completed, each with the time it happened, in the restaurant's timezone.
+ *
+ * Same source and shape as admin-v3's OrderDetailView: `status_timestamps` (the
+ * DB trigger stamps every status change, including "food ready") is the truth,
+ * with the older `status_history` kept as a fallback for orders placed before
+ * the trigger existed.
+ */
+function OrderTimeline({ order, tz }: { order: Order; tz?: string }) {
+    // status_timestamps lives in a column admin-v2's order subscription doesn't
+    // select, so fetch it on its own — a failure just leaves steps time-less.
+    const [stampsRaw, setStampsRaw] = useState<unknown>(null);
+    useEffect(() => {
+        let cancelled = false;
+        fetchFromHasura(
+            `query OrderStatusTimestamps($id: uuid!) {
+               orders_by_pk(id: $id) { status_timestamps }
+             }`,
+            { id: order.id },
+        )
+            .then((res: any) => {
+                if (!cancelled && res?.orders_by_pk) setStampsRaw(res.orders_by_pk.status_timestamps);
+            })
+            .catch(() => { /* additive detail — never blank the order */ });
+        return () => { cancelled = true; };
+        // Re-run as the order advances so newly-reached steps fill in.
+    }, [order.id, order.status]);
+
+    const isDelivery =
+        order.type === "delivery" ||
+        (typeof order.deliveryAddress === "string" && order.deliveryAddress.trim().length > 0);
+
+    const history = toStatusDisplayFormat(order.status_history as any);
+    const stamps = parseStatusTimestamps(stampsRaw);
+    const currentStep = STEP_INDEX[order.status] ?? 0;
+
+    const steps: { label: string; at: string | null }[] = [
+        // created_at is the canonical placement time, present on every order.
+        { label: "Placed", at: order.createdAt ?? null },
+        {
+            label: "Accepted",
+            at: stampFor(stamps, "accepted") ?? history.accepted?.completedAt ?? null,
+        },
+        { label: "Ready", at: stampFor(stamps, "food_ready") },
+        ...(isDelivery
+            ? [{
+                label: "Picked up",
+                at:
+                    stampFor(stamps, "dispatched", "in_transit") ??
+                    history.dispatched?.completedAt ??
+                    null,
+            }]
+            : []),
+        {
+            label: isDelivery ? "Delivered" : "Completed",
+            at:
+                stampFor(stamps, "completed") ??
+                history.completed?.completedAt ??
+                order.delivered_at ??
+                null,
+        },
+    ];
+
+    // With no "Picked up" step for non-delivery, the last (Completed) step sits
+    // at index 4 on the status scale even though it is a lower array index.
+    const stepReached = (i: number) =>
+        isDelivery ? currentStep >= i : currentStep >= (i === steps.length - 1 ? 4 : i);
+
+    return (
+        <div className="p-4 border rounded-lg bg-card">
+            <div className="overflow-x-auto [scrollbar-width:none]">
+                <div className="flex min-w-[470px] items-start gap-0">
+                    {steps.map((step, i) => {
+                        const done = stepReached(i);
+                        const isLast = i === steps.length - 1;
+                        return (
+                            <div
+                                key={step.label}
+                                className={isLast ? "relative w-4 shrink-0" : "min-w-0 flex-1 flex flex-col gap-2"}
+                            >
+                                <div className="flex flex-col gap-2">
+                                    <div className="flex items-center">
+                                        <span
+                                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${done
+                                                ? "bg-green-600 text-white"
+                                                : "border border-muted-foreground/25 bg-muted text-muted-foreground"
+                                                }`}
+                                        >
+                                            {done ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
+                                        </span>
+                                        {!isLast && (
+                                            <span
+                                                className={`h-0.5 flex-1 ${done ? "bg-green-600" : "bg-muted"}`}
+                                            />
+                                        )}
+                                    </div>
+                                    <div className={isLast ? "absolute right-0 top-6 text-right" : undefined}>
+                                        <div className="whitespace-nowrap text-[12.5px] font-medium leading-tight">
+                                            {step.label}
+                                        </div>
+                                        <div className="mt-px whitespace-nowrap text-[11.5px] leading-tight text-muted-foreground">
+                                            {step.at ? fmtTz(step.at, tz, "hh:mm A") : done ? "—" : ""}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>
+    );
+}
 
 export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChange }: OrderDetailsProps) {
     const { userData } = useAuthStore();
@@ -530,6 +693,24 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    {/* One-click advance to the next step (Accept → Mark Ready →
+                        …), same as admin-v3. Named for the status it moves to so
+                        it reads the same as the dropdown beside it. */}
+                    {(() => {
+                        const next = nextStep(order);
+                        if (!next || isCancelledOrderFrozen(order, userData)) return null;
+                        return (
+                            <Button
+                                size="sm"
+                                className="shrink-0"
+                                title={`Move this order to ${NEXT_STATUS_LABEL[next.status] ?? next.label}`}
+                                onClick={() => handleUpdateOrderStatus(next.status)}
+                            >
+                                Mark {NEXT_STATUS_LABEL[next.status] ?? next.label}
+                                <ArrowRight className="h-4 w-4 ml-2" />
+                            </Button>
+                        );
+                    })()}
                     <Select
                         value={order.status}
                         disabled={isCancelledOrderFrozen(order, userData)}
@@ -602,6 +783,8 @@ export function OrderDetails({ order, onBack, onEdit, lookupOrders, onOrdersChan
                     </div>
                 </div>
             )}
+
+            {order.status !== "cancelled" && <OrderTimeline order={order} tz={tz} />}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="p-4 border rounded-lg bg-card">

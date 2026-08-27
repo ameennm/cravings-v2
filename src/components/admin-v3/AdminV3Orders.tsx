@@ -49,6 +49,21 @@ import {
 import { shouldPickOwnDriverOnDispatch } from "@/lib/ownDriverDispatch";
 import { printKotAndBill, type PrintDoc } from "@/lib/printOrder";
 import { formatPrebookDateLabel, formatPrebookSlotLabel, parsePrebookingSettings, ymd } from "@/lib/prebooking";
+import { todayLocalDate } from "@/lib/partnerTime";
+import {
+  ORDER_DATE_PRESETS,
+  orderDatePresetLabel,
+  resolveOrderDateRange,
+  addDaysToLocalDate,
+  type OrderDatePreset,
+} from "@/lib/orderDateFilter";
+import {
+  orderMatchesSearch,
+  groupOrdersBySearch,
+  orderCustomerName,
+  orderCustomerPhone,
+  type OrderSearchGroup,
+} from "@/lib/orderSearch";
 import { useAdminStore } from "@/store/adminStore";
 import { Partner, useAuthStore } from "@/store/authStore";
 import useOrderStore, { type Order } from "@/store/orderStore";
@@ -304,6 +319,23 @@ export function AdminV3Orders() {
   const [sortBy, setSortBy] = React.useState("newest");
   const [tab, setTab] = React.useState<Tab>("all");
   const [allPage, setAllPage] = React.useState(1);
+  // Date-period filter for the history ("Show All Orders") source. `datePreset`
+  // drives the server query; the custom YYYY-MM-DD pair is read only when it's
+  // "custom", and only after Apply (draft vs applied kept separate).
+  const [datePreset, setDatePreset] = React.useState<OrderDatePreset>("all");
+  const [customStart, setCustomStart] = React.useState("");
+  const [customEnd, setCustomEnd] = React.useState("");
+  const [draftStart, setDraftStart] = React.useState("");
+  const [draftEnd, setDraftEnd] = React.useState("");
+  const [dateError, setDateError] = React.useState<string | null>(null);
+
+  // Today in the restaurant's timezone (caps the custom inputs).
+  const todayStrLocal = React.useMemo(() => todayLocalDate(tz), [tz]);
+  // The active period as UTC instants for the history query (undefined = no bound).
+  const { startIso, endIso } = React.useMemo(() => {
+    const r = resolveOrderDateRange(datePreset, tz, { start: customStart, end: customEnd });
+    return { startIso: r?.startISO, endIso: r?.endISO };
+  }, [datePreset, tz, customStart, customEnd]);
 
   React.useEffect(() => {
     if (!partnerId) return;
@@ -326,6 +358,49 @@ export function AdminV3Orders() {
     }
   };
 
+  // The date period only narrows the server-paged history, so picking any
+  // period other than "All time" switches to that source — that's where the
+  // date-filtered results come from. "Custom" seeds blank inputs with the last
+  // 7 days; the range applies on Apply.
+  const chooseDatePreset = (key: OrderDatePreset) => {
+    setDateError(null);
+    if (key === "custom" && (!draftStart || !draftEnd)) {
+      setDraftStart(addDaysToLocalDate(todayStrLocal, -6));
+      setDraftEnd(todayStrLocal);
+    }
+    setDatePreset(key);
+    if (key !== "all") {
+      setSource("all");
+      setTab("all");
+    }
+  };
+
+  const applyCustomDate = () => {
+    if (!draftStart || !draftEnd) {
+      setDateError("Pick both a start and end date.");
+      return;
+    }
+    setDateError(null);
+    setCustomStart(draftStart);
+    setCustomEnd(draftEnd);
+    setDatePreset("custom");
+    setSource("all");
+    setTab("all");
+  };
+
+  // Back to "All time". The date period only narrows the history view, so
+  // leaving history (to Live / Prebookings / Drafts) clears it — otherwise the
+  // next time history is opened it would silently still be filtered to, say,
+  // the last 7 days.
+  const resetDateFilter = () => {
+    setDatePreset("all");
+    setCustomStart("");
+    setCustomEnd("");
+    setDraftStart("");
+    setDraftEnd("");
+    setDateError(null);
+  };
+
     // A query per keystroke helps nobody; wait for a pause.
   const [debouncedSearch, setDebouncedSearch] = React.useState("");
   React.useEffect(() => {
@@ -333,7 +408,7 @@ export function AdminV3Orders() {
     return () => clearTimeout(t);
   }, [searchQuery]);
 
-  React.useEffect(() => setAllPage(1), [debouncedSearch, orderType, statusFilter, sortBy, tab, source]);
+  React.useEffect(() => setAllPage(1), [debouncedSearch, orderType, statusFilter, sortBy, tab, source, startIso, endIso]);
 
   /**
    * History is fetched ONE PAGE at a time, filtered and counted by the database.
@@ -357,6 +432,8 @@ export function AdminV3Orders() {
       status: statusFilter,
       orderType,
       sortBy,
+      startDate: startIso,
+      endDate: endIso,
     })
       .then((page) => {
         if (cancelled || !page) return;
@@ -382,6 +459,8 @@ export function AdminV3Orders() {
     statusFilter,
     orderType,
     sortBy,
+    startIso,
+    endIso,
   ]);
 
   /* ------------------------------------------------------------- dialogs */
@@ -688,17 +767,12 @@ export function AdminV3Orders() {
     return true;
   };
 
+  // Order id/number, customer name, customer phone, plus item name / table
+  // number — one shared definition with admin-v2 (see lib/orderSearch).
   const matchesSearch = (order: Order) => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = searchQuery.trim();
     if (!query) return true;
-    return (
-      order.id.toLowerCase().includes(query) ||
-      (order.display_id ? String(order.display_id).toLowerCase().includes(query) : false) ||
-      (order.user?.phone?.toLowerCase().includes(query) ?? false) ||
-      order.items.some((item) => item.name.toLowerCase().includes(query)) ||
-      (order.phone?.includes(query) ?? false) ||
-      (order.tableNumber?.toString().includes(query) ?? false)
-    );
+    return orderMatchesSearch(order, query);
   };
 
   const matchesTab = (order: Order, which: Tab) => {
@@ -751,6 +825,54 @@ export function AdminV3Orders() {
   // sources are single bounded lists that still filter in the browser.
   const pageRows = source === "all" ? history : filtered;
 
+  // While a search is active, group the rows by WHAT matched (order id /
+  // customer name / customer phone / other), so the partner can tell a name hit
+  // from a phone hit. History rows are already server-filtered, so unmatched
+  // rows are kept in "Other" rather than dropped. When not searching, the flat
+  // list renders exactly as before.
+  const isSearching = searchQuery.trim().length > 0;
+  const searchGroups: OrderSearchGroup[] | null = isSearching
+    ? groupOrdersBySearch(pageRows, searchQuery.trim(), source === "all")
+    : null;
+
+  // While searching, the Table/Location column also surfaces the customer's
+  // name and phone — otherwise a name/phone hit produces a row whose visible
+  // columns show none of what matched. Name first, then phone, then the usual
+  // table/location line. Outside search it renders exactly as before.
+  const renderLocationValue = (order: Order) => {
+    if (!isSearching) return getTableLocationLabel(order);
+    const name = orderCustomerName(order);
+    const phone = orderCustomerPhone(order);
+    if (!name && !phone) return getTableLocationLabel(order);
+    return (
+      <span className="flex flex-col gap-0.5">
+        {name && <span className="font-semibold text-zinc-950 dark:text-zinc-50">{name}</span>}
+        {phone && (
+          <span className="text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">{phone}</span>
+        )}
+        <span className="text-[11.5px] font-normal text-zinc-500 dark:text-zinc-400">
+          {getTableLocationLabel(order)}
+        </span>
+      </span>
+    );
+  };
+
+  // Desktop and mobile both render either the flat page or, while searching, the
+  // match-grouped sections. `renderRow` is the existing per-order markup; the
+  // section header differs between the two layouts, so each passes its own.
+  const renderGroupedOr = (
+    renderRow: (order: Order) => React.ReactNode,
+    renderHeader: (group: OrderSearchGroup) => React.ReactNode,
+  ) => {
+    if (!searchGroups) return pageRows.map(renderRow);
+    return searchGroups.map((g) => (
+      <React.Fragment key={g.type}>
+        {renderHeader(g)}
+        {g.orders.map(renderRow)}
+      </React.Fragment>
+    ));
+  };
+
   const dueSoon = activePrebookings
     .filter((o) => getPrebookUrgency(o, nowTs))
     .sort((a, b) => (getPrebookInstant(a) ?? 0) - (getPrebookInstant(b) ?? 0));
@@ -789,13 +911,20 @@ export function AdminV3Orders() {
       : nextPage();
 
   const openPrebookings = () => {
+    // Prebookings / Live are never the history view, so the date filter no
+    // longer applies — reset it back to "All time".
+    resetDateFilter();
     setSource((s) => (s === "prebook" ? "live" : "prebook"));
     setSortBy("prebook"); // a prep list is only useful in slot order
     setTab("all");
   };
 
   const toggleSource = (next: Source) => {
-    setSource((s) => (s === next ? "live" : next));
+    const target = source === next ? "live" : next;
+    // The date period is a history-only filter, so any move OFF history clears
+    // it (e.g. "Show All Orders" → "Live orders" returns to the plain feed).
+    if (target !== "all") resetDateFilter();
+    setSource(target);
     setTab("all");
   };
 
@@ -805,7 +934,11 @@ export function AdminV3Orders() {
     <div className="flex flex-col gap-4 pb-10 pt-5 lg:px-[clamp(14px,3vw,28px)]">
       {/* --------------------------------------------------------- toolbar */}
       <div className="flex flex-wrap items-center gap-2.5 gap-y-3 px-3.5 lg:px-0">
-        <div className="flex h-[38px] max-w-[400px] flex-[1_1_220px] items-center gap-[9px] rounded-md border border-zinc-200 bg-white px-3 dark:border-zinc-700 dark:bg-zinc-800">
+        {/* Compact fixed width: same in every state (live, all orders,
+            prebookings, drafts) AND small enough that the search, the four
+            filters and the three source buttons all sit on one row on a normal
+            screen instead of wrapping the buttons to a second line. */}
+        <div className="flex h-[38px] w-full items-center gap-[9px] rounded-md border border-zinc-200 bg-white px-3 sm:w-[200px] dark:border-zinc-700 dark:bg-zinc-800">
           <Search size={16} strokeWidth={1.8} className="shrink-0 text-zinc-400" />
           <input
             type="text"
@@ -841,6 +974,13 @@ export function AdminV3Orders() {
           options={SORTS}
           onChange={chooseSort}
         />
+        <FilterMenu
+          label={orderDatePresetLabel(datePreset)}
+          value={datePreset}
+          options={ORDER_DATE_PRESETS.map((p) => ({ value: p.key, label: p.label }))}
+          onChange={(v) => chooseDatePreset(v as OrderDatePreset)}
+          icon={<CalendarClock size={15} strokeWidth={1.7} className="text-zinc-400" />}
+        />
 
         <div className="ml-auto flex flex-wrap items-center gap-2.5">
           <SourceButton
@@ -868,6 +1008,55 @@ export function AdminV3Orders() {
           </SourceButton>
         </div>
       </div>
+
+      {/* ------------------------------------------------ custom date range */}
+      {datePreset === "custom" && (
+        <div className="mx-3.5 flex flex-wrap items-end gap-3 rounded-[10px] border border-zinc-200 bg-zinc-50 p-3 lg:mx-0 dark:border-zinc-800 dark:bg-zinc-800/50">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="v3-ord-from" className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+              From
+            </label>
+            <input
+              id="v3-ord-from"
+              type="date"
+              value={draftStart}
+              max={draftEnd || todayStrLocal}
+              onChange={(e) => setDraftStart(e.target.value)}
+              className="h-[34px] rounded-md border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-950 outline-none focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="v3-ord-to" className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+              To
+            </label>
+            <input
+              id="v3-ord-to"
+              type="date"
+              value={draftEnd}
+              min={draftStart || undefined}
+              max={todayStrLocal}
+              onChange={(e) => setDraftEnd(e.target.value)}
+              className="h-[34px] rounded-md border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-950 outline-none focus:ring-2 focus:ring-zinc-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={applyCustomDate}
+            className="inline-flex h-[34px] items-center rounded-md border border-zinc-950 bg-zinc-950 px-4 text-[13px] font-medium text-white transition-colors hover:bg-zinc-800 dark:border-zinc-50 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          >
+            Apply
+          </button>
+          {dateError ? (
+            <span className="text-[12px] font-medium text-red-600 dark:text-red-400">{dateError}</span>
+          ) : customStart && customEnd ? (
+            <span className="text-[12px] text-zinc-500 dark:text-zinc-400">
+              Showing {customStart} → {customEnd}
+            </span>
+          ) : (
+            <span className="text-[12px] text-zinc-500 dark:text-zinc-400">Pick a range and apply.</span>
+          )}
+        </div>
+      )}
 
       {/* ------------------------------------------------- context notices */}
       {source === "draft" && (
@@ -1033,7 +1222,8 @@ export function AdminV3Orders() {
               ))}
             </div>
 
-            {pageRows.map((order) => {
+            {renderGroupedOr(
+              (order) => {
               const meta = statusMeta(order.status);
               const urgency = getPrebookUrgency(order, nowTs);
               const scheduledDate = order.scheduled_date;
@@ -1093,7 +1283,7 @@ export function AdminV3Orders() {
                         />
                       )}
                       <span translate="no" className="notranslate">
-                        {getTableLocationLabel(order)}
+                        {renderLocationValue(order)}
                       </span>
                     </div>
                     {scheduledDate && (
@@ -1227,7 +1417,16 @@ export function AdminV3Orders() {
                   </div>
                 </div>
               );
-            })}
+              },
+              (g) => (
+                <div
+                  key={`head-${g.type}`}
+                  className="border-t border-zinc-100 bg-zinc-100/70 px-4 py-2 text-[11px] font-bold uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800 dark:text-zinc-400"
+                >
+                  {g.label} · {g.orders.length}
+                </div>
+              ),
+            )}
           </div>
         </div>
 
@@ -1235,7 +1434,8 @@ export function AdminV3Orders() {
             would be a screen the partner has to drag sideways to read. Same
             data, same actions, stacked. */}
         <div className="lg:hidden">
-          {pageRows.map((order) => {
+          {renderGroupedOr(
+            (order) => {
             const meta = statusMeta(order.status);
             return (
               <div
@@ -1275,7 +1475,7 @@ export function AdminV3Orders() {
                     />
                   )}
                   <span translate="no" className="notranslate">
-                    {getTableLocationLabel(order)}
+                    {renderLocationValue(order)}
                   </span>
                 </div>
 
@@ -1350,7 +1550,16 @@ export function AdminV3Orders() {
                 </div>
               </div>
             );
-          })}
+            },
+            (g) => (
+              <div
+                key={`mhead-${g.type}`}
+                className="border-t border-zinc-100 bg-zinc-100/70 px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800 dark:text-zinc-400"
+              >
+                {g.label} · {g.orders.length}
+              </div>
+            ),
+          )}
         </div>
 
         {/* empty / loading */}
@@ -1453,16 +1662,19 @@ function FilterMenu({
   value,
   options,
   onChange,
+  icon,
 }: {
   label: string;
   value: string;
   options: Array<{ value: string; label: string }>;
   onChange: (value: string) => void;
+  icon?: React.ReactNode;
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className={CONTROL_LG}>
+          {icon}
           {label}
           <ChevronDown size={15} strokeWidth={2} className="text-zinc-400" />
         </button>

@@ -840,6 +840,10 @@ interface OrderState {
       orderType?: string;
       /** "newest" | "oldest" | "highest" | "lowest" */
       sortBy?: string;
+      /** Inclusive lower bound on created_at (UTC ISO instant). Omit for no bound. */
+      startDate?: string;
+      /** Inclusive upper bound on created_at (UTC ISO instant). Omit for no bound. */
+      endDate?: string;
     },
   ) => Promise<{ orders: Order[]; total: number } | null>;
   setOpenAuthModal: (open: boolean) => void;
@@ -3095,6 +3099,8 @@ const useOrderStore = create(
           status = "all",
           orderType = "all",
           sortBy = "newest",
+          startDate,
+          endDate,
         } = opts || {};
 
         // Built as _and so the base guards can never be overwritten by a filter
@@ -3109,6 +3115,10 @@ const useOrderStore = create(
         if (orderType === "delivery") and.push({ type: { _eq: "delivery" } });
         else if (orderType === "table") and.push({ type: { _eq: "table_order" } });
         else if (orderType === "pos") and.push({ type: { _eq: "pos" } });
+        // created_at window (partner-timezone range resolved to UTC by the
+        // caller). Pushed as separate guards so either bound is optional.
+        if (startDate) and.push({ created_at: { _gte: startDate } });
+        if (endDate) and.push({ created_at: { _lte: endDate } });
 
         const q = search.trim();
         if (q) {
@@ -3116,6 +3126,7 @@ const useOrderStore = create(
           const or: Record<string, unknown>[] = [
             { phone: { _ilike: like } },
             { user: { phone: { _ilike: like } } },
+            { user: { full_name: { _ilike: like } } },
             { display_id: { _ilike: like } },
             // The browser searched the item SNAPSHOT on the order line; that is
             // a jsonb column with no index, so the server searches the menu name

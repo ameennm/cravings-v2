@@ -76,6 +76,13 @@ import { isCompletedOrderLockEnabled, isCancelledOrderFrozen, isOrderCompleted }
 import { useHasOwnDrivers } from "@/hooks/useHasOwnDrivers";
 import { shouldPickOwnDriverOnDispatch } from "@/lib/ownDriverDispatch";
 import { getOrderTypeLabel, getPaymentDisplayLabel } from "@/lib/orderLabels";
+import {
+  orderMatchesSearch,
+  groupOrdersBySearch,
+  orderCustomerName,
+  orderCustomerPhone,
+  type OrderSearchGroup,
+} from "@/lib/orderSearch";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { hasInvoiceNo, isDraftInvoiceNo } from "@/lib/invoiceNumber";
 
@@ -702,18 +709,10 @@ export function AdminV2Orders() {
       result = result.filter((order) => order.status === filter);
     }
 
-    // Filter by search query
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      result = result.filter((order) => {
-        return (
-          order.id.toLowerCase().includes(query) ||
-          (order.user?.phone?.toLowerCase().includes(query) ?? false) ||
-          order.items.some((item) => item.name.toLowerCase().includes(query)) ||
-          order.phone?.includes(query) ||
-          (order.tableNumber?.toString().includes(query) ?? false)
-        );
-      });
+    // Filter by search query — order id/number, customer name, customer phone,
+    // plus item name / table number (shared with admin-v2 All Orders + admin-v3).
+    if (searchQuery.trim()) {
+      result = result.filter((order) => orderMatchesSearch(order, searchQuery));
     }
 
     // Sort results
@@ -750,6 +749,33 @@ export function AdminV2Orders() {
   };
 
   const filteredOrders = getFilteredAndSortedOrders();
+
+  // While searching, group the matches by WHAT matched — order id, customer
+  // name, customer phone, else "other". filteredOrders is already filtered by
+  // orderMatchesSearch, so every row classifies (keepUnmatched stays false).
+  // When not searching this is null and the list renders exactly as before
+  // (including the prebooking date-group headers).
+  const isSearching = searchQuery.trim().length > 0;
+  const searchGroups: OrderSearchGroup[] | null = isSearching
+    ? groupOrdersBySearch(filteredOrders, searchQuery.trim())
+    : null;
+
+  // While searching, the Table/Location column also surfaces the customer's
+  // name and phone (no column shows them otherwise), so a name/phone hit is
+  // legible in the row it produced.
+  const renderLocationValue = (order: Order) => {
+    if (!isSearching) return getTableLocationLabel(order);
+    const name = orderCustomerName(order);
+    const phone = orderCustomerPhone(order);
+    if (!name && !phone) return getTableLocationLabel(order);
+    return (
+      <div className="flex flex-col gap-0.5">
+        {name && <span className="font-semibold">{name}</span>}
+        {phone && <span className="text-xs text-muted-foreground">{phone}</span>}
+        <span className="text-xs text-muted-foreground">{getTableLocationLabel(order)}</span>
+      </div>
+    );
+  };
 
   // "Today · 7:00 – 7:30 PM" — the when of a prebooked order, always rendered
   // behind a "Prepare for/by" prefix so a scheduled row can never be read as a
@@ -808,7 +834,9 @@ export function AdminV2Orders() {
     <div className="space-y-4">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="flex flex-col w-full md:w-auto gap-3">
-          <div className="relative">
+          {/* Fixed width so the search bar matches "Show All Orders" and every
+              other state instead of stretching to the filter row's width. */}
+          <div className="relative w-full sm:w-[200px]">
             <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search orders..."
@@ -1069,32 +1097,21 @@ export function AdminV2Orders() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredOrders.map((order, index) => {
-              const urgency = getPrebookUrgency(order, nowTs);
-              const groupLabel = getPrebookGroupLabel(order, filteredOrders[index - 1]);
-              // Prebooked rows are tinted so they never read as a now-order:
-              // red when overdue, amber when due within the hour, otherwise a
-              // light blue "scheduled" wash.
-              const rowTint = urgency
-                ? urgency.tone === "overdue"
-                  ? "bg-red-50 hover:bg-red-100 dark:bg-red-950/30"
-                  : "bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30"
-                : order.scheduled_date
-                  ? "bg-blue-50/50 hover:bg-blue-50 dark:bg-blue-950/20"
-                  : "hover:bg-muted/50";
-              return (
-                <React.Fragment key={order.id}>
-                  {groupLabel && (
-                    <TableRow className="hover:bg-transparent">
-                      <TableCell
-                        colSpan={showGrowjetColumn ? 10 : 9}
-                        className="bg-muted py-2 text-xs font-bold uppercase tracking-wide text-muted-foreground"
-                      >
-                        {groupLabel}
-                      </TableCell>
-                    </TableRow>
-                  )}
+            {(() => {
+              // The order row itself, reused by both the search-grouped view and
+              // the normal prebooking-grouped view below.
+              const renderDesktopRow = (order: Order) => {
+                const urgency = getPrebookUrgency(order, nowTs);
+                const rowTint = urgency
+                  ? urgency.tone === "overdue"
+                    ? "bg-red-50 hover:bg-red-100 dark:bg-red-950/30"
+                    : "bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30"
+                  : order.scheduled_date
+                    ? "bg-blue-50/50 hover:bg-blue-50 dark:bg-blue-950/20"
+                    : "hover:bg-muted/50";
+                return (
                   <TableRow
+                        key={order.id}
                         className={`cursor-pointer ${rowTint}`}
                         onClick={() => setSelectedOrderId(order.id)}
                       >
@@ -1145,7 +1162,7 @@ export function AdminV2Orders() {
                       <OrderIdShort id={order.id} />
                     </TableCell>
                     <TableCell>
-                      {getTableLocationLabel(order)}
+                      {renderLocationValue(order)}
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -1285,9 +1302,45 @@ export function AdminV2Orders() {
                       </div>
                     </TableCell>
                   </TableRow>
-                </React.Fragment>
-              );
-            })}
+                );
+              };
+              // While searching, sections are the match groups (order id /
+              // customer name / customer phone / other). Otherwise, the normal
+              // list with the prebooking date-group headers.
+              if (searchGroups) {
+                return searchGroups.map((g) => (
+                  <React.Fragment key={g.type}>
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell
+                        colSpan={showGrowjetColumn ? 10 : 9}
+                        className="bg-muted py-2 text-xs font-bold uppercase tracking-wide text-muted-foreground"
+                      >
+                        {g.label} · {g.orders.length}
+                      </TableCell>
+                    </TableRow>
+                    {g.orders.map(renderDesktopRow)}
+                  </React.Fragment>
+                ));
+              }
+              return filteredOrders.map((order, index) => {
+                const groupLabel = getPrebookGroupLabel(order, filteredOrders[index - 1]);
+                return (
+                  <React.Fragment key={order.id}>
+                    {groupLabel && (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell
+                          colSpan={showGrowjetColumn ? 10 : 9}
+                          className="bg-muted py-2 text-xs font-bold uppercase tracking-wide text-muted-foreground"
+                        >
+                          {groupLabel}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {renderDesktopRow(order)}
+                  </React.Fragment>
+                );
+              });
+            })()}
             {filteredOrders.length === 0 && (
               <TableRow>
                 <TableCell
@@ -1304,25 +1357,20 @@ export function AdminV2Orders() {
 
       {/* Mobile Card View */}
       <div className="md:hidden space-y-4">
-        {filteredOrders.map((order, index) => {
-          const urgency = getPrebookUrgency(order, nowTs);
-          const groupLabel = getPrebookGroupLabel(order, filteredOrders[index - 1]);
-          // Same signalling as the desktop rows, as a ring around the card.
-          const cardRing = urgency
-            ? urgency.tone === "overdue"
-              ? "ring-2 ring-red-400"
-              : "ring-2 ring-amber-400"
-            : order.scheduled_date
-              ? "ring-1 ring-blue-200"
-              : "";
-          return (
-            <React.Fragment key={order.id}>
-              {groupLabel && (
-                <div className="pt-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                  {groupLabel}
-                </div>
-              )}
+        {(() => {
+          const renderMobileCard = (order: Order) => {
+            const urgency = getPrebookUrgency(order, nowTs);
+            // Same signalling as the desktop rows, as a ring around the card.
+            const cardRing = urgency
+              ? urgency.tone === "overdue"
+                ? "ring-2 ring-red-400"
+                : "ring-2 ring-amber-400"
+              : order.scheduled_date
+                ? "ring-1 ring-blue-200"
+                : "";
+            return (
               <Card
+                key={order.id}
                 className={`overflow-hidden cursor-pointer hover:shadow-md transition-shadow ${cardRing}`}
                 onClick={() => setSelectedOrderId(order.id)}
               >
@@ -1366,7 +1414,7 @@ export function AdminV2Orders() {
                           <MapPin className="h-4 w-4 flex-shrink-0 mt-0.5 text-muted-foreground" />
                         )}
                         <span className="font-medium break-words">
-                          {getTableLocationLabel(order)}
+                          {renderLocationValue(order)}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1 justify-end">
@@ -1485,9 +1533,34 @@ export function AdminV2Orders() {
                   </div>
                 </CardFooter>
               </Card>
-            </React.Fragment>
-          );
-        })}
+            );
+          };
+          // Searching → match-group sections; otherwise the prebooking
+          // date-group headers, exactly as before.
+          if (searchGroups) {
+            return searchGroups.map((g) => (
+              <React.Fragment key={g.type}>
+                <div className="pt-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                  {g.label} · {g.orders.length}
+                </div>
+                {g.orders.map(renderMobileCard)}
+              </React.Fragment>
+            ));
+          }
+          return filteredOrders.map((order, index) => {
+            const groupLabel = getPrebookGroupLabel(order, filteredOrders[index - 1]);
+            return (
+              <React.Fragment key={order.id}>
+                {groupLabel && (
+                  <div className="pt-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                    {groupLabel}
+                  </div>
+                )}
+                {renderMobileCard(order)}
+              </React.Fragment>
+            );
+          });
+        })()}
         {filteredOrders.length === 0 && (
           <div className="text-center py-8 text-muted-foreground">
             No orders found

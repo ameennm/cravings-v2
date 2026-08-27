@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { OrderIdShort } from "@/components/ui/OrderIdShort";
 
@@ -53,7 +53,19 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { format } from "date-fns";
 import { getDateOnly } from "@/lib/formatDate";
-import { fmtTz } from "@/lib/partnerTime";
+import { fmtTz, todayLocalDate } from "@/lib/partnerTime";
+import {
+  ORDER_DATE_PRESETS,
+  resolveOrderDateRange,
+  addDaysToLocalDate,
+  type OrderDatePreset,
+} from "@/lib/orderDateFilter";
+import {
+  groupOrdersBySearch,
+  orderCustomerName,
+  orderCustomerPhone,
+  type OrderSearchGroup,
+} from "@/lib/orderSearch";
 import { OrderDetails } from "./OrderDetails";
 import { PickupOtpBadge } from "./PickupOtpBadge";
 import { selfCourierPill } from "@/lib/selfCourier";
@@ -85,6 +97,15 @@ export function AdminV2AllOrders() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [filter, setFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<string>("newest");
+  // Date-period filter. `datePreset` drives the query; the custom YYYY-MM-DD
+  // pair is only read when the preset is "custom". Draft vs applied is kept
+  // separate so typing a half-finished custom range doesn't refetch per digit.
+  const [datePreset, setDatePreset] = useState<OrderDatePreset>("all");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [draftStart, setDraftStart] = useState("");
+  const [draftEnd, setDraftEnd] = useState("");
+  const [dateError, setDateError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -120,6 +141,15 @@ export function AdminV2AllOrders() {
     return () => clearTimeout(t);
   }, [searchQuery]);
 
+  // Today in the restaurant's timezone — caps the custom date inputs so a
+  // future day can't be picked.
+  const today = useMemo(() => todayLocalDate(tz), [tz]);
+  // The active preset (+ applied custom pair) as UTC instants for the query.
+  const { startIso, endIso } = useMemo(() => {
+    const r = resolveOrderDateRange(datePreset, tz, { start: customStart, end: customEnd });
+    return { startIso: r?.startISO, endIso: r?.endISO };
+  }, [datePreset, tz, customStart, customEnd]);
+
   useEffect(() => {
     const loadOrders = async () => {
       if (userData?.id) {
@@ -133,6 +163,8 @@ export function AdminV2AllOrders() {
             status: filter,
             orderType,
             sortBy,
+            startDate: startIso,
+            endDate: endIso,
           });
           if (page) {
             setOrders(page.orders);
@@ -159,11 +191,35 @@ export function AdminV2AllOrders() {
     filter,
     orderType,
     sortBy,
+    startIso,
+    endIso,
   ]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filter, sortBy, debouncedSearch, orderType]);
+  }, [filter, sortBy, debouncedSearch, orderType, startIso, endIso]);
+
+  // Switch preset. Picking "Custom" seeds the inputs with the last 7 days so
+  // they're never blank; the range only applies once "Apply" is pressed.
+  const selectDatePreset = (key: OrderDatePreset) => {
+    setDateError(null);
+    if (key === "custom" && (!draftStart || !draftEnd)) {
+      setDraftStart(addDaysToLocalDate(today, -6));
+      setDraftEnd(today);
+    }
+    setDatePreset(key);
+  };
+
+  const applyCustomDate = () => {
+    if (!draftStart || !draftEnd) {
+      setDateError("Pick both a start and end date.");
+      return;
+    }
+    setDateError(null);
+    setCustomStart(draftStart);
+    setCustomEnd(draftEnd);
+    setDatePreset("custom");
+  };
 
   const handleDeleteOrder = async (order: Order) => {
     if (order.status === "completed") {
@@ -368,6 +424,52 @@ export function AdminV2AllOrders() {
   const totalPages = Math.max(1, Math.ceil(totalOrders / ITEMS_PER_PAGE));
   const paginatedOrders = filteredOrders;
 
+  // While searching, group the (server-filtered) page by what matched — order
+  // id, customer name, customer phone, else "other" — so a name hit reads
+  // differently from a phone hit. keepUnmatched: the server may have matched a
+  // field we can't re-derive here, so those rows still show under "Other".
+  const isSearching = debouncedSearch.trim().length > 0;
+  const searchGroups: OrderSearchGroup[] | null = isSearching
+    ? groupOrdersBySearch(paginatedOrders, debouncedSearch.trim(), true)
+    : null;
+
+  // Base "Table / Location" text — same fallback the columns already used.
+  const locationText = (order: Order) =>
+    order.tableName || order.tableNumber || order.deliveryAddress || "N/A";
+
+  // While searching, the location column also surfaces the customer name and
+  // phone (no other column shows them), so a name/phone hit is legible in the
+  // row it produced. Name, then phone, then the usual table/location line.
+  const renderLocationValue = (order: Order) => {
+    if (!isSearching) return locationText(order);
+    const name = orderCustomerName(order);
+    const phone = orderCustomerPhone(order);
+    if (!name && !phone) return locationText(order);
+    return (
+      <div className="flex flex-col gap-0.5">
+        {name && <span className="font-semibold">{name}</span>}
+        {phone && <span className="text-xs text-muted-foreground">{phone}</span>}
+        <span className="text-xs text-muted-foreground">{locationText(order)}</span>
+      </div>
+    );
+  };
+
+  // Render the flat page, or — while searching — the match-grouped sections.
+  // `renderHeader` differs between the desktop table (a full-width TableRow) and
+  // the mobile cards (a plain div), so each layout passes its own.
+  const renderGrouped = (
+    renderRow: (order: Order) => React.ReactNode,
+    renderHeader: (group: OrderSearchGroup) => React.ReactNode,
+  ) => {
+    if (!searchGroups) return paginatedOrders.map(renderRow);
+    return searchGroups.map((g) => (
+      <React.Fragment key={g.type}>
+        {renderHeader(g)}
+        {g.orders.map(renderRow)}
+      </React.Fragment>
+    ));
+  };
+
   if (editingOrderId && editingOrder) {
     return (
       <AdminV2EditOrder
@@ -401,7 +503,9 @@ export function AdminV2AllOrders() {
         <h1 className="text-2xl font-bold">All Orders History</h1>
 
         <div className="flex flex-col w-full md:w-auto gap-3">
-          <div className="relative">
+          {/* Fixed width so the search bar is the same size here and on the live
+              Orders screen, instead of stretching to the filter row's width. */}
+          <div className="relative w-full sm:w-[200px]">
             <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search orders..."
@@ -456,7 +560,69 @@ export function AdminV2AllOrders() {
                 </SelectContent>
               </Select>
             </div>
+
+            <div className="flex-1 min-w-[150px]">
+              <Select value={datePreset} onValueChange={(v) => selectDatePreset(v as OrderDatePreset)}>
+                <SelectTrigger>
+                  <Clock className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <SelectValue placeholder="Time period" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ORDER_DATE_PRESETS.map((p) => (
+                    <SelectItem key={p.key} value={p.key}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
+
+          {/* Custom range — only when "Custom" is picked. Nothing applies until
+              Apply is pressed, so a half-typed date never fires a query. */}
+          {datePreset === "custom" && (
+            <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/20 p-3">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="ord-from" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  From
+                </label>
+                <Input
+                  id="ord-from"
+                  type="date"
+                  value={draftStart}
+                  max={draftEnd || today}
+                  onChange={(e) => setDraftStart(e.target.value)}
+                  className="w-[150px]"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="ord-to" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  To
+                </label>
+                <Input
+                  id="ord-to"
+                  type="date"
+                  value={draftEnd}
+                  min={draftStart || undefined}
+                  max={today}
+                  onChange={(e) => setDraftEnd(e.target.value)}
+                  className="w-[150px]"
+                />
+              </div>
+              <Button size="sm" onClick={applyCustomDate}>
+                Apply
+              </Button>
+              {dateError ? (
+                <span className="text-xs text-red-600">{dateError}</span>
+              ) : customStart && customEnd ? (
+                <span className="text-xs text-muted-foreground">
+                  Showing {customStart} → {customEnd}
+                </span>
+              ) : (
+                <span className="text-xs text-muted-foreground">Pick a range and apply.</span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -481,7 +647,8 @@ export function AdminV2AllOrders() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {paginatedOrders.map((order) => (
+                {renderGrouped(
+                  (order) => (
                   <TableRow
                     key={order.id}
                     className="cursor-pointer hover:bg-muted/50"
@@ -540,12 +707,7 @@ export function AdminV2AllOrders() {
                     <TableCell className="text-xs text-muted-foreground font-mono">
                       <OrderIdShort id={order.id} />
                     </TableCell>
-                    <TableCell>
-                      {order.tableName ||
-                        order.tableNumber ||
-                        order.deliveryAddress ||
-                        "N/A"}
-                    </TableCell>
+                    <TableCell>{renderLocationValue(order)}</TableCell>
                     <TableCell>
                       <Badge
                         variant="outline"
@@ -671,7 +833,18 @@ export function AdminV2AllOrders() {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))}
+                  ),
+                  (g) => (
+                    <TableRow key={`head-${g.type}`} className="hover:bg-transparent">
+                      <TableCell
+                        colSpan={showGrowjetColumn ? 10 : 9}
+                        className="bg-muted py-2 text-xs font-bold uppercase tracking-wide text-muted-foreground"
+                      >
+                        {g.label} · {g.orders.length}
+                      </TableCell>
+                    </TableRow>
+                  ),
+                )}
                 {paginatedOrders.length === 0 && (
                   <TableRow>
                     <TableCell
@@ -688,7 +861,8 @@ export function AdminV2AllOrders() {
 
           {/* Mobile Card View */}
           <div className="md:hidden space-y-4">
-            {paginatedOrders.map((order) => (
+            {renderGrouped(
+              (order) => (
               <Card
                 key={order.id}
                 className="overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
@@ -749,10 +923,7 @@ export function AdminV2AllOrders() {
                         <MapPin className="h-4 w-4 flex-shrink-0 mt-0.5 text-muted-foreground" />
                       )}
                       <span className="font-medium break-words">
-                        {order.tableName ||
-                          order.tableNumber ||
-                          order.deliveryAddress ||
-                          "N/A"}
+                        {renderLocationValue(order)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 justify-end">
@@ -844,7 +1015,16 @@ export function AdminV2AllOrders() {
                   </div>
                 </CardFooter>
               </Card>
-            ))}
+              ),
+              (g) => (
+                <div
+                  key={`mhead-${g.type}`}
+                  className="rounded-md bg-muted px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground"
+                >
+                  {g.label} · {g.orders.length}
+                </div>
+              ),
+            )}
             {paginatedOrders.length === 0 && (
               <div className="text-center py-8 text-muted-foreground">
                 No orders found
