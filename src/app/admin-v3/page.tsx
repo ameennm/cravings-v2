@@ -18,6 +18,7 @@ import { SubscriptionGate } from "@/components/admin-v2/SubscriptionGate";
 import { V3_OWNED_VIEWS, SETTINGS_DEEP_LINKS } from "@/components/admin-v3/navItems";
 import { currentScreenParams, useReturnTo } from "@/components/admin-v3/returnTo";
 import { V3_VIEWS, V3_WA_SCREENS } from "@/components/admin-v3/viewRegistry";
+import { useV3Chrome } from "@/components/admin-v3/chrome";
 import type { AdminV3WhatsAppScreen } from "@/components/admin-v3/AdminV3WhatsApp";
 
 /**
@@ -29,6 +30,7 @@ import type { AdminV3WhatsAppScreen } from "@/components/admin-v3/AdminV3WhatsAp
  * a v3 partner to /admin-v3 only on a BARE visit, so these deep links do not
  * bounce back. See the isV3DeepLink note in src/app/admin-v2/layout.tsx.
  */
+
 export default function AdminV3Page() {
   const { activeView, setActiveView, setSelectedOrderId } = useAdminStore();
   const { userData, signOut } = useAuthStore();
@@ -156,6 +158,18 @@ export default function AdminV3Page() {
       prevViewRef.current = activeView;
     }
   }, [activeView]);
+
+  // A full-window screen — today only the WhatsApp flow builder — hides the
+  // sidebar for as long as it is open and gives it straight back on the way out.
+  // Driven by the screen itself (see components/admin-v3/chrome.ts) because the
+  // shell cannot tell the builder from the Flows list it opens from: both are
+  // the same waScreen. No toggle is offered for it; leaving the builder is the
+  // way back, so a button that hides the nav again would be the only thing it
+  // could usefully do.
+  const fullBleed = useV3Chrome((s) => s.fullBleed);
+  React.useEffect(() => {
+    setSidebarOpen(!fullBleed);
+  }, [fullBleed]);
 
   // Leaving WhatsApp must drop its sub-screen, or coming back later reopens
   // whatever was last inspected instead of the hub.
@@ -348,7 +362,8 @@ export default function AdminV3Page() {
             onRefresh={handleRefresh}
             refreshing={refreshing}
             onOpenDrawer={() => setDrawerOpen(true)}
-            // POS only — the header renders no toggle without a handler.
+            // POS only — the header renders no toggle without a handler. The
+            // flow builder deliberately has none: closing it restores the nav.
             onToggleSidebar={
               activeView === "POS" ? () => setSidebarOpen((o) => !o) : undefined
             }

@@ -38,6 +38,9 @@ import {
 } from "@/lib/whatsappFlow/questionnaire";
 
 import { AdminV3Button } from "../ui/primitives";
+import { FlowCanvas, autoLayout, needsLayout } from "./FlowCanvas";
+import { useV3Chrome } from "../chrome";
+import type { Connection } from "@xyflow/react";
 import {
   Chip,
   Field,
@@ -257,8 +260,23 @@ export function FlowEditor({
       {
         id,
         type,
-        // Kept sane so the same document still lays out in admin-v2's canvas.
-        position: { x: 420 + ns.length * 16, y: 120 + ns.length * 16 },
+        // Placed to the RIGHT of the step it continues, which is where the eye
+        // already is on a left-to-right canvas. The old value was a fixed
+        // diagonal staircase — fine when nothing rendered positions, unreadable
+        // now that they are the layout.
+        position: (() => {
+          const from = tail ? ns.find((n) => n.id === tail.id) : null;
+          const base = from?.position ?? { x: 60, y: 40 };
+          const taken = (y: number) =>
+            ns.some(
+              (n) =>
+                Math.abs((n.position?.x ?? 0) - (base.x + 300)) < 40 &&
+                Math.abs((n.position?.y ?? 0) - y) < 40,
+            );
+          let y = base.y;
+          while (taken(y)) y += 190;
+          return { x: base.x + 300, y };
+        })(),
         data: defaultData(type),
       },
     ]);
@@ -282,6 +300,49 @@ export function FlowEditor({
 
   const rewire = (sourceId: string, handle: string | null, targetId: string) =>
     setEdges((es) => setTarget(es, sourceId, handle, targetId));
+
+  /* ----------------------------------------------------------- canvas */
+
+  // A wire dragged on the canvas is the same edit as choosing a destination in
+  // the inspector, so it goes through setTarget too — one outlet keeps one
+  // target, and the two ways of saying it cannot disagree.
+  const onConnect = React.useCallback((c: Connection) => {
+    if (!c.source || !c.target || c.source === c.target) return;
+    setEdges((es) => setTarget(es, c.source!, c.sourceHandle ?? null, c.target!));
+  }, []);
+
+  const onTidy = React.useCallback(() => {
+    setNodes((ns) => autoLayout(ns, edges));
+  }, [edges]);
+
+  // Stable identity: it is baked into every node's data, so an inline arrow
+  // would rebuild all of them on each render and make xyflow re-measure.
+  const onOpenNode = React.useCallback((id: string) => {
+    setSelectedId(id);
+    setSheetOpen(true);
+  }, []);
+
+  // The builder is a canvas: it takes the whole window and gives the sidebar
+  // back on the way out. Tied to this component's lifetime rather than to a
+  // route, so closing the editor — by Back, by save, or by unmounting for any
+  // other reason — restores the shell exactly once.
+  React.useEffect(() => {
+    const { setFullBleed } = useV3Chrome.getState();
+    setFullBleed(true);
+    return () => setFullBleed(false);
+  }, []);
+
+  // Flows authored in the old column editor carry the diagonal staircase it
+  // stamped, which is not a layout. Straighten those once, on open, so nobody
+  // meets a pile of overlapping cards — but never touch a flow whose positions
+  // were arranged by hand (here or in admin-v2).
+  const laidOutRef = React.useRef(false);
+  React.useEffect(() => {
+    if (laidOutRef.current || loading || nodes.length === 0) return;
+    laidOutRef.current = true;
+    if (needsLayout(nodes)) setNodes((ns) => autoLayout(ns, edges));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, nodes.length]);
 
   /* ------------------------------------------------------------------ save */
 
@@ -468,60 +529,35 @@ export function FlowEditor({
             </div>
           </div>
 
-          {/* ---------------------------------------------------- column */}
-          <div className="flex min-h-0 min-w-0 flex-[1_1_240px] flex-col overflow-hidden bg-zinc-50 [background-image:radial-gradient(theme(colors.zinc.200)_1px,transparent_1px)] [background-size:18px_18px] dark:bg-zinc-950 dark:[background-image:radial-gradient(theme(colors.zinc.800)_1px,transparent_1px)]">
-            <div className="min-h-0 flex-1 overflow-auto p-4 lg:p-6">
-              <div className="mx-auto flex min-w-0 max-w-[520px] flex-col">
-                {steps.map((s, i) => {
-                  const prev = i > 0 ? steps[i - 1] : null;
-                  return (
-                    <React.Fragment key={s.node.id}>
-                      {i > 0 &&
-                        (s.reachable && prev?.reachable ? (
-                          <Connector label={s.via} />
-                        ) : !s.reachable && prev?.reachable ? (
-                          <div className="py-3.5">
-                            <GroupLabel>Not connected yet</GroupLabel>
-                          </div>
-                        ) : (
-                          <div className="h-2.5" />
-                        ))}
-                      {i === 0 && !s.reachable && (
-                        <div className="pb-3.5">
-                          <GroupLabel>Not connected yet</GroupLabel>
-                        </div>
-                      )}
-                      <StepCard
-                        node={s.node}
-                        selected={s.node.id === selectedId}
-                        onSelect={() => {
-                          setSelectedId(s.node.id);
-                          setSheetOpen(true);
-                        }}
-                      />
-                    </React.Fragment>
-                  );
-                })}
-
-                {steps.length > 0 && (
-                  <div className="flex flex-col items-center py-1.5">
-                    <span className="h-3 w-px bg-zinc-300 dark:bg-zinc-700" />
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => addNode("send_text")}
-                  className="flex items-center justify-center gap-2 rounded-[10px] border border-dashed border-zinc-300 bg-white/60 p-[13px] text-[12.5px] font-medium leading-none text-zinc-500 transition-colors hover:bg-white hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-50"
-                >
-                  <Plus size={14} strokeWidth={2} />
-                  Add a step
-                </button>
-              </div>
+          {/* ---------------------------------------------------- canvas */}
+          <div className="relative flex min-h-0 min-w-0 flex-[1_1_240px] flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950">
+            <div className="min-h-0 flex-1">
+              <FlowCanvas
+                nodes={nodes}
+                edges={edges}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                // Double-click opens the inspector. A single click only selects,
+                // so dragging a card around does not keep throwing the editor
+                // open — on mobile the sheet button below is the way in.
+                onOpen={onOpenNode}
+                onNodesMove={setNodes}
+                onEdgesChange={setEdges}
+                onConnect={onConnect}
+                onTidy={onTidy}
+              />
             </div>
 
             {/* ------------------------------------------------- status bar */}
             <div className="flex flex-none flex-wrap items-center gap-2.5 border-t border-zinc-200 bg-white/[0.86] px-3.5 py-2.5 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-950/[0.86]">
+              <AdminV3Button
+                variant="secondary"
+                className="h-8 gap-1.5 px-2.5 text-[12.5px] font-medium"
+                onClick={() => addNode("send_text")}
+              >
+                <Plus size={14} strokeWidth={2} />
+                Add step
+              </AdminV3Button>
               <span className="text-[12px] font-normal leading-none text-zinc-400 dark:text-zinc-500">
                 {selected && selectedIndex >= 0
                   ? `Step ${selectedIndex + 1} of ${steps.length} · ${NODE_META[selected.type].label}`
@@ -633,8 +669,6 @@ function PaletteItem({ type, onAdd }: { type: FlowNodeType; onAdd: () => void })
     </button>
   );
 }
-
-/* -------------------------------------------------------------- step card */
 
 function Connector({ label }: { label?: string }) {
   return (
