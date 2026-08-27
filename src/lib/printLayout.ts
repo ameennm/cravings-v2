@@ -285,3 +285,35 @@ export function formatGeneratedAt(timeZone: string, when: Date = new Date()): st
     // en-GB renders the period lowercase ("pm"); the desktop uses "PM".
     .replace(/\b(am|pm)\b/gi, (p) => p.toUpperCase());
 }
+
+/**
+ * The store address to print at the top of a bill.
+ *
+ * Priority is `location` first — that is the "Address" box in the dashboard's
+ * Location settings, the field a restaurant actually curates and the one they
+ * expect to see on their bill.
+ *
+ * It used to start at `location_details`, a supplementary field meant for
+ * landmarks and floor numbers and empty for most partners, then fall through to
+ * `address` — which the /bill page itself overwrites with the geocoder's
+ * formatted string. So bills printed a machine-written address while the
+ * partner's own went unused. Mehroo Kitchen had curated 59 clean characters and
+ * printed 177 of "Sy.No.26/3, 1 Acre 9 u~tas, In Front or Wood Share Villa, ...".
+ *
+ * A candidate that is just a link is skipped: at least one partner has pasted a
+ * maps.app.goo.gl short link into the Address box, and a URL is not something a
+ * customer can read off a receipt.
+ */
+export function resolveStoreAddress(partner: any, geocoded?: string | null): string {
+  const usable = (v: unknown): string => {
+    const s = typeof v === "string" ? v.trim() : "";
+    return !s || /^https?:\/\//i.test(s) ? "" : s;
+  };
+  return (
+    usable(partner?.location) ||
+    usable(partner?.location_details) ||
+    usable(partner?.address) ||
+    usable(geocoded) ||
+    ""
+  );
+}

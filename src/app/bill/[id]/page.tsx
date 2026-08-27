@@ -8,7 +8,7 @@ import { getExtraCharge } from "@/lib/getExtraCharge";
 import { displayChargeName } from "@/lib/chargeLabel";
 import { withCategoryInName, isBillCategoryNameEnabled } from "@/lib/billItemName";
 import { isVatEnabled, getTrn } from "@/lib/taxLabel";
-import { getBillLayout, isFullArabic, isBillDetailQrEnabled, isBillLogoEnabled, getBillLogoUrl, resolveBillRider, formatGeneratedAt } from "@/lib/printLayout";
+import { getBillLayout, isFullArabic, isBillDetailQrEnabled, isBillLogoEnabled, getBillLogoUrl, resolveBillRider, resolveStoreAddress, formatGeneratedAt } from "@/lib/printLayout";
 import { makeLabeler } from "@/lib/arabicBillLabels";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { getDispatchTracking, getPorterTracking } from "@/app/actions/porterBridge";
@@ -81,6 +81,7 @@ query GetOrder($id: uuid!) {
       upi_id
       show_payment_qr
       delivery_rules
+      location
     }
     gst_included
     extra_charges
@@ -223,10 +224,10 @@ const PrintOrderPage = () => {
           qrCode: qrCodeUrl,
           notes: orders_by_pk.notes || "",
           address: sanitizePrintText(
-            orders_by_pk.partner?.location_details ||
-              orders_by_pk.partner?.address ||
-              geoData?.features?.[0]?.properties?.place_formatted ||
-              ""
+            resolveStoreAddress(
+              orders_by_pk.partner,
+              geoData?.features?.[0]?.properties?.place_formatted,
+            ),
           ),
           fssai_licence_no:
             orders_by_pk.partner?.fssai_licence_no || null,
