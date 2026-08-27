@@ -13,13 +13,12 @@ import {
   saveOwnRazorpayCredentials,
   setOwnRazorpayEnabled,
 } from "@/app/actions/razorpayPartner";
+import {
+  RAZORPAY_WEBHOOK_URL as WEBHOOK_URL,
+  RAZORPAY_WEBHOOK_EVENTS as WEBHOOK_EVENTS,
+} from "@/lib/razorpayWebhook";
 
 type Status = Awaited<ReturnType<typeof getOwnRazorpayStatus>>;
-
-const WEBHOOK_URL =
-  (process.env.NEXT_PUBLIC_BASE_URL || "https://menuthere.com") + "/api/fhc/razorpay/webhooks";
-// Events the /api/fhc/razorpay webhook route handles.
-const WEBHOOK_EVENTS = "payment.captured, payment.failed";
 
 /**
  * Manage a Razorpay account for online payments. Usable by a superadmin (any

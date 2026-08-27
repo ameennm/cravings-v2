@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Loader2 } from "lucide-react";
+import { Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -9,6 +9,10 @@ import {
   saveOwnRazorpayCredentials,
   setOwnRazorpayEnabled,
 } from "@/app/actions/razorpayPartner";
+import {
+  RAZORPAY_WEBHOOK_URL,
+  RAZORPAY_WEBHOOK_EVENTS,
+} from "@/lib/razorpayWebhook";
 
 import { AdminV3Button } from "../ui/primitives";
 import {
@@ -69,7 +73,17 @@ export function GatewayPage({
   const [loading, setLoading] = React.useState(true);
   const [keyId, setKeyId] = React.useState("");
   const [keySecret, setKeySecret] = React.useState("");
+  const [webhookSecret, setWebhookSecret] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+
+  const copy = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copied`);
+    } catch {
+      toast.error("Copy failed");
+    }
+  };
 
   // The saved Razorpay flag IS the current choice — there is no separate column
   // recording "which gateway", and inventing one would let the two disagree.
@@ -107,10 +121,26 @@ export function GatewayPage({
     setSaving(true);
     try {
       if (provider === "razorpay") {
-        if (keyId.trim()) {
+        // Save whenever the partner typed ANY credential — including the webhook
+        // secret on its own (adding it after first setup). The server requires a
+        // Key ID to write the row (it is not a secret), so a webhook-secret-only
+        // save on an existing connection still needs the key re-entered — same
+        // rule as admin-v2's OwnRazorpayCard.
+        const wantsCredSave =
+          !!(keyId.trim() || keySecret.trim() || webhookSecret.trim());
+        if (wantsCredSave || !rzpConnected) {
+          if (!keyId.trim()) {
+            toast.error(
+              rzpConnected
+                ? "Re-enter your Key ID to update the saved secrets"
+                : "Key ID is required",
+            );
+            return;
+          }
           const r = await saveOwnRazorpayCredentials(partnerId, {
             keyId: keyId.trim(),
             keySecret: keySecret.trim() || undefined,
+            webhookSecret: webhookSecret.trim() || undefined,
           });
           if (!r.ok) {
             toast.error(r.error || "Could not save the Razorpay credentials");
@@ -118,6 +148,7 @@ export function GatewayPage({
           }
           setKeyId("");
           setKeySecret("");
+          setWebhookSecret("");
         }
         const e = await setOwnRazorpayEnabled(partnerId, true);
         if (!e.ok) {
@@ -219,6 +250,53 @@ export function GatewayPage({
             Money is collected straight into your own Razorpay account — the
             platform never holds it.
           </Note>
+
+          {/* Webhook secret — the same value the partner sets on the Razorpay
+              webhook below. Without it, Razorpay's server-to-server confirmation
+              can't be verified, so an order is only marked paid from the
+              customer's browser return (lost if they close the tab). */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="flex-1 text-[12.5px] font-medium leading-none text-zinc-700 dark:text-zinc-300">
+              Webhook secret
+            </span>
+            {loading ? null : status?.hasWebhookSecret ? (
+              <StateChip tone="green">Saved</StateChip>
+            ) : (
+              <StateChip tone="amber">Recommended</StateChip>
+            )}
+          </div>
+          <FieldRow>
+            <TextField
+              label="Webhook secret"
+              hint="stored encrypted"
+              value={webhookSecret}
+              onChange={setWebhookSecret}
+              placeholder={
+                status?.hasWebhookSecret
+                  ? "Leave blank to keep the saved one"
+                  : "Any strong secret you choose"
+              }
+              basis="100%"
+            />
+          </FieldRow>
+
+          {/* What to paste into the Razorpay dashboard. URL + events come from
+              the shared constants so admin-v2 and admin-v3 never drift. */}
+          <div className="space-y-2.5 rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-3 dark:border-zinc-800 dark:bg-zinc-800/40">
+            <div className="text-[12px] font-semibold leading-none text-zinc-700 dark:text-zinc-300">
+              Add this webhook in Razorpay → Settings → Webhooks
+            </div>
+            <CopyField label="Webhook URL" value={RAZORPAY_WEBHOOK_URL} onCopy={copy} />
+            <CopyField
+              label="Active events"
+              value={RAZORPAY_WEBHOOK_EVENTS}
+              onCopy={copy}
+            />
+            <div className="text-[11.5px] leading-[1.5] text-zinc-400 dark:text-zinc-500">
+              Set the webhook&rsquo;s <b>Secret</b> to the exact value entered
+              above.
+            </div>
+          </div>
         </>
       )}
 
@@ -248,5 +326,38 @@ export function GatewayPage({
         </div>
       ) : null}
     </SettingsCard>
+  );
+}
+
+/** A read-only value with a copy button — the webhook URL / events a partner
+ *  pastes into the Razorpay dashboard. */
+function CopyField({
+  label,
+  value,
+  onCopy,
+}: {
+  label: string;
+  value: string;
+  onCopy: (text: string, label: string) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-1 text-[11px] font-medium leading-none text-zinc-400 dark:text-zinc-500">
+        {label}
+      </div>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-[11.5px] text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+          {value}
+        </code>
+        <AdminV3Button
+          variant="secondary"
+          className="h-[30px] shrink-0 px-2.5 text-[12px]"
+          onClick={() => onCopy(value, label)}
+        >
+          <Copy className="h-3.5 w-3.5" />
+          Copy
+        </AdminV3Button>
+      </div>
+    </div>
   );
 }
