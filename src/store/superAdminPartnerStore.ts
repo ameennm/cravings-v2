@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import {
   partnerMutation,
-  partnerQuery,
+  partnerByEmailAndStoreQuery,
   updatePartnerBannerMutation,
 } from "@/api/auth";
 import { toast } from "sonner";
@@ -129,11 +129,28 @@ export const useSuperAdminPartnerStore = create<SuperAdminPartnerState>()(
       ) => {
         set({ loading: true, error: null });
         try {
-          const existingPartner = await fetchFromHasura(partnerQuery, {
-            email,
+          // Keyed on email + store name, and case-insensitive.
+          //
+          // The old check was `_eq` on the raw email, wrong in both directions:
+          // "Foo@x.com" slipped past an existing "foo@x.com", while an owner
+          // legitimately opening a SECOND restaurant on one login was refused —
+          // and that happens (martrixstore@gmail.com runs Burger Factory and
+          // Biryani Zone, both real, both taking orders). Same rule as
+          // onBoardUserSignup, so the two creation routes cannot disagree about
+          // what counts as a duplicate.
+          const cleanEmail = String(email ?? "").trim();
+          const cleanStore = String(hotelName ?? "").trim();
+          // _ilike treats % and _ as wildcards and underscores are ordinary in an
+          // email address, so escape before matching.
+          const escLike = (v: string) => v.replace(/([\\%_])/g, "\\$1");
+          const existingPartner = await fetchFromHasura(partnerByEmailAndStoreQuery, {
+            email: escLike(cleanEmail),
+            store_name: escLike(cleanStore),
           });
           if (existingPartner?.partners?.length > 0) {
-            throw new Error("A partner account with this email already exists");
+            throw new Error(
+              `An account for "${cleanStore}" already exists with this email.`,
+            );
           }
 
           const response = (await fetchFromHasura(partnerMutation, {

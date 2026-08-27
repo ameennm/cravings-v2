@@ -67,10 +67,22 @@ export const onBoardUserSignup = async (
                     );
                 }
             } catch (e) {
-                // Only swallow LOOKUP failures — never the duplicate error above,
-                // or the guard would be defeated by its own error handling.
+                // The duplicate error itself must always propagate, or the guard
+                // would be defeated by its own error handling.
                 if (e instanceof Error && e.message.includes("already exists")) throw e;
-                console.warn("[onboard] duplicate check failed, continuing:", e);
+                // FAIL CLOSED. The instinct is to continue when the lookup breaks,
+                // so a transient blip cannot cost a signup — that is what the
+                // /get-started client does ("the backend will reject duplicates
+                // anyway", which was untrue until this guard existed). But the
+                // lookup and the insert hit the SAME Hasura: if the read just
+                // failed, the write is unlikely to succeed either, so continuing
+                // buys almost nothing. The two outcomes are not symmetrical —
+                // refusing costs a retry, while proceeding blind can create a
+                // second live restaurant that someone has to unpick by hand.
+                console.error("[onboard] duplicate check failed, refusing:", e);
+                throw new Error(
+                    "We couldn't verify your account just now. Please try again in a moment.",
+                );
             }
         }
 
