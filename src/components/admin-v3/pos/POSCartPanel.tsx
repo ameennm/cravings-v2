@@ -48,7 +48,7 @@ import { subscribeToHasura } from "@/lib/hasuraSubscription";
 import { isCancelledOrderFrozen, isCompletedOrderLockEnabled } from "@/lib/orderStatus";
 import { localDateInTz, todayLocalDate, todayRange } from "@/lib/partnerTime";
 import { printKotAndBill, type PrintDoc } from "@/lib/printOrder";
-import { posMethodLabel, getOrderSubType } from "@/lib/orderLabels";
+import { posMethodLabel } from "@/lib/orderLabels";
 import { computeRoundOff, isRoundOffEnabled } from "@/lib/roundOff";
 import {
   applyTakeawayAdjustment,
@@ -730,14 +730,13 @@ export function POSCartPanel({
   const startPrint = (docs: PrintDoc[]) => {
     if (!activeOrderData) return;
     // Only a BILL needs a payment method — a KOT is a kitchen ticket and never
-    // showed one. And on delivery nobody at the counter can know it yet: the
-    // rider collects at the door, or it was paid online.
+    // showed one. Every order type is treated the same now (dine-in, takeaway
+    // AND delivery): if a bill is asked for and no method is set yet, detour
+    // through the chooser first. Delivery used to be exempt on the theory the
+    // rider collects later, but the counter still needs to record how a POS
+    // order was paid — same as takeaway.
     const needsBill = docs.includes("bill");
-    const isDelivery =
-      activeOrderData.type === "delivery" ||
-      (typeof activeOrderData.deliveryAddress === "string" &&
-        activeOrderData.deliveryAddress.trim().length > 0);
-    if (needsBill && !activeOrderData.payment_method && !isDelivery) {
+    if (needsBill && !activeOrderData.payment_method) {
       setPendingPrintDocs(docs);
       setIsSelectingPaymentMethod(true);
       return;
@@ -789,14 +788,6 @@ export function POSCartPanel({
     !!activeOrderData &&
     (userData?.role !== "captain" || activeOrderData.status !== "completed") &&
     !(isCompletedOrderLockEnabled(userData) && activeOrderData.status === "completed");
-
-  // Payment type is a counter concept: on a real delivery nobody at the counter
-  // knows how it was paid (rider collects, or it was online). Use the SUB-type,
-  // not `type`: a takeaway is stored as `type: "delivery"` with no address, so a
-  // plain `type === "delivery"` check wrongly hid the selector for takeaways —
-  // exactly the POS orders that need it. Only a delivery WITH an address hides.
-  const activeIsDelivery =
-    !!activeOrderData && getOrderSubType(activeOrderData) === "delivery";
 
   const statusOptions =
     isCompletedOrderLockEnabled(userData) && activeOrderData?.status === "completed"
@@ -1796,9 +1787,10 @@ export function POSCartPanel({
             ) : (
               <>
                 {/* Payment type — set how the customer paid straight from the
-                    order detail, above the print actions. */}
-                {!activeIsDelivery && (
-                  <div className="mb-3">
+                    order detail, above the print actions. Shown for EVERY order
+                    type (dine-in, takeaway, delivery): the counter should be
+                    able to record how any POS order was paid. */}
+                <div className="mb-3">
                     <div className="mb-1.5 flex items-center justify-between">
                       <span className={FIELD_LABEL}>Payment</span>
                       <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
@@ -1833,8 +1825,7 @@ export function POSCartPanel({
                         );
                       })}
                     </div>
-                  </div>
-                )}
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"

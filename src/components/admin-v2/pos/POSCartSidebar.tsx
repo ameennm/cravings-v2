@@ -42,8 +42,8 @@ import {
 } from "@/components/ui/select";
 import { ArrowLeft, Printer } from "lucide-react";
 import { printKotAndBill, type PrintDoc } from "@/lib/printOrder";
+import { posMethodLabel } from "@/lib/orderLabels";
 import { PasswordProtectionModal } from "../PasswordProtectionModal";
-import { isRealDeliveryOrder } from "@/lib/ownDriverDispatch";
 
 interface POSCartSidebarProps {
     onMobileBack?: () => void;
@@ -548,24 +548,14 @@ export function POSCartSidebar({ onMobileBack, initialViewMode = "current" }: PO
     const startPrint = (docs: PrintDoc[]) => {
         if (!activeOrderData) return;
         // Only a BILL needs a payment method — a KOT is a kitchen ticket and
-        // never showed one. And on delivery nobody at the counter can know it
-        // yet: the rider collects at the door, or it was paid online. Asking
-        // there either blocks the print or trains staff to pick a wrong value;
-        // it is recorded afterwards from the order's Payment Details card.
+        // never showed one. Every order type is treated the same now (dine-in,
+        // takeaway AND delivery): if a bill is asked for and no method is set
+        // yet, detour through the chooser first. The counter can also set it
+        // inline from the Payment row below before ever printing. Delivery used
+        // to be exempt on the theory the rider collects later, but the counter
+        // still needs to record how a POS order was paid.
         const needsBill = docs.includes("bill");
-        // TAKEAWAY IS STORED AS type "delivery" WITH NO ADDRESS — the same test
-        // this component uses a few lines below to label the order. The old
-        // condition matched on the type alone, so every takeaway counted as a
-        // delivery and skipped the chooser: the counter printed a takeaway bill
-        // with no payment method and nothing ever asked for one. 723 of 3320 POS
-        // takeaway orders have no payment method, against 156 of 2926 dine-in.
-        //
-        // The exemption is about who collects the money, not the type string. On
-        // a real delivery the rider collects at the door or it was paid online,
-        // so nobody at the counter can know it yet. A takeaway is handed over at
-        // that counter, by the person printing the bill — exactly the case the
-        // chooser exists for.
-        if (needsBill && !activeOrderData.payment_method && !isRealDeliveryOrder(activeOrderData as any)) {
+        if (needsBill && !activeOrderData.payment_method) {
             setPendingPrintDocs(docs);
             setIsSelectingPaymentMethod(true);
             return;
@@ -594,6 +584,23 @@ export function POSCartSidebar({ onMobileBack, initialViewMode = "current" }: PO
             },
         });
         setIsSelectingPaymentMethod(false);
+    };
+
+    // Record the payment type straight from the order-detail panel, independent
+    // of printing — the counter can mark how the customer paid the moment the
+    // order is placed, for ANY order type. Tapping the selected method again
+    // clears it back to "not set". Mirrors admin-v3's inline selector.
+    const setActiveOrderPaymentMethod = async (method: string) => {
+        if (!activeOrderData) return;
+        const order = activeOrderData;
+        const next = order.payment_method === method ? "" : method;
+        try {
+            await updateOrderPaymentMethod(order.id, next);
+            setSelectedOrder({ ...order, payment_method: next });
+        } catch (e) {
+            console.error("[V2 POS] payment method update failed:", e);
+            toast.error("Couldn't record the payment method");
+        }
     };
 
     return (
@@ -1335,6 +1342,40 @@ export function POSCartSidebar({ onMobileBack, initialViewMode = "current" }: PO
                                     </div>
                                 </div>
                             ) : (
+                                <div className="space-y-3">
+                                {/* Payment type — record how the customer paid straight
+                                    from the order detail, for EVERY order type (dine-in,
+                                    takeaway, delivery). Tap the active method to clear it.
+                                    Mirrors admin-v3's inline POS payment selector. */}
+                                <div>
+                                    <div className="flex items-center justify-between mb-1.5">
+                                        <span className="text-xs font-medium text-muted-foreground">Payment</span>
+                                        <span className="text-[11px] font-medium text-muted-foreground">
+                                            {activeOrderData.payment_method
+                                                ? posMethodLabel(activeOrderData.payment_method)
+                                                : "Not set"}
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-2">
+                                        {([
+                                            { value: 'cash', label: 'Cash' },
+                                            { value: 'upi', label: 'UPI' },
+                                            { value: 'card', label: 'Card' },
+                                        ] as const).map((m) => {
+                                            const active = activeOrderData.payment_method === m.value;
+                                            return (
+                                                <Button
+                                                    key={m.value}
+                                                    variant={active ? 'default' : 'outline'}
+                                                    onClick={() => setActiveOrderPaymentMethod(m.value)}
+                                                    className={active ? 'w-full' : 'w-full hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200'}
+                                                >
+                                                    {m.label}
+                                                </Button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
                                 <div className="grid grid-cols-2 gap-3">
                                     <Button variant="outline" className="w-full" onClick={handlePrintBill}>
                                         <Printer className="h-4 w-4 mr-2" />
@@ -1365,6 +1406,7 @@ export function POSCartSidebar({ onMobileBack, initialViewMode = "current" }: PO
                                             Edit Order
                                         </Button>
                                     )}
+                                </div>
                                 </div>
                             )}
                         </div>
