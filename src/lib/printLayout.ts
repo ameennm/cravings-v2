@@ -67,18 +67,12 @@ export function isBillLogoEnabled(deliveryRules: any): boolean {
   return !!parseDeliveryRules(deliveryRules)?.bill_show_logo;
 }
 
-/**
- * Whether to print the assigned delivery rider's name and phone on the bill
- * (partners.delivery_rules.bill_show_delivery_boy). Off by default: most
- * partners do not want the rider's personal number on the customer's copy.
- *
- * Only meaningful on an order that actually has a rider assigned — the /bill
- * page omits the block entirely when there is none, so consumers of the print
- * payload can simply print what they are given.
- */
-export function isBillDeliveryBoyEnabled(deliveryRules: any): boolean {
-  return !!parseDeliveryRules(deliveryRules)?.bill_show_delivery_boy;
-}
+// The rider block used to sit behind delivery_rules.bill_show_delivery_boy,
+// off by default. In practice that meant it printed for almost nobody — a
+// partner would see the rider on their dashboard, print the bill, and get no
+// heading, no name, no phone, with nothing to indicate a switch was the cause.
+// The block is now unconditional: if an order has a rider, the bill says who.
+// The stored key is left alone; nothing reads it any more.
 
 /**
  * The uploaded bill-logo image URL (partners.delivery_rules.bill_logo_url), or

@@ -8,7 +8,7 @@ import { getExtraCharge } from "@/lib/getExtraCharge";
 import { displayChargeName } from "@/lib/chargeLabel";
 import { withCategoryInName, isBillCategoryNameEnabled } from "@/lib/billItemName";
 import { isVatEnabled, getTrn } from "@/lib/taxLabel";
-import { getBillLayout, isFullArabic, isBillDetailQrEnabled, isBillLogoEnabled, getBillLogoUrl, isBillDeliveryBoyEnabled, resolveBillRider, formatGeneratedAt } from "@/lib/printLayout";
+import { getBillLayout, isFullArabic, isBillDetailQrEnabled, isBillLogoEnabled, getBillLogoUrl, resolveBillRider, formatGeneratedAt } from "@/lib/printLayout";
 import { makeLabeler } from "@/lib/arabicBillLabels";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { getDispatchTracking, getPorterTracking } from "@/app/actions/porterBridge";
@@ -319,10 +319,7 @@ const PrintOrderPage = () => {
         // hold up a print. Worst case we fall through and print exactly the
         // bill we would have printed anyway.
         let riderRow: any = orders_by_pk;
-        if (
-          isBillDeliveryBoyEnabled(formattedOrder.partner?.delivery_rules) &&
-          !resolveBillRider(orders_by_pk)
-        ) {
+        if (!resolveBillRider(orders_by_pk)) {
           const dispatchId = orders_by_pk.delivery_provider_meta?.dispatchId;
           const isPorter = orders_by_pk.delivery_provider === "porter";
           if (dispatchId || isPorter) {
@@ -397,14 +394,11 @@ const PrintOrderPage = () => {
                   google_maps_link: `https://www.google.com/maps/place/${formattedOrder.delivery_location.coordinates[1]},${formattedOrder.delivery_location.coordinates[0]}`,
                 }
                 : null,
-              // Only sent when the partner has asked for it AND a rider is
-              // actually assigned, so consumers of this payload (the Cravings
-              // app and the desktop print app) can print whatever they are
-              // given without re-reading the setting.
+              // Whoever is carrying this order — the partner's own delivery boy,
+              // Porter, Rapido, or the pool. resolveBillRider knows where each
+              // one records its rider; null here means no rider is assigned yet,
+              // and the print app simply omits the block.
               delivery_boy: (() => {
-                if (!isBillDeliveryBoyEnabled(formattedOrder.partner?.delivery_rules)) return null;
-                // Porter/Rapido/pool riders never touch orders.delivery_boy —
-                // see resolveBillRider for where each courier writes its rider.
                 const rider = resolveBillRider(riderRow);
                 return rider
                   ? { name: sanitizePrintText(rider.name), phone: rider.phone }
