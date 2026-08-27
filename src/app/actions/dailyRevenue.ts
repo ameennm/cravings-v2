@@ -26,6 +26,14 @@ export type DailyRevenueRow = {
   revenue: number;
 };
 
+/** One line of an order, for the expandable transaction detail. */
+export type RevenueTransactionItem = {
+  name: string;
+  quantity: number;
+  /** Unit price (offer price when present, else menu price). */
+  price: number;
+};
+
 /** A single order, for the per-transaction breakdown of a single day. */
 export type RevenueTransaction = {
   /** Order UUID. */
@@ -41,6 +49,12 @@ export type RevenueTransaction = {
   source: string | null;
   /** POS payment method chosen at billing: cash / upi / card (null = not set). */
   paymentMethod: string | null;
+  /** Customer's name (from the linked user, else the order's own field). */
+  customerName: string | null;
+  /** Customer's phone (from the linked user, else the order's own field). */
+  customerPhone: string | null;
+  /** The ordered line items (name / qty / unit price). */
+  items: RevenueTransactionItem[];
 };
 
 export type DailyRevenueResult =
@@ -87,7 +101,15 @@ const getPartnerOrders = `
       payment_method
       source
       status
-      source
+      phone
+      user {
+        full_name
+        phone
+      }
+      order_items {
+        quantity
+        item
+      }
     }
   }
 `;
@@ -211,6 +233,15 @@ export async function getPartnerDailyRevenue(
 
     if (singleDay) {
       const displayId = num(o.display_id);
+      const items: RevenueTransactionItem[] = Array.isArray(o.order_items)
+        ? o.order_items.map((oi: any) => ({
+            name: oi?.item?.name || "Item",
+            quantity: num(oi?.quantity) || 1,
+            price: num(oi?.item?.offers?.[0]?.offer_price) || num(oi?.item?.price),
+          }))
+        : [];
+      const name = (o.user?.full_name ?? "").trim();
+      const phone = (o.user?.phone ?? o.phone ?? "").toString().trim();
       transactions.push({
         id: o.id,
         displayId: displayId > 0 ? displayId : null,
@@ -219,6 +250,9 @@ export async function getPartnerDailyRevenue(
         prepaid,
         source: o.source ?? null,
         paymentMethod: o.payment_method ?? null,
+        customerName: name || null,
+        customerPhone: phone || null,
+        items,
       });
     }
   }

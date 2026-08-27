@@ -9,7 +9,7 @@
  * Cashfree-enabled partners, same as before.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Landmark,
   Download,
@@ -17,6 +17,10 @@ import {
   Info,
   Loader2,
   AlertCircle,
+  ChevronDown,
+  User,
+  Phone,
+  ShoppingBag,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -118,6 +122,8 @@ export function AdminV2Settlements() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
+  // Which transaction row's detail accordion is currently open (order id).
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const currentRange = useMemo<{ startDate: string; endDate: string } | null>(() => {
     if (filter === "custom") {
@@ -137,6 +143,7 @@ export function AdminV2Settlements() {
     if (!partnerId || !enabled || !currentRange) return;
     setLoading(true);
     setError(null);
+    setExpandedId(null);
     try {
       const res = await getPartnerDailyRevenue(partnerId, currentRange);
       if (res.success) {
@@ -411,25 +418,26 @@ export function AdminV2Settlements() {
                   )}
                   <th className="px-4 py-2.5 text-left font-medium">Payment</th>
                   <th className="px-4 py-2.5 text-right font-medium">Amount</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Details</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={isPosEnabled ? 5 : 4} className="px-4 py-14 text-center text-muted-foreground">
+                    <td colSpan={isPosEnabled ? 6 : 5} className="px-4 py-14 text-center text-muted-foreground">
                       <Loader2 className="mx-auto size-5 animate-spin" />
                     </td>
                   </tr>
                 ) : error ? (
                   <tr>
-                    <td colSpan={isPosEnabled ? 5 : 4} className="px-4 py-12 text-center">
+                    <td colSpan={isPosEnabled ? 6 : 5} className="px-4 py-12 text-center">
                       <AlertCircle className="mx-auto size-6 text-amber-500" />
                       <div className="mt-2 text-sm text-muted-foreground">{error}</div>
                     </td>
                   </tr>
                 ) : transactions.length === 0 ? (
                   <tr>
-                    <td colSpan={isPosEnabled ? 5 : 4} className="px-4 py-12 text-center">
+                    <td colSpan={isPosEnabled ? 6 : 5} className="px-4 py-12 text-center">
                       <div className="text-sm font-medium">No orders on this day</div>
                       <div className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
                         Each order&rsquo;s time, payment type and amount shows here as it comes in.
@@ -453,8 +461,18 @@ export function AdminV2Settlements() {
                       : t.prepaid
                         ? "bg-emerald-50 text-emerald-700"
                         : "bg-amber-50 text-amber-700";
+                    const isOpen = expandedId === t.id;
+                    const toggle = () => setExpandedId((prev) => (prev === t.id ? null : t.id));
                     return (
-                    <tr key={t.id} className="border-b border-muted last:border-0 hover:bg-muted/30">
+                    <Fragment key={t.id}>
+                    <tr
+                      onClick={toggle}
+                      aria-expanded={isOpen}
+                      className={cn(
+                        "cursor-pointer border-b border-muted transition-colors last:border-0 hover:bg-muted/40",
+                        isOpen && "bg-muted/40",
+                      )}
+                    >
                       <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{fmtTime(t.createdAt)}</td>
                       <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs">{fmtOrderNo(t)}</td>
                       {isPosEnabled && (
@@ -482,7 +500,39 @@ export function AdminV2Settlements() {
                       <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">
                         {money(t.amount)}
                       </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggle();
+                          }}
+                          aria-label={isOpen ? "Hide details" : "View details"}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                            isOpen
+                              ? "border-primary/30 bg-primary/10 text-primary"
+                              : "border-transparent text-muted-foreground hover:border-border hover:bg-white hover:text-foreground",
+                          )}
+                        >
+                          {isOpen ? "Hide" : "View"}
+                          <ChevronDown
+                            className={cn(
+                              "size-3.5 transition-transform",
+                              isOpen && "rotate-180",
+                            )}
+                          />
+                        </button>
+                      </td>
                     </tr>
+                    {isOpen && (
+                      <tr className="border-b border-muted bg-muted/20">
+                        <td colSpan={isPosEnabled ? 6 : 5} className="px-4 pb-4 pt-1">
+                          <TransactionDetail t={t} money={money} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                     );
                   })
                 )}
@@ -496,6 +546,7 @@ export function AdminV2Settlements() {
                     <td className="px-4 py-2.5 text-right tabular-nums text-primary">
                       {money(totals.revenue)}
                     </td>
+                    <td className="px-4 py-2.5" />
                   </tr>
                 </tfoot>
               )}
@@ -616,5 +667,88 @@ function Stat({ label, value, sub, accent }: { label: string; value: string; sub
       </div>
       {sub && <div className="mt-0.5 text-[11px] text-muted-foreground">{sub}</div>}
     </Card>
+  );
+}
+
+/**
+ * Expanded detail for a single transaction row: who ordered, what they ordered,
+ * and the order total. Rendered inside a full-width cell beneath the row.
+ */
+function TransactionDetail({
+  t,
+  money,
+}: {
+  t: RevenueTransaction;
+  money: (n: number) => string;
+}) {
+  const itemsTotal = t.items.reduce((sum, it) => sum + it.price * it.quantity, 0);
+  return (
+    <div className="grid gap-3 rounded-xl border bg-white p-4 shadow-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      {/* Customer */}
+      <div className="space-y-2.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          Customer
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <User className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-foreground">
+              {t.customerName || "Guest"}
+            </div>
+            {t.customerPhone ? (
+              <a
+                href={`tel:${t.customerPhone}`}
+                onClick={(e) => e.stopPropagation()}
+                className="mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+              >
+                <Phone className="size-3" />
+                {t.customerPhone}
+              </a>
+            ) : (
+              <div className="mt-0.5 text-xs text-muted-foreground">No phone on file</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Items + total */}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <ShoppingBag className="size-3.5" />
+          Ordered items
+        </div>
+        {t.items.length === 0 ? (
+          <div className="text-xs text-muted-foreground">No item details recorded for this order.</div>
+        ) : (
+          <ul className="divide-y divide-muted rounded-lg border">
+            {t.items.map((it, i) => (
+              <li key={i} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="inline-flex min-w-[1.75rem] justify-center rounded-md bg-muted px-1.5 py-0.5 text-xs font-semibold tabular-nums text-foreground">
+                    {it.quantity}×
+                  </span>
+                  <span className="truncate text-foreground">{it.name}</span>
+                </span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">
+                  {money(it.price * it.quantity)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex items-center justify-between rounded-lg bg-primary/5 px-3 py-2">
+          <span className="text-sm font-medium text-foreground">Total order value</span>
+          <span className="text-base font-bold tabular-nums text-primary">{money(t.amount)}</span>
+        </div>
+        {t.items.length > 0 && Math.round(itemsTotal * 100) !== Math.round(t.amount * 100) && (
+          <p className="text-[11px] text-muted-foreground">
+            Items subtotal {money(itemsTotal)} — the order total also reflects taxes, delivery or
+            discounts.
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
