@@ -2,13 +2,13 @@
 
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Tag, Clock, Copy, Check, BadgePercent, ChevronDown, X } from "lucide-react";
+import { Tag, Copy, Check, BadgePercent, ChevronDown, X, Gift } from "lucide-react";
 import { fetchFromHasura } from "@/lib/hasuraClient";
 import { useAuthStore } from "@/store/authStore";
 import useOrderStore from "@/store/orderStore";
 import { getUserDiscountUsageQuery } from "@/api/discounts";
 import { MenuPrice } from "@/components/hotelDetail/MenuPrice";
-import { describeBxgy, bxgyRewardLabel, bxgyConditionLabel, bxgyRepeatSuffix } from "@/lib/bxgy";
+import { describeBxgy } from "@/lib/bxgy";
 
 type DiscountData = {
   id: string;
@@ -29,6 +29,7 @@ type DiscountData = {
   per_user_usage_limit: number | null;
   show_on_storefront: boolean;
   banner_text: string | null;
+  description: string | null;
   bxgy_buy_type: string | null;
   bxgy_buy_item_ids: string | null;
   bxgy_buy_quantity: number | null;
@@ -150,7 +151,7 @@ const DiscountBanner = ({
           id code discount_type discount_value min_order_value
           max_discount_amount starts_at expires_at valid_time_from
           valid_time_to has_coupon freebie_item_count freebie_item_ids
-          usage_limit used_count per_user_usage_limit show_on_storefront banner_text
+          usage_limit used_count per_user_usage_limit show_on_storefront banner_text description
           bxgy_buy_type bxgy_buy_item_ids bxgy_buy_quantity bxgy_buy_value
           bxgy_reward_type bxgy_reward_value bxgy_max_repeat
         }
@@ -261,23 +262,6 @@ const DiscountBanner = ({
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const formatDateTimeRange = (startsAt: string | null, expiresAt: string | null) => {
-    if (!startsAt && !expiresAt) return null;
-    const fmt = (iso: string) => {
-      const d = new Date(iso);
-      const day = d.getDate();
-      const month = d.toLocaleString([], { month: "short" });
-      const hr = d.getHours();
-      const min = String(d.getMinutes()).padStart(2, "0");
-      const ampm = hr >= 12 ? "PM" : "AM";
-      const h12 = hr % 12 || 12;
-      return `${day} ${month}, ${h12}:${min} ${ampm}`;
-    };
-    if (startsAt && expiresAt) return `${fmt(startsAt)} - ${fmt(expiresAt)}`;
-    if (startsAt) return `From ${fmt(startsAt)}`;
-    return `Until ${fmt(expiresAt!)}`;
-  };
-
   const getDaysLeft = (expires: string | null) => {
     if (!expires) return null;
     const diff = Math.ceil((new Date(expires).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
@@ -308,12 +292,12 @@ const DiscountBanner = ({
     }
     if (d.discount_type === "percentage") {
       return d.min_order_value
-        ? `Get ${d.discount_value}% off above ${currency}${d.min_order_value}`
-        : `Get up to ${d.discount_value}% off`;
+        ? `${d.discount_value}% off on orders above ${currency}${d.min_order_value}`
+        : `${d.discount_value}% off your order`;
     }
     return d.min_order_value
-      ? `Get ${currency}${d.discount_value} off above ${currency}${d.min_order_value}`
-      : `Get ${currency}${d.discount_value} off`;
+      ? `${currency}${d.discount_value} off on orders above ${currency}${d.min_order_value}`
+      : `${currency}${d.discount_value} off your order`;
   };
   const activeOffer = discounts[offerIndex % discounts.length];
   const activeSentence = activeOffer ? offerSentence(activeOffer) : "";
@@ -323,125 +307,145 @@ const DiscountBanner = ({
       : "Auto Apply"
     : null;
 
+  // The compact "value" shown on the coupon's coloured stub (left side).
+  const bigValue = (disc: DiscountData) => {
+    if (disc.discount_type === "percentage")
+      return (
+        <>
+          <span className="text-[18px] font-black leading-none">{disc.discount_value}%</span>
+          <span className="mt-0.5 text-[8.5px] font-bold uppercase tracking-[0.1em] opacity-90">Off</span>
+        </>
+      );
+    if (disc.discount_type === "flat")
+      return (
+        <>
+          <span className="text-[15px] font-black leading-none">
+            <MenuPrice currency={currency} amount={disc.discount_value} />
+          </span>
+          <span className="mt-0.5 text-[8.5px] font-bold uppercase tracking-[0.1em] opacity-90">Off</span>
+        </>
+      );
+    if (disc.discount_type === "freebie")
+      return (
+        <>
+          <Gift size={16} strokeWidth={2.2} />
+          <span className="mt-0.5 text-[8.5px] font-bold uppercase tracking-[0.1em] opacity-90">Free</span>
+        </>
+      );
+    return (
+      <>
+        <Tag size={15} strokeWidth={2.2} />
+        <span className="mt-0.5 text-[8.5px] font-bold uppercase tracking-[0.1em] opacity-90">Combo</span>
+      </>
+    );
+  };
+
+  // Coupon-ticket cards: a coloured value stub, a dashed ticket divider, then a
+  // plain-English description of the deal, its conditions, and how to claim it
+  // (a copyable code, or an "applied automatically" note). Kept to a comfortable
+  // max width so a single offer no longer stretches edge-to-edge, while several
+  // scroll horizontally with a peek of the next.
   const cardsList = (
     <div
       ref={scrollRef}
-      className="flex gap-2.5 overflow-x-auto scrollbar-hide snap-x snap-mandatory px-4"
+      // scroll-px-4 is the fix for the first card sitting flush against the
+      // screen edge: snap-mandatory snaps a card's start to the scroll-port
+      // start, which otherwise swallows the px-4 left padding. scroll-padding
+      // makes the snap respect the same inset, so every card keeps its margin.
+      className="flex gap-3 overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-px-4 px-4"
     >
       {discounts.map((disc) => {
-          const daysLeft = getDaysLeft(disc.expires_at);
-          const timeRange = formatDateTimeRange(disc.starts_at, disc.expires_at);
-
-          return (
+        const daysLeft = getDaysLeft(disc.expires_at);
+        const hasMeta =
+          Number(disc.min_order_value) > 0 ||
+          (Number(disc.max_discount_amount) > 0 && disc.discount_type === "percentage") ||
+          (disc.per_user_usage_limit != null && !!(user as any)?.id);
+        return (
+          <div
+            key={disc.id}
+            // The card IS the flex row (items-stretch) rather than wrapping one:
+            // the outer scroll stretches every card to the tallest, and a block
+            // wrapper wouldn't pass that height down — so a shorter card's green
+            // stub stopped short of the bottom. As the flex row itself, the stub
+            // always fills the full card height.
+            className="flex items-stretch snap-start shrink-0 w-[82%] max-w-[350px] overflow-hidden rounded-xl border bg-white shadow-sm"
+            style={{ borderColor: `${accent}24` }}
+          >
+            {/* Coloured value stub */}
             <div
-              key={disc.id}
-              className="snap-start shrink-0 w-full rounded-2xl overflow-hidden border relative shadow-sm"
-              style={{
-                borderColor: accent + "33",
-                background: `linear-gradient(135deg, ${accent}16 0%, ${accent}2b 100%)`,
-              }}
+              className="flex w-[62px] shrink-0 flex-col items-center justify-center px-1.5 py-1.5 text-center leading-none text-white"
+              style={{ background: `linear-gradient(155deg, ${accent} 0%, ${accent}cc 100%)` }}
             >
-              <div className="px-3 py-3 flex items-center gap-3">
-                {/* Icon */}
-                <div
-                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-                  style={{ backgroundColor: accent, color: "#ffffff" }}
-                >
-                  <Tag size={16} className="text-white" />
-                </div>
+              {bigValue(disc)}
+            </div>
 
-                {/* Info */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-bold leading-snug line-clamp-2" style={{ color: accent }}>
-                      {disc.banner_text?.trim()
-                        ? disc.banner_text.trim()
-                        : disc.discount_type === "bxgy"
-                        ? bxgyRewardLabel(disc, { currency, nameOf: (id) => freebieItemNames[id] }).toUpperCase()
-                        : disc.discount_type === "freebie"
-                        ? (() => {
-                            const names = disc.freebie_item_ids?.split(",").map((id) => freebieItemNames[id.trim()]).filter(Boolean);
-                            return names?.length ? `FREE ${names.join(", ")}` : "FREE ITEM";
-                          })()
-                        : disc.discount_type === "percentage"
-                        ? `${disc.discount_value}% OFF`
-                        : <><MenuPrice currency={currency} amount={disc.discount_value} />{" OFF"}</>}
-                    </p>
-                    {daysLeft && (
-                      <span
-                        className="text-[9px] font-bold px-1.5 py-0.5 rounded-full text-white whitespace-nowrap"
-                        style={{ backgroundColor: accent }}
-                      >
-                        {daysLeft}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                    {disc.discount_type === "bxgy" && !disc.banner_text?.trim() && (
-                      <span className="text-[10px] font-semibold opacity-75 line-clamp-2">
-                        {bxgyConditionLabel(disc, {
-                          currency,
-                          nameOf: (id) => freebieItemNames[id],
-                          maxNames: 2,
-                        })}
-                        {bxgyRepeatSuffix(disc)}
-                      </span>
-                    )}
-                    {Number(disc.min_order_value) > 0 && (
-                      <span className="text-[10px] opacity-60">
-                        Purchase above <MenuPrice currency={currency} amount={disc.min_order_value} /> to apply
-                      </span>
-                    )}
-                    {Number(disc.max_discount_amount) > 0 && disc.discount_type === "percentage" && (
-                      <span className="text-[10px] opacity-60">
-                        · Max <MenuPrice currency={currency} amount={disc.max_discount_amount} />
-                      </span>
-                    )}
-                    {!disc.has_coupon && (
-                      <span
-                        className="text-[9px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap"
-                        style={{ backgroundColor: accent + "20", color: accent }}
-                      >
-                        Auto Apply
-                      </span>
-                    )}
-                    {disc.per_user_usage_limit != null && (user as any)?.id && (
-                      <span
-                        className="text-[9px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap"
-                        style={{ backgroundColor: accent + "20", color: accent }}
-                      >
-                        Used {userUsageMap[disc.id] ?? 0}/{disc.per_user_usage_limit}
-                      </span>
-                    )}
-                    {false && timeRange && (
-                      <span className="text-[10px] opacity-60 flex items-center gap-0.5">
-                        · <Clock size={9} /> {timeRange}
-                      </span>
-                    )}
-                  </div>
-                </div>
+            {/* Dashed ticket divider */}
+            <div
+              className="w-px shrink-0 self-stretch border-l border-dashed"
+              style={{ borderColor: `${accent}59` }}
+            />
 
-                {/* Copy button */}
-                {disc.has_coupon && (
+            {/* Details — kept to two short lines so the card is about a menu
+                heading tall, not a big block. */}
+            <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-2.5 py-1.5">
+              <div className="flex items-center gap-2">
+                <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold leading-tight text-gray-900">
+                  {offerSentence(disc)}
+                </p>
+                {daysLeft && (
+                  <span
+                    className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold text-white"
+                    style={{ backgroundColor: accent }}
+                  >
+                    {daysLeft}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {disc.has_coupon ? (
                   <button
                     onClick={() => handleCopy(disc.code)}
-                    className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-dashed transition-all active:scale-95"
-                    style={{ borderColor: accent + "40", backgroundColor: "white" }}
+                    className="inline-flex w-fit items-center gap-1.5 rounded border border-dashed bg-gray-50 px-1.5 py-0.5 transition active:scale-95"
+                    style={{ borderColor: `${accent}59` }}
                   >
-                    <span className="font-mono font-bold text-xs tracking-wider" style={{ color: accent }}>
+                    <span className="text-[8px] font-bold uppercase tracking-wide text-gray-400">Code</span>
+                    <span className="font-mono text-[11px] font-bold tracking-wider" style={{ color: accent }}>
                       {disc.code}
                     </span>
                     {copiedCode === disc.code ? (
-                      <Check size={12} className="text-green-500" />
+                      <Check size={11} className="text-green-500" />
                     ) : (
-                      <Copy size={12} style={{ color: accent }} />
+                      <Copy size={11} style={{ color: accent }} />
                     )}
                   </button>
+                ) : (
+                  <span
+                    className="inline-flex w-fit items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                    style={{ backgroundColor: `${accent}14`, color: accent }}
+                  >
+                    <Check size={11} strokeWidth={2.6} className="shrink-0" />
+                    Auto-applied · no code
+                  </span>
+                )}
+                {hasMeta && (
+                  <span className="flex flex-wrap items-center gap-x-1.5 text-[10px] font-medium text-gray-400">
+                    {Number(disc.min_order_value) > 0 && (
+                      <span>Min <MenuPrice currency={currency} amount={disc.min_order_value} /></span>
+                    )}
+                    {Number(disc.max_discount_amount) > 0 && disc.discount_type === "percentage" && (
+                      <span>· Up to <MenuPrice currency={currency} amount={disc.max_discount_amount} /></span>
+                    )}
+                    {disc.per_user_usage_limit != null && (user as any)?.id && (
+                      <span>· Used {userUsageMap[disc.id] ?? 0}/{disc.per_user_usage_limit}</span>
+                    )}
+                  </span>
                 )}
               </div>
             </div>
-          );
-        })}
+          </div>
+        );
+      })}
     </div>
   );
 

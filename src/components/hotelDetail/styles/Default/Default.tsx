@@ -7,6 +7,7 @@ import ThemeChangeButton, { ThemeConfig } from "../../ThemeChangeButton";
 import SocialLinkList from "@/components/SocialLinkList";
 import SearchMenu from "../../SearchMenu";
 import OfferList from "./OfferList";
+import DiscountBanner from "../../DiscountBanner";
 import { getFeatures } from "@/lib/getFeatures";
 import MenuItemsList from "./MenuItemsList_v2";
 import PopularItemsList from "./PopularItemsList";
@@ -256,6 +257,15 @@ const Default = ({
               auth={auth}
             />
           </section>
+
+          {/* Discounts (coupons / order-level offers) — same redesigned banner
+              as the other layouts, so every menu shows offers consistently. */}
+          <DiscountBanner
+            partnerId={hoteldata?.id || ""}
+            visibleMenuIds={(hoteldata as any)?.visibleMenuIds ?? null}
+            currency={hoteldata?.currency || "₹"}
+            accent={styles?.accent || "#ea580c"}
+          />
 
           {/* offers - only show when NOT in Offer category */}
           {/* {offers.length > 0 && selectedCategory !== "Offer" && (

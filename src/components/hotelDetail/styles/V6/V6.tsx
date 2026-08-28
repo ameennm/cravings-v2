@@ -19,6 +19,7 @@ import V6ItemCard from "./V6ItemCard";
 import V6CategoryTile from "./V6CategoryTile";
 import V6BannerCarousel from "./V6BannerCarousel";
 import V6BrandHeader from "./V6BrandHeader";
+import DiscountBanner from "../../DiscountBanner";
 import { LanguageSwitcher } from "../../LanguageSwitcher";
 import { V6_FONT, menuFontStack, menuInk, softInk } from "./v6utils";
 import { formatPrice } from "@/lib/constants";
@@ -816,6 +817,15 @@ const V6 = ({
                 <V6BannerCarousel banners={carouselBanners} accent={accent} />
               </section>
             )}
+
+            {/* Coupon / order-level discounts — same redesigned banner as the
+                other layouts, so every menu shows offers consistently. */}
+            <DiscountBanner
+              partnerId={partnerId}
+              visibleMenuIds={(hoteldata as any)?.visibleMenuIds ?? null}
+              currency={currency}
+              accent={accent}
+            />
 
             {/* Sentinel just above the sticky Categories rail — when it scrolls
                 above the viewport top the rail is pinned, so we elevate it. */}
