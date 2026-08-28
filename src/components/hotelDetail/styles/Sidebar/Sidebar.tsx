@@ -901,7 +901,11 @@ const Sidebar = ({
                 </button>
               )}
 
-              {categories.filter((c) => c.name !== "Offer").map((category) => {
+              {/* Rail shows TOP-LEVEL categories only (categoryTree), so a child
+                  subcategory no longer surfaces as its own rail icon — it lives
+                  under its parent's panel as a sub-header. Matches the Default
+                  theme's rail. */}
+              {categoryTree.filter((c) => c.name !== "Offer").map((category) => {
                 const isSelected = selectedCategory === category.name;
                 const imageUrl = categoryImages[category.name];
                 return (
@@ -1081,7 +1085,9 @@ const Sidebar = ({
                     : [{ category: { id: "sel", name: "", priority: 0, children: [] }, items: __sorted }];
                   return __secs.map((sub: any, _si: number, secArr: any[]) => (
                   <React.Fragment key={sub.category.id}>
-                  {secArr.length > 1 && (
+                  {/* Parent category (incl. one with a single child) → show the
+                      subcategory sub-header; a leaf draws none. */}
+                  {!!__node?.children?.length && (
                     <div className="col-span-3 pt-2 pb-1 text-[13px] font-bold" style={{ color: styles.color }}>
                       {formatDisplayName(sub.category.name)}{" "}
                       <span className="text-[11px] font-semibold opacity-50">({sub.items.length})</span>

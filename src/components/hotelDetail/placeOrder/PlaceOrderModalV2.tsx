@@ -432,6 +432,11 @@ const PlaceOrderModalV2 = ({
   // from the whole list (see stackResult).
   const [appliedDiscounts, setAppliedDiscounts] = useState<AppliedDiscount[]>([]);
   const appliedDiscount = appliedDiscounts[0] ?? null;
+  // Auto-apply discounts the customer explicitly removed. Kept so the auto-apply
+  // effect below does NOT immediately re-attach one the moment it's removed.
+  // Session-local: resets when the checkout closes/unmounts, so a removed
+  // auto-discount comes back on a fresh cart, not forever.
+  const [dismissedDiscountIds, setDismissedDiscountIds] = useState<Set<string>>(new Set());
   const [discountInput, setDiscountInput] = useState("");
   const [discountError, setDiscountError] = useState("");
   const [validatingCode, setValidatingCode] = useState(false);
@@ -1866,6 +1871,8 @@ const PlaceOrderModalV2 = ({
         const today = now.toLocaleDateString("en-US", { weekday: "short" });
 
         const baseFiltered = discs.filter((disc: any) => {
+          // The customer removed this auto-apply discount — don't put it back.
+          if (disc.id && dismissedDiscountIds.has(disc.id)) return false;
           if (disc.starts_at && new Date(disc.starts_at) > now) return false;
           if (disc.usage_limit != null && disc.used_count >= disc.usage_limit) return false;
           if (disc.min_order_value && subtotal < Number(disc.min_order_value)) return false;
@@ -1944,7 +1951,7 @@ const PlaceOrderModalV2 = ({
     return () => {
       ignore = true;
     };
-  }, [hotelData?.id, open_place_order_modal, items, subtotal, discountBase, orderType, isQrScan, appliedDiscounts, stackingEnabled]);
+  }, [hotelData?.id, open_place_order_modal, items, subtotal, discountBase, orderType, isQrScan, appliedDiscounts, stackingEnabled, dismissedDiscountIds]);
 
   /** Is this coupon valid RIGHT NOW, independent of the cart? Shared by the
    *  typed-code path and the tap-from-list path so the two cannot disagree —
@@ -4678,9 +4685,26 @@ const PlaceOrderModalV2 = ({
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-1" style={{ color: accent }}>
-                        <Check className="h-4 w-4" />
-                        <span className="text-sm font-medium">Applied</span>
+                      <div className="flex flex-col items-end gap-0.5">
+                        <div className="flex items-center gap-1" style={{ color: accent }}>
+                          <Check className="h-4 w-4" />
+                          <span className="text-sm font-medium">Applied</span>
+                        </div>
+                        {/* Auto-apply discounts are removable too — dismissing
+                            one adds it to dismissedDiscountIds so the auto-apply
+                            effect won't re-attach it this session. */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (d.id) setDismissedDiscountIds((prev) => new Set(prev).add(d.id!));
+                            setAppliedDiscounts((prev) =>
+                              prev.filter((x) => (d.id ? x.id !== d.id : x.code !== d.code)),
+                            );
+                          }}
+                          className="text-xs text-gray-500 underline"
+                        >
+                          Remove
+                        </button>
                       </div>
                     </div>
                   );

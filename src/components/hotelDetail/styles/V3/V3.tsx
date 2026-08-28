@@ -798,7 +798,9 @@ const V3 = ({
                   : [{ category: { id: category.id, name: category.name, priority: 0, children: [] }, items: itemsToDisplay }]
                 ).map((sub: any, _si: number, subArr: any[]) => (
                 <div key={sub.category.id}>
-                {subArr.length > 1 && (
+                {/* Parent category (incl. one with a single child) → show the
+                    subcategory sub-header; a leaf draws none. */}
+                {!!nodeById.get(category.id)?.children?.length && (
                   <div
                     // Sticks under the category pills while its own block is on
                     // screen; the next subcategory then pushes it out. z-10 keeps

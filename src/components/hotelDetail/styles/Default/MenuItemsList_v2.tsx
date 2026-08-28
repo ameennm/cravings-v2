@@ -336,7 +336,11 @@ const MenuItemsList = ({
       <div ref={itemsRef} id="menu-items" className="px-[8%] grid h-fit gap-3 rounded-3xl" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
         {sections.map((sub: any, _si: number, secArr: any[]) => (
           <React.Fragment key={sub.category.id}>
-          {secArr.length > 1 && (
+          {/* Show the sub-header whenever this category is a PARENT (has
+              subcategories) — including a parent with a single child, which the
+              old secArr.length>1 check hid. A leaf category has no children, so
+              it still draws no redundant sub-header. */}
+          {!!selectedNode?.children?.length && (
             <div
               className="col-span-full pt-3 pb-0.5 text-[15px] font-bold capitalize"
               style={{ color: styles.color }}

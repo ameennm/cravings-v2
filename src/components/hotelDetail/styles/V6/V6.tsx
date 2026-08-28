@@ -671,7 +671,9 @@ const V6 = ({
       : [{ category: { id: g.category.id, name: g.category.name, priority: 0, children: [] }, items: g.items }];
     return sections.map((sub: any, _si: number, subArr: any[]) => (
       <div key={sub.category.id}>
-        {subArr.length > 1 && (
+        {/* Parent category (incl. one with a single child) → show the
+            subcategory sub-header; a leaf draws none. */}
+        {!!node?.children?.length && (
           <h3 className="flex items-baseline gap-1.5 px-4 pb-1 pt-3.5 text-[13px] font-bold uppercase tracking-wide text-gray-600">
             {formatDisplayName(sub.category.name)}
             <span className="text-[11px] font-semibold normal-case tracking-normal text-gray-400">

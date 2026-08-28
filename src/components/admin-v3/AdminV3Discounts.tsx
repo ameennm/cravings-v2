@@ -251,7 +251,7 @@ export function AdminV3Discounts() {
           <span className="flex-auto text-[13.5px] font-semibold leading-none tracking-[-0.01em] text-zinc-950 dark:text-zinc-50">
             {heading}
           </span>
-          <MetaPill>Lower rank wins</MetaPill>
+          <MetaPill>Lower number = higher priority</MetaPill>
         </div>
 
         {loading ? (
@@ -330,7 +330,7 @@ export function AdminV3Discounts() {
                     )}
                     {d.rank != null && (
                       <span className="text-[12px] font-normal leading-none text-zinc-400 dark:text-zinc-500">
-                        rank #{d.rank}
+                        priority #{d.rank}
                       </span>
                     )}
                     {!d.has_coupon && (

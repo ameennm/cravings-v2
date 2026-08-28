@@ -211,7 +211,7 @@ export function DiscountEditor({
     );
     if (typeNames.length && typeNames.length < 3) bits.push(`on ${typeNames.join(" and ")} orders`);
     if (days.length && days.length < 7) bits.push(`on ${days.join(", ")}`);
-    if (form.applicable_on !== "All") bits.push("on the chosen items only");
+    if (form.applicable_on !== "All") bits.push("on the selected items only");
     if (form.usage_limit) bits.push(`for the first ${form.usage_limit} uses`);
     if (form.per_user_usage_limit)
       bits.push(`${form.per_user_usage_limit} time(s) per customer`);
@@ -442,8 +442,8 @@ export function DiscountEditor({
                   </AdminV3Button>
                 </div>
                 <V3Hint className="mt-1.5">
-                  Customers type this at checkout. Turn off &ldquo;Requires a code&rdquo; to
-                  auto-apply it instead.
+                  Customers type this at checkout. Turn on &ldquo;Auto-apply
+                  discount&rdquo; if you don&rsquo;t want a code.
                 </V3Hint>
               </div>
 
@@ -662,7 +662,7 @@ export function DiscountEditor({
             <CardHead title="When it applies" right={<MetaPill>All optional</MetaPill>} />
             <div className="flex flex-col gap-3.5 px-4 py-3.5">
               <div className="flex flex-wrap gap-3">
-                <V3Field label="Minimum order" className="flex-[1_1_150px]">
+                <V3Field label="Minimum order value" className="flex-[1_1_150px]">
                   <V3Input
                     inputMode="decimal"
                     value={form.min_order_value}
@@ -672,7 +672,7 @@ export function DiscountEditor({
                   />
                 </V3Field>
                 {(isPct || isBxgy) && (
-                  <V3Field label="Cap the discount at" className="flex-[1_1_150px]">
+                  <V3Field label="Maximum discount amount" className="flex-[1_1_150px]">
                     <V3Input
                       inputMode="decimal"
                       value={form.max_discount_amount}
@@ -706,22 +706,27 @@ export function DiscountEditor({
                     value={form.applicable_on === "All" ? "All" : "Specific"}
                     onChange={(v) => patch({ applicable_on: v })}
                     options={[
-                      { value: "All", label: "Whole bill" },
-                      { value: "Specific", label: "Chosen items" },
+                      { value: "All", label: "All items" },
+                      { value: "Specific", label: "Selected items" },
                     ]}
                   />
                 </div>
                 {form.applicable_on !== "All" && (
                   <div className="mt-2.5">
-                    <V3Input
-                      value={form.category_item_ids}
-                      onChange={(e) => patch({ category_item_ids: e.target.value })}
-                      placeholder="Category / item IDs, comma separated"
+                    {/* A real item picker, not a raw ID box: it stores the menu
+                        items' own ids, which is exactly what the checkout matches
+                        the cart against — so a selected item's discount actually
+                        applies. Leaving it empty falls back to the whole bill. */}
+                    <MenuItemPicker
+                      label="Which items?"
+                      hint="the discount only applies to these"
+                      menuItems={menuItems}
+                      selected={chipsFor(form.category_item_ids)}
+                      onChange={(next) =>
+                        patch({ category_item_ids: next.map((i) => i.id).join(",") })
+                      }
+                      currency={currency}
                     />
-                    <V3Hint className="mt-1.5">
-                      Same field as the old dashboard: a comma-separated list of category or item
-                      IDs the discount is drawn against.
-                    </V3Hint>
                   </div>
                 )}
               </div>
@@ -826,7 +831,7 @@ export function DiscountEditor({
                     className="tabular-nums"
                   />
                 </V3Field>
-                <V3Field label="Rank" hint="lower wins" className="flex-[1_1_150px]">
+                <V3Field label="Priority" hint="lower number = higher priority" className="flex-[1_1_150px]">
                   <V3Input
                     inputMode="numeric"
                     value={form.rank}
@@ -838,28 +843,32 @@ export function DiscountEditor({
               </div>
 
               <div>
+                {/* Auto-apply is the plain-language inverse of the stored
+                    has_coupon flag. ON = no code, applies itself; OFF = the
+                    customer types a code. It's independent of "List at
+                    checkout" below — turning one on or off never touches the
+                    other. */}
                 <ToggleRow
-                  title="Requires a code"
-                  description="Off means it applies automatically once the cart qualifies."
-                  checked={form.has_coupon}
-                  onChange={(v) => patch({ has_coupon: v })}
+                  title="Auto-apply discount"
+                  description="On: it applies automatically once the cart qualifies — no code needed. Off: the customer types a code at checkout."
+                  checked={!form.has_coupon}
+                  onChange={(v) => patch({ has_coupon: !v })}
                 />
                 <ToggleRow
-                  title="List it at checkout"
-                  description="On: every customer sees it in the checkout coupon list. Off: it still works, but only for someone who already knows the code."
-                  checked={form.has_coupon && form.show_in_checkout}
-                  disabled={!form.has_coupon}
+                  title="List at checkout"
+                  description="On: every customer sees this deal in the checkout offers list, ready to apply or remove. Off: it still works, but only for a customer who has the code or qualifies for auto-apply."
+                  checked={form.show_in_checkout}
                   onChange={(v) => patch({ show_in_checkout: v })}
                 />
                 <ToggleRow
-                  title="Apply to the bill total"
-                  description="On: the discount comes off the whole bill. Off: it is drawn against the items only, before charges."
+                  title="Take it off the final total"
+                  description="On: the discount comes off the final bill (after taxes and charges). Off: it comes off the item prices only."
                   checked={form.discount_on_total}
                   onChange={(v) => patch({ discount_on_total: v })}
                 />
                 <ToggleRow
-                  title="Show on the store page"
-                  description="Adds a banner so customers can see the deal without knowing the code."
+                  title="Show a banner on your store page"
+                  description="Puts the deal on your store page so customers can see it without knowing a code."
                   checked={form.show_on_storefront}
                   onChange={(v) => patch({ show_on_storefront: v })}
                   last

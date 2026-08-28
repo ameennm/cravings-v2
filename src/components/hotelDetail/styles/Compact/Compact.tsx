@@ -1184,7 +1184,9 @@ const Compact = ({
                         : [{ category: { id: category.id, name: category.name, priority: 0, children: [] }, items: itemsToDisplay }]
                       ).map((sub: any, _si: number, subArr: any[]) => (
                       <div key={sub.category.id}>
-                      {subArr.length > 1 && (
+                      {/* Parent category (incl. one with a single child) → show
+                          the subcategory sub-header; a leaf draws none. */}
+                      {!!nodeById.get(category.id)?.children?.length && (
                         <h3 className="pt-2 pb-1 text-[14px] font-bold" style={{ color: localStyles?.color || "#1a1a1a" }}>
                           {formatDisplayName(sub.category.name)}{" "}
                           <span className="text-[12px] font-semibold opacity-50">({sub.items.length})</span>
