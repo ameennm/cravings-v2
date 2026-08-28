@@ -180,6 +180,27 @@ export const onBoardUserSignup = async (
             // Non-blocking, continue signup
         }
 
+        // ── Everything past this point is NON-FATAL ──────────────────────
+        //
+        // The partner row is already committed, and the auth cookie already set,
+        // by the time we reach here. Until now a failure importing categories or
+        // menu items threw all the way out, so the caller told the person
+        // "signup failed" while a perfectly good — if empty — restaurant sat in
+        // the database. They retried and got a SECOND account. That is the whole
+        // duplicate-signup story: the first copy has 0 menu items, the retries
+        // have 38.
+        //
+        // The QR step above already behaves this way, and so does the welcome
+        // email below. Categories and the menu were the only steps left that
+        // could turn a partly-finished signup into a reported failure.
+        //
+        // Failing softly is strictly better here: the owner lands in a working
+        // dashboard with an empty menu they can see and re-import, instead of a
+        // dead end. It matters more now the duplicate guard exists — a retry is
+        // REFUSED, so throwing here would strand them with an account they
+        // cannot finish.
+        const warnings: string[] = [];
+        try {
         // 2. Create Categories
         // We need to map the temporary IDs (or names) to the real IDs created
         const categoryMap: Record<string, string> = {};
@@ -251,6 +272,15 @@ export const onBoardUserSignup = async (
             // See src/lib/insertMenuInChunks.ts.
             await insertMenuInChunks(menuPayload as Record<string, unknown>[]);
         }
+        } catch (menuError) {
+            console.error(
+                "onBoardUserSignup: partner created but its menu import failed",
+                menuError,
+            );
+            warnings.push(
+                "Your account is ready, but the menu could not be imported. Add or re-upload it from the Menu screen.",
+            );
+        }
 
         // Send Welcome Email
         try {
@@ -275,7 +305,7 @@ export const onBoardUserSignup = async (
         }
 
         // Return success
-        return { success: true, partnerId: newPartnerId, firstQrCodeId };
+        return { success: true, partnerId: newPartnerId, firstQrCodeId, warnings };
 
     } catch (error) {
         console.error("onBoardUserSignup Error:", error);
