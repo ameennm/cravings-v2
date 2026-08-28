@@ -520,11 +520,29 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
           title={SELF_COURIER_SETTING.title}
           desc={SELF_COURIER_SETTING.description}
           checked={draft.self_courier.enabled}
-          onChange={(v) => patch({ self_courier: { ...draft.self_courier, enabled: v } })}
+          onChange={(v) =>
+            patch({
+              self_courier: {
+                ...draft.self_courier,
+                enabled: v,
+                // The "Offer it on" picker below is commented out, so the toggle
+                // is now the only way types can be set from v3 — write the value
+                // the picker's second option used to write. Without this a
+                // partner switching it on would silently land on the stored
+                // default of "takeaway" with no control left to change it.
+                types: "both",
+              },
+            })
+          }
         />
         {draft.self_courier.enabled && (
           <>
-            <SegmentedField
+            {/* Hidden for now: self-courier always covers takeaway AND delivery.
+                Left in place rather than deleted because the "takeaway only"
+                mode is still honoured everywhere else — readSelfCourierRules,
+                the eligibility gate (selfCourier.ts:615) and admin-v2's copy of
+                this card all still read `types`. */}
+            {/* <SegmentedField
               label={SELF_COURIER_SETTING.typesLabel}
               value={draft.self_courier.types}
               options={SELF_COURIER_SETTING.typeOptions.map((o) => ({
@@ -539,7 +557,7 @@ export function OrderingSection({ tab }: { tab: OrderingTab }) {
                   },
                 })
               }
-            />
+            /> */}
             <div>
               <div className="text-[12.5px] font-medium text-zinc-950 dark:text-zinc-50">
                 {SELF_COURIER_SETTING.providersLabel}
