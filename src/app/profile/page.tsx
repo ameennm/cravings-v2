@@ -58,7 +58,7 @@ import {
   revertFeatureToString,
 } from "@/lib/getFeatures";
 import { updateAuthCookie } from "../auth/actions";
-import { DeliveryRules, Order } from "@/store/orderStore";
+import { DeliveryRules } from "@/store/orderStore";
 import {
   createCaptainMutation,
   getCaptainsQuery,
@@ -226,7 +226,7 @@ export default function ProfilePage() {
   const [showCaptainForm, setShowCaptainForm] = useState(false);
   const [captainOrders, setCaptainOrders] = useState<CaptainOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
-  const { subscribeOrders } = useOrderStore();
+  const { subscribeLiveOrderSignal } = useOrderStore();
   const [isEditingCountryCode, setIsEditingCountryCode] = useState(false);
   const [countryCode, setCountryCode] = useState(
     userData?.role === "partner" ? userData?.country_code || "+91" : "+91"
@@ -361,7 +361,13 @@ export default function ProfilePage() {
       "FCM Token from localStorage?"
     );
     if (userData?.role === "partner" && features?.captainordering.enabled) {
-      const fetchCaptainOrders = async () => {
+      let cancelled = false;
+      // Drop a slow refetch that lands after a newer one (a busy captain floor
+      // can fire several signals in quick succession).
+      let generation = 0;
+
+      const fetchCaptainOrders = async (isInitial = false) => {
+        const mine = ++generation;
         try {
           const response = await fetchFromHasura(
             `
@@ -393,55 +399,39 @@ export default function ProfilePage() {
             }
           );
 
+          // A newer fetch superseded this one (or the effect was torn down) —
+          // don't clobber fresher data with a stale response.
+          if (cancelled || mine !== generation) return;
           if (response.orders) {
             setCaptainOrders(response.orders);
           }
         } catch (error) {
           console.error("Error fetching captain orders:", error);
-          toast.error("Failed to load captain orders");
+          // Only the first load surfaces an error; a failed background refresh
+          // must not toast on top of a working list.
+          if (isInitial) toast.error("Failed to load captain orders");
         } finally {
-          setLoadingOrders(false);
+          if (isInitial && !cancelled) setLoadingOrders(false);
         }
       };
 
-      fetchCaptainOrders();
+      fetchCaptainOrders(true);
 
-      const unsubscribe = subscribeOrders((orders: Order[]) => {
-        const captainOrders = orders
-          .filter((order) => order.orderedby === "captain")
-          .map((order) => ({
-            id: order.id,
-            status: order.status,
-            created_at: order.createdAt,
-            total_price: order.totalPrice,
-            table_number: order.tableNumber || 0,
-            phone: order.phone || "",
-            order_items: order.items.map((item) => ({
-              id: item.id,
-              quantity: item.quantity,
-              menu: {
-                id: item.id,
-                name: item.name,
-                price: item.price,
-                category: {
-                  name:
-                    typeof item.category === "string"
-                      ? item.category
-                      : item.category && "name" in item.category
-                        ? item.category.name
-                        : "",
-                },
-              },
-            })),
-          }));
-        setCaptainOrders(captainOrders);
+      // Live updates WITHOUT the heavy nested-graph subscription — Hasura accepts
+      // that selection but never emits (see OrderSubscriptionManager / the
+      // dashboard fix). A lightweight signal fires on any change to the recent
+      // window and re-runs the lean HTTP query above, which already shapes the
+      // rows exactly as this page needs them.
+      const unsubscribe = subscribeLiveOrderSignal(50, 0, () => {
+        fetchCaptainOrders();
       });
 
       return () => {
+        cancelled = true;
         unsubscribe();
       };
     }
-  }, [userData, features?.captainordering.enabled, subscribeOrders]);
+  }, [userData, features?.captainordering.enabled, subscribeLiveOrderSignal]);
 
   useEffect(() => {
     console.log("Store changed:", {
