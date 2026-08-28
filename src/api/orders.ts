@@ -496,6 +496,58 @@ subscription GetPartnerOrders($partner_id: uuid!, $today_start: timestamptz!, $t
 }
 `;
 
+/**
+ * The live feed's CHANGE SIGNAL — not its data.
+ *
+ * paginatedOrdersSubscription below asks for the whole order graph (items,
+ * menu, category, stocks, user, captain, rider, qr_code). Hasura accepts that
+ * as a subscription and then never emits: measured against production it was
+ * still silent after 30s, twice, from outside the browser, while the identical
+ * selection over HTTP came back in about a second. That is why "Show All
+ * Orders" (an HTTP fetch) worked while live orders sat empty — and, before the
+ * feed stopped being persisted, why the dashboard showed a stale list instead.
+ *
+ * Cutting the selection to a handful of scalars brings the emit back to ~1s, so
+ * the subscription's job is now only to say "something changed"; the page
+ * itself is fetched over HTTP by fetchPartnerOrdersPage. The fields here are
+ * exactly the mutable ones — a live query re-emits when its OWN result changes,
+ * so anything a partner can alter from the dashboard has to be in this list or
+ * the change would not wake the feed.
+ */
+export const liveOrdersSignalSubscription = `
+subscription GetLiveOrderSignal(
+  $partner_id: uuid!
+  $limit: Int!
+  $offset: Int!
+  $today_start: timestamptz!
+) {
+  orders(
+    where: {
+      partner_id: { _eq: $partner_id },
+      deletion_status: { _eq: 0 },
+      status: { _nin: ["pending_payment", "expired"] },
+      created_at: { _gte: $today_start }
+    }
+    order_by: { created_at: desc }
+    limit: $limit
+    offset: $offset
+  ) {
+    id
+    status
+    created_at
+    total_price
+    display_id
+    is_paid
+    payment_method
+    delivery_boy_id
+    assigned_at
+    delivered_at
+    delivery_provider_state
+    cancel_reason
+  }
+}
+`;
+
 export const paginatedOrdersSubscription = `
 subscription GetPaginatedPartnerOrders(
   $partner_id: uuid!

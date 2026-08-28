@@ -38,6 +38,7 @@ import {
 import {
   draftOrdersSubscription,
   paginatedOrdersSubscription,
+  liveOrdersSignalSubscription,
   subscriptionQuery,
   upcomingPrebookingsSubscription,
   userSubscriptionQuery,
@@ -857,6 +858,16 @@ interface OrderState {
     offset: number,
     callback?: (orders: Order[]) => void
   ) => () => void;
+  /**
+   * Fires whenever anything in the live (last-24h) page changes. Carries no
+   * order data — the caller re-fetches the page over HTTP. See
+   * liveOrdersSignalSubscription for why the feed cannot be a subscription.
+   */
+  subscribeLiveOrderSignal: (
+    limit: number,
+    offset: number,
+    onChange: () => void
+  ) => () => void;
   subscribeOrdersCount: (callback?: (count: number) => void) => () => void;
   subscribeDraftOrders: (callback: (orders: Order[]) => void) => () => void;
   subscribeUpcomingPrebookings: (
@@ -1660,6 +1671,32 @@ const useOrderStore = create(
                 callback(orders);
               }
             }
+          },
+        });
+      },
+
+      subscribeLiveOrderSignal: (limit, offset, onChange) => {
+        const { userData } = useAuthStore.getState();
+        if (!userData?.id) {
+          return () => { };
+        }
+
+        // Same window and ordering as the page fetch it triggers, so the signal
+        // covers exactly the rows the partner is looking at.
+        const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+        return subscribeToHasura({
+          query: liveOrdersSignalSubscription,
+          variables: {
+            partner_id: userData.id,
+            limit,
+            offset,
+            today_start: windowStart.toISOString(),
+          },
+          onNext: (data) => {
+            // Hasura sends the current result immediately on subscribe and
+            // again on every change, so this doubles as the initial load.
+            if (data?.data?.orders) onChange();
           },
         });
       },

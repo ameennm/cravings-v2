@@ -102,8 +102,8 @@ function autoPrintForServerSideChange(
 export function OrderSubscriptionManager() {
     const { userData } = useAuthStore();
     const {
-        subscribePaginatedOrders,
-        subscribeOrdersCount,
+        subscribeLiveOrderSignal,
+        fetchPartnerOrdersPage,
         partnerOrders,
     } = useOrderStore();
 
@@ -112,6 +112,7 @@ export function OrderSubscriptionManager() {
         setOrders,
         setLoading,
         setTotalCount,
+        resetForPartner,
         currentPage,
         limit,
     } = useOrderSubscriptionStore();
@@ -132,6 +133,30 @@ export function OrderSubscriptionManager() {
 
     // Track time window — periodically refresh to keep the rolling 24hr window current
     const [dateKey, setDateKey] = useState(getTimeWindowKey);
+
+    // Clear the feed the moment the account changes.
+    //
+    // Switching accounts is a client-side sign-in followed by a reload, and this
+    // store outlives the sign-out that happens in between — so the outgoing
+    // partner's orders were still on screen (and, via any set() before the
+    // reload, written back to localStorage) under the incoming partner's name.
+    // Declared ABOVE the subscribe effects so the wipe lands before they run.
+    //
+    // The refs go with it: they describe orders this tab has seen, and carrying
+    // them across accounts would make the new partner's first batch read as
+    // "already seen" — no alarm — while initialLoadCompleted staying true would
+    // let that same first batch auto-print a backlog it was never meant to.
+    useEffect(() => {
+        if (!userData?.id) return;
+        const { partnerId } = useOrderSubscriptionStore.getState();
+        if (partnerId === userData.id) return;
+        initialLoadCompleted.current = false;
+        allSeenOrderIds.current.clear();
+        alertingOrderIds.current.clear();
+        lastStatusById.current.clear();
+        soundRef.current?.stop();
+        resetForPartner(userData.id);
+    }, [userData?.id, resetForPartner]);
 
     // Refresh the 24hr window every minute so the subscription stays current.
     //
@@ -168,15 +193,6 @@ export function OrderSubscriptionManager() {
         };
     }, []);
 
-    // Subscribe to order count
-    useEffect(() => {
-        if (!userData?.id) return;
-        const unsubscribe = subscribeOrdersCount((count) => {
-            setTotalCount(count);
-        });
-        return () => unsubscribe();
-    }, [userData?.id, subscribeOrdersCount, setTotalCount]);
-
     // Subscribe to orders — re-subscribes when dateKey changes (midnight crossing)
     useEffect(() => {
         if (!userData?.id) return;
@@ -202,10 +218,30 @@ export function OrderSubscriptionManager() {
             if (alertingOrderIds.current.size === 0) soundRef.current?.stop();
         };
 
-        const unsubscribe = subscribePaginatedOrders(
+        // Guards against an older page fetch landing after a newer one and
+        // putting the previous page (or the previous partner's rows) back.
+        let generation = 0;
+        let cancelled = false;
+
+        const unsubscribe = subscribeLiveOrderSignal(
             limit,
             offset,
-            (paginatedOrders) => {
+            () => {
+              const mine = ++generation;
+              void (async () => {
+                const page = await fetchPartnerOrdersPage(userData.id, {
+                    limit,
+                    offset,
+                    startDate: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+                });
+                if (cancelled || mine !== generation || !page) return;
+                setTotalCount(page.total);
+                handlePage(page.orders);
+              })();
+            }
+        );
+
+        function handlePage(paginatedOrders: Order[]) {
                 if (!initialLoadCompleted.current) {
                     paginatedOrders.forEach((order) => {
                         allSeenOrderIds.current.add(order.id);
@@ -292,11 +328,13 @@ export function OrderSubscriptionManager() {
                 setLoading(false);
                 // Update store
                 setOrders(paginatedOrders);
-            }
-        );
+        }
 
-        return () => unsubscribe();
-    }, [userData?.id, currentPage, limit, subscribePaginatedOrders, setLoading, setOrders, dateKey]);
+        return () => {
+            cancelled = true;
+            unsubscribe();
+        };
+    }, [userData?.id, currentPage, limit, subscribeLiveOrderSignal, fetchPartnerOrdersPage, setLoading, setOrders, setTotalCount, dateKey]);
 
     // Sync store orders (if partnerOrders changes from elsewhere, though subscription usually handles it)
     useEffect(() => {

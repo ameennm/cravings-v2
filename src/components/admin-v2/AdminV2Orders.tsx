@@ -319,6 +319,18 @@ export function AdminV2Orders() {
       ? prebookings
       : orders;
 
+  // The live feed starts empty and fills from a subscription, so "No orders
+  // found" is a claim this screen cannot yet make. It used to be papered over by
+  // a persisted copy of the last session's list — which is how another
+  // restaurant's orders ended up on screen — so with that gone the honest
+  // in-between state has to be said out loud. `loading` only turns on for a
+  // first load, an account switch or a page change, so it never flickers over a
+  // list that is already correct.
+  const emptyMessage =
+    loading && !showDrafts && !showPrebookings
+      ? "Loading orders..."
+      : "No orders found";
+
   // Everything this screen can act on, deduped: the paged live feed plus the two
   // separately-subscribed lists. Needed because a due-soon prebooking is opened
   // straight from the pinned block while the NORMAL list is showing, and such an
@@ -1347,7 +1359,7 @@ export function AdminV2Orders() {
                   colSpan={showGrowjetColumn ? 10 : 9}
                   className="text-center py-8 text-muted-foreground"
                 >
-                  No orders found
+                  {emptyMessage}
                 </TableCell>
               </TableRow>
             )}
@@ -1563,7 +1575,7 @@ export function AdminV2Orders() {
         })()}
         {filteredOrders.length === 0 && (
           <div className="text-center py-8 text-muted-foreground">
-            No orders found
+            {emptyMessage}
           </div>
         )}
       </div>
