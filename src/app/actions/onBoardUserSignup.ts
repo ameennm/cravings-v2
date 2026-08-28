@@ -97,6 +97,19 @@ export const onBoardUserSignup = async (
         // v3 storefront + v2 checkout while preserving any colours the caller chose.
         const partnerPayload = {
             ...partner,
+            // Store the SAME values the duplicate check just tested. The check
+            // trims; this used to spread `partner` raw, so a store name typed
+            // with a trailing space was stored untrimmed — it then matched
+            // neither the trimmed _ilike guard on the next attempt nor an
+            // otherwise-identical row in partners_email_store_unique, and the
+            // duplicate slipped through the very guard meant to catch it.
+            //
+            // Trimmed but NOT lowercased: login matches email with _eq
+            // (src/api/auth.ts:131), so folding the case here would lock out
+            // anyone who signed up with a capital. Case is handled where it
+            // belongs — _ilike in the guard, lower(email) in the index.
+            ...(email ? { email } : {}),
+            ...(storeName ? { store_name: storeName } : {}),
             feature_flags: NEW_PARTNER_FEATURE_FLAGS,
             subscription_details: buildNewPartnerTrialSubscription(partner?.country),
             theme: applyNewPartnerThemeDefaults(partner?.theme),
